@@ -1,0 +1,16 @@
+build/
+# Local declaration/assignment demo; remove this rule when promoting the fixture.
+/demos/variable-declarations/
+# Local literals demo; remove this rule when promoting the fixture.
+/demos/literals/
+# Local settings and exploration layouts for this checkout.
+/.odviser/
+*.pdb
+*.obj
+*.o
+.odviser/build/
+**/.odviser/build/
+*.tmp
+/docs/.obsidian/
+*.odin.map.json
+__pycache__/

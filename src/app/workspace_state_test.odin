@@ -1,0 +1,179 @@
+package main
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:testing"
+import "core:time"
+import e "../engine"
+import gfx "../desktop"
+import ui "../ui"
+
+@test
+workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena)
+    defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+
+    home:=e.join_path(odviser_home(),"build","workspace-state-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
+    root:=e.join_path(home,"project")
+    if !testing.expect(t,os.make_directory_all(root)==nil) { return }
+    file:=e.join_path(root,"main.odin")
+    if !testing.expect(t,os.write_entire_file(file,"package main\n\nhelper :: proc() {}\nmain :: proc() { helper() }\n")==nil) { return }
+
+    init :: proc(a:^Editor,home,root:string) {
+        a.local_root=home; a.root=root; a.workspace_root=root
+        a.canvas={0,0,1000,650}; a.graph_workspace=a.canvas
+        a.selection=make(map[e.Id]bool)
+        mem.dynamic_arena_init(&a.session_arena)
+        mem.dynamic_arena_init(&a.view_arena)
+        ui.init(&a.ui,nil,nil)
+    }
+    dispose :: proc(a:^Editor) {
+        clear_editor_tabs(a)
+        release_source_state(a); delete(a.source_history.entries)
+        destroy_source_outline(&a.source_outline)
+        clear_catalog_tree_expansion(&a.catalog_expanded)
+        clear_catalog_tree_expansion(&a.catalog_filter_expanded)
+        ui.destroy(&a.ui)
+        mem.dynamic_arena_destroy(&a.view_arena)
+        mem.dynamic_arena_destroy(&a.session_arena)
+    }
+    a:=new(Editor)
+    init(a,home,root); defer dispose(a)
+    a.project=e.new_project()
+    graph:=e.create_graph(&a.project,"editable",".","main")
+    catalog:=e.build_catalog(root,&a.project.config)
+    a.catalog=&catalog
+    main:=e.unique_active_catalog_entry(a.catalog,e.cat(catalog.root,"::main"))
+    if !testing.expect(t,main!=nil) { return }
+    ensure_editor_tab(a)
+    open_graph(a,graph)
+    current_graph(a).pan={41,-12}; current_graph(a).zoom=.8
+
+    new_editor_tab(a)
+    a.view_mode=.Relationships; a.preferred_view_mode=.Relationships
+    a.relation_depth=3; a.group_by_file=true
+    first_filters:=e.Relationship_Filter{.Call,.Type}
+    a.relationship_filters=first_filters
+    open_declaration_relationships(a,main)
+    a.view.pan={16,42}; a.view.zoom=.75
+
+    new_editor_tab(a)
+    a.preferred_view_mode=.Source
+    select_catalog_container(a,.File,file)
+    a.definition_links_enabled=false
+    a.source_side_tab=.Inspector
+    a.source_view_target_line=4
+    ui.get_container(&a.ui,"Source view").scroll={120,22}
+
+    new_editor_tab(a)
+    a.tabs.items[a.tabs.active].map_kind=.MemoryOverview
+    a.cleanup_review.page=.Overview
+    a.cleanup_review.overview_section=.Warnings
+    warnings:=&a.cleanup_review.lists[.Warnings]
+    warnings.filter.group=.File
+    warnings.filter.level=.Confirmed
+    warnings.filter.intentional_only=true
+
+    new_editor_tab(a)
+    a.view_mode=.Relationships; a.preferred_view_mode=.Relationships
+    a.relation_depth=1; a.group_by_file=false
+    a.relationship_filters=e.Relationship_Filter{}
+    open_declaration_relationships(a,main)
+    a.view.pan={-25,69}; a.view.zoom=.69
+    a.graph_sidebar_open=true; a.graph_sidebar_width=240
+    a.left_width=305; a.right_width=310; a.bottom_height=180
+    text_set(&a.query,"main"); text_set(&a.filter_package,"main"); text_set(&a.filter_tag,"review")
+    a.include_tests=true; a.show_inactive=true
+    a.hidden_catalog_kinds={.Type}; a.catalog_filters_open=true; a.favorite_only=true
+    root_key:=catalog_tree_path_key(.Directory,root)
+    set_catalog_tree_expansion(&a.catalog_expanded,root_key,false)
+    set_catalog_tree_expansion(&a.catalog_filter_expanded,root_key,true)
+    catalog_tree_container(a).scroll={0,44}
+    if !testing.expect_value(t,save_editor(a),"") { return }
+
+    b:=new(Editor)
+    init(b,home,root); defer dispose(b)
+    disk,err:=e.load_project(root)
+    if !testing.expect_value(t,err,"") { return }
+    testing.expect(t,disk.workspace.left_width==305 && disk.workspace.right_width==310 && disk.workspace.bottom_height==180)
+    b.project=disk
+    load_editor_workspace(b)
+    if !testing.expect(t,b.workspace_to_restore!=nil,"The workspace JSON decodes into restorable tabs") { return }
+    job:=e.Job{preview_ready=true,finished=true,catalog=e.build_catalog(root,&b.project.config)}
+    b.index_job=&job
+    service_index_job(b)
+    b.index_job=nil
+    if !testing.expect(t,len(b.tabs.items)==5 && b.tabs.active==4 && relation_view(b)) { return }
+    testing.expect(t,b.relation_focus==main.key && active_relationship_filters(b)=={} && !b.group_by_file && b.relation_depth==1)
+    testing.expect(t,b.view.pan=={-25,69} && b.view.zoom==.69)
+    testing.expect(t,text_get(&b.query)=="main" && text_get(&b.filter_package)=="main" && text_get(&b.filter_tag)=="review")
+    testing.expect(t,b.include_tests && b.show_inactive && b.catalog_filters_open && b.favorite_only && b.hidden_catalog_kinds=={.Type})
+    testing.expect(t,!b.catalog_expanded.states[root_key] && b.catalog_filter_expanded.states[root_key] && catalog_tree_container(b).scroll.y==44)
+    testing.expect(t,b.graph_sidebar_open && b.graph_sidebar_width==240)
+
+    // Exiting from a clean project saves panel changes and unvisited tabs.
+    before,_:=os.read_entire_file(e.project_path(root),context.allocator)
+    b.left_width=351; b.bottom_height=195
+    if !testing.expect(t,!b.dirty) || !testing.expect_value(t,save_editor_on_leave(b),"") { return }
+    after,_:=os.read_entire_file(e.project_path(root),context.allocator)
+    testing.expect(t,string(before)==string(after),"Workspace-only autosave leaves the project document intact")
+    b.left_width=305; b.bottom_height=180
+    load_editor_workspace(b)
+    if !testing.expect(t,restore_editor_workspace(b) && len(b.tabs.items)==5) { return }
+    testing.expect(t,b.left_width==351 && b.bottom_height==195)
+
+    switch_editor_tab(b,3)
+    testing.expect(t,cleanup_tab_active(b))
+    restore_workspace_memory(b)
+    warning_filter:=b.cleanup_review.lists[.Warnings].filter
+    testing.expect(t,b.cleanup_review.page==.Overview && warning_filter.group==.File &&
+                     warning_filter.level==.Confirmed && warning_filter.intentional_only)
+    switch_editor_tab(b,2)
+    testing.expect(t,b.view_mode==.Source && b.source_view_content.whole_file && same_path(b.source_view_content.file,file))
+    testing.expect(t,b.source_view_target_line==4 && !b.definition_links_enabled && b.source_side_tab==.Inspector)
+    testing.expect(t,ui.get_container(&b.ui,"Source view").scroll=={120,22})
+    switch_editor_tab(b,1)
+    testing.expect(t,relation_view(b) && b.relation_focus==main.key && active_relationship_filters(b)==first_filters && b.group_by_file && b.relation_depth==3)
+    testing.expect(t,b.view.pan=={16,42} && b.view.zoom==.75)
+    switch_editor_tab(b,0)
+    g:=current_graph(b)
+    testing.expect(t,b.view_mode==.VisualCode && g!=nil && g.id==graph && g.pan=={41,-12} && g.zoom==.8)
+
+    b.explore_only=true
+    if !testing.expect_value(t,save_editor(b),"") { return }
+    testing.expect(t,os.exists(e.join_path(e.metadata_dir(root),"exploration-workspace.json")) &&
+                     os.exists(e.join_path(e.metadata_dir(root),"workspace.json")))
+
+    b.explore_only=false
+    switch_editor_tab(b,2)
+    b.definition_links_enabled=true
+    text_set(&b.query,"helper")
+    other:=e.join_path(home,"other")
+    defer { e.destroy_job(b.index_job); e.destroy_syntax_store(&b.syntax_store); release_document_arena(b) }
+    if !testing.expect(t,os.make_directory_all(other)==nil && !b.dirty) { return }
+    if !testing.expect(t,open_project_directory(b,other),b.status) { return }
+    stored,_:=os.read_entire_file(e.join_path(e.metadata_dir(root),"workspace.json"),context.allocator)
+    outgoing:Workspace_State
+    if !testing.expect(t,json.unmarshal(stored,&outgoing)==nil && len(outgoing.tabs)==5) { return }
+    testing.expect(t,outgoing.active_tab==2 && outgoing.search=="helper" && outgoing.tabs[2].definition_links)
+    data,_:=os.read_entire_file(e.project_path(root),context.allocator)
+    testing.expect(t,string(data)==string(before),"Switching a clean project saves its workspace without touching the project document")
+}
+
+
+@test
+window_placement_save_and_load :: proc(t:^testing.T) {
+    context.allocator=context.temp_allocator
+    home:=e.join_path(odviser_home(),"build","window-placement-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
+    testing.expect(t,load_window_placement(home)==nil)
+    for maximized in ([2]bool{true,false}) {
+        expected:=gfx.Window_Placement{width=1000,height=720,maximized=maximized}
+        if !testing.expect_value(t,save_window_placement(home,expected),"") { return }
+        actual,ok:=load_window_placement(home).?
+        testing.expect(t,ok && actual==expected)
+    }
+}

@@ -1,0 +1,9 @@
+[
+  {"id":"double-free-through-wrapper","file":"cases.odin","proc":"double_release","anchor":"free(p)","kind":"Double_Free","expected":"definite","initial":"definite","evidence":"forward_release calls release(p), then the caller frees the same pointer."},
+  {"id":"use-before-release","file":"cases.odin","proc":"balanced","anchor":"p^ = 1","kind":"Use_After_Free","expected":"absent","initial":"absent","evidence":"The write precedes the only release of p."},
+  {"id":"read-through-sibling","file":"cases.odin","proc":"read_item","anchor":"return x.p^","kind":"Use_After_Free","expected":"definite","initial":"absent","evidence":"The only caller, sibling_calls, calls dispose(&x) before read_item(&x). They access the same field; there is no intervening replacement."},
+  {"id":"next-iteration-use","file":"cases.odin","proc":"carried","anchor":"p^ = i","kind":"Use_After_Free","expected":"definite","initial":"absent","evidence":"The loop executes twice. Iteration zero frees p. Iteration one writes through that same pointer."},
+  {"id":"overwritten-loop-allocation","file":"cases.odin","proc":"last_only","anchor":"for i in 0..<2 { p = new(int) }","kind":"Unreleased","expected":"definite","initial":"absent","evidence":"Two allocations replace p successively. Only the second pointer reaches the final free."},
+  {"id":"fresh-each-iteration","file":"cases.odin","proc":"balanced_iterations","anchor":"p^ = i","kind":"Use_After_Free","expected":"absent","initial":"absent","evidence":"Each execution writes to its own fresh allocation before freeing it in that iteration."},
+  {"id":"runtime-conditional-use","file":"cases.odin","proc":"runtime_choice","anchor":"p^ = 7","kind":"Use_After_Free","expected":"possible","initial":"possible","evidence":"maybe_release frees p exactly when the caller-supplied flag is true. The write executes with either flag value."}
+]

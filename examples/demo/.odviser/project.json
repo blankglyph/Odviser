@@ -1,0 +1,692 @@
+{
+	"version": 2,
+	"exploration_source": "",
+	"next_id": 40,
+	"config": {
+		"compiler": "odin",
+		"entry_package": ".",
+		"working_directory": ".",
+		"target": "",
+		"odin_root": "",
+		"library_roots": [],
+		"loaded_packages": [],
+		"collections": [],
+		"defines": [],
+		"run_arguments": []
+	},
+	"graphs": [
+		{
+			"id": 1,
+			"name": "double_value",
+			"package_dir": ".",
+			"package_name": "main",
+			"source_file": "",
+			"params": [
+				{
+					"id": 5,
+					"name": "x",
+					"type_name": "i32"
+				}
+			],
+			"results": [
+				{
+					"id": 6,
+					"name": "result",
+					"type_name": "i32"
+				}
+			],
+			"root_scope": 2,
+			"scopes": [
+				{
+					"id": 2,
+					"parent": 0,
+					"owner": 0,
+					"entry": 3,
+					"name": "Inputs"
+				}
+			],
+			"nodes": [
+				{
+					"id": 3,
+					"scope": 2,
+					"kind": "Entry",
+					"position": [
+						0.0,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [],
+					"outputs": [
+						{
+							"id": 4,
+							"name": "then",
+							"type_name": "",
+							"kind": "Execution",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						},
+						{
+							"id": 7,
+							"name": "x",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"name": "Inputs",
+					"value": "",
+					"type_name": "",
+					"operation": "",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 0,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				},
+				{
+					"id": 8,
+					"scope": 2,
+					"kind": "Literal",
+					"position": [
+						293.33334351,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [],
+					"outputs": [
+						{
+							"id": 9,
+							"name": "value",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"name": "Literal",
+					"value": "2",
+					"type_name": "i32",
+					"operation": "",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 0,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				},
+				{
+					"id": 10,
+					"scope": 2,
+					"kind": "Multiply",
+					"position": [
+						586.66668701,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [
+						{
+							"id": 11,
+							"name": "a",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						},
+						{
+							"id": 12,
+							"name": "b",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"outputs": [
+						{
+							"id": 13,
+							"name": "value",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"name": "Multiply",
+					"value": "",
+					"type_name": "i32",
+					"operation": "==",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 0,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				},
+				{
+					"id": 14,
+					"scope": 2,
+					"kind": "Return",
+					"position": [
+						880.0,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [
+						{
+							"id": 15,
+							"name": "exec",
+							"type_name": "",
+							"kind": "Execution",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						},
+						{
+							"id": 16,
+							"name": "result",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"outputs": [],
+					"name": "Return",
+					"value": "",
+					"type_name": "i32",
+					"operation": "",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 0,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				}
+			],
+			"links": [
+				{
+					"id": 17,
+					"from_node": 3,
+					"from_socket": 7,
+					"to_node": 10,
+					"to_socket": 11,
+					"broken": false
+				},
+				{
+					"id": 18,
+					"from_node": 8,
+					"from_socket": 9,
+					"to_node": 10,
+					"to_socket": 12,
+					"broken": false
+				},
+				{
+					"id": 19,
+					"from_node": 10,
+					"from_socket": 13,
+					"to_node": 14,
+					"to_socket": 16,
+					"broken": false
+				},
+				{
+					"id": 20,
+					"from_node": 3,
+					"from_socket": 4,
+					"to_node": 14,
+					"to_socket": 15,
+					"broken": false
+				}
+			],
+			"pan": [
+				0.0,
+				0.0
+			],
+			"zoom": 1.0,
+			"read_only": false
+		},
+		{
+			"id": 21,
+			"name": "main",
+			"package_dir": ".",
+			"package_name": "main",
+			"source_file": "",
+			"params": [],
+			"results": [],
+			"root_scope": 22,
+			"scopes": [
+				{
+					"id": 22,
+					"parent": 0,
+					"owner": 0,
+					"entry": 23,
+					"name": "Inputs"
+				}
+			],
+			"nodes": [
+				{
+					"id": 23,
+					"scope": 22,
+					"kind": "Entry",
+					"position": [
+						0.0,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [],
+					"outputs": [
+						{
+							"id": 24,
+							"name": "then",
+							"type_name": "",
+							"kind": "Execution",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"name": "Inputs",
+					"value": "",
+					"type_name": "",
+					"operation": "",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 0,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				},
+				{
+					"id": 25,
+					"scope": 22,
+					"kind": "Call",
+					"position": [
+						586.66668701,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [
+						{
+							"id": 26,
+							"name": "exec",
+							"type_name": "",
+							"kind": "Execution",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						},
+						{
+							"id": 28,
+							"name": "x",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"outputs": [
+						{
+							"id": 27,
+							"name": "then",
+							"type_name": "",
+							"kind": "Execution",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						},
+						{
+							"id": 29,
+							"name": "result",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"name": "double_value",
+					"value": "",
+					"type_name": "i32",
+					"operation": "",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 1,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "double_value",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				},
+				{
+					"id": 30,
+					"scope": 22,
+					"kind": "Literal",
+					"position": [
+						293.33334351,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [],
+					"outputs": [
+						{
+							"id": 31,
+							"name": "value",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"name": "Literal",
+					"value": "21",
+					"type_name": "i32",
+					"operation": "",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 0,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				},
+				{
+					"id": 32,
+					"scope": 22,
+					"kind": "Call",
+					"position": [
+						880.0,
+						0.0
+					],
+					"size": [
+						0.0,
+						0.0
+					],
+					"inputs": [
+						{
+							"id": 33,
+							"name": "exec",
+							"type_name": "",
+							"kind": "Execution",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						},
+						{
+							"id": 35,
+							"name": "value",
+							"type_name": "i32",
+							"kind": "Value",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"outputs": [
+						{
+							"id": 34,
+							"name": "then",
+							"type_name": "",
+							"kind": "Execution",
+							"default_value": "",
+							"has_default": false,
+							"default_value_bytes": []
+						}
+					],
+					"name": "print_value",
+					"value": "",
+					"type_name": "i32",
+					"operation": "",
+					"literal_source_mode": false,
+					"literal_source": "",
+					"value_bytes": [],
+					"read_address": false,
+					"callee_id": 0,
+					"store_after": 0,
+					"store_order_error": "",
+					"callee": "print_value",
+					"import_path": "",
+					"import_alias": "",
+					"body_scope": 0,
+					"else_scope": 0,
+					"branch_arms": [],
+					"join_node": 0,
+					"assignment_group": 0,
+					"stores_expanded": false,
+					"collapsed": false,
+					"source": {
+						"file": "",
+						"line": 0,
+						"column": 0,
+						"offset": 0,
+						"end_offset": 0
+					},
+					"archived_operator_inputs": [],
+					"operator_hidden_links": []
+				}
+			],
+			"links": [
+				{
+					"id": 36,
+					"from_node": 23,
+					"from_socket": 24,
+					"to_node": 25,
+					"to_socket": 26,
+					"broken": false
+				},
+				{
+					"id": 37,
+					"from_node": 25,
+					"from_socket": 27,
+					"to_node": 32,
+					"to_socket": 33,
+					"broken": false
+				},
+				{
+					"id": 38,
+					"from_node": 30,
+					"from_socket": 31,
+					"to_node": 25,
+					"to_socket": 28,
+					"broken": false
+				},
+				{
+					"id": 39,
+					"from_node": 25,
+					"from_socket": 29,
+					"to_node": 32,
+					"to_socket": 35,
+					"broken": false
+				}
+			],
+			"pan": [
+				-526.66668701,
+				-64.0
+			],
+			"zoom": 0.75949365,
+			"read_only": false
+		}
+	],
+	"types": [],
+	"annotations": [],
+	"generated": [
+		{
+			"path": "odviser_generated.odin",
+			"content_hash": 10002544130191299627
+		}
+	],
+	"layouts": [],
+	"workspace": {
+		"left_width": 275.0,
+		"right_width": 285.0,
+		"bottom_height": 210.0,
+		"active_graph": 21
+	}
+}

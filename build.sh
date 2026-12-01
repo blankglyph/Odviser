@@ -1,0 +1,35 @@
+#!/usr/bin/env sh
+set -eu
+cd "$(dirname "$0")"
+task_mode=release
+task_test=false
+task_explicit_release=false
+for task_argument in "$@"; do
+    case "$task_argument" in
+        debug|--debug) task_mode=debug ;;
+        release|--release) task_explicit_release=true ;;
+        test|--test) task_test=true ;;
+        *) printf 'Unknown build option: %s\n' "$task_argument" >&2; exit 2 ;;
+    esac
+done
+if [ "$task_mode" = debug ] && [ "$task_explicit_release" = true ]; then
+    printf 'Choose either release or debug\n' >&2
+    exit 2
+fi
+mkdir -p build/temp build/licenses
+export TMPDIR="$PWD/build/temp"
+cp src/desktop/fonts/OFL.txt build/licenses/NotoSans.txt
+task_output=build/Odviser
+task_flags=-o:speed
+if [ "$task_mode" = debug ]; then
+    task_output=build/Odviser-debug
+    task_flags=-debug
+fi
+odin build src/app "-out:$task_output" "-define:ODVISER_HOME=$PWD" "$task_flags"
+printf 'Built %s\n' "$task_output"
+if [ "$task_test" = true ]; then
+    odin test tests -out:build/acceptance
+    odin test src/app -out:build/app-tests
+    odin test src/ui -out:build/ui-tests
+    odin test src/desktop -out:build/desktop-tests
+fi

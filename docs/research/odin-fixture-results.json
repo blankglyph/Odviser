@@ -1,0 +1,310 @@
+{
+  "as_of": "2026-11-26",
+  "environment": "Windows x86-64; Odin dev-2026-10:84bc3fc21 for Odviser tests and LLVM IR; dev-2026-11 release binary identifying as dev-2026-11-nightly:9a69916 for semantic exports",
+  "odviser_base_commit": "3c09170 (working tree also contained edits)",
+  "explore": {
+    "odviser_cli_summary": "17 declarations, 4 files, 6 relationships",
+    "odviser_engine_relations": [
+      "Import | explore::package -> explore/lib::package | lib | unresolved=false",
+      "Data | explore::calculate -> explore::global_value | global_value | unresolved=false",
+      "Call | explore::calculate -> explore/lib::double | math.double | unresolved=false",
+      "Call | explore::calculate -> explore::calculate::indirect:callback | callback | unresolved=true",
+      "Data | explore::choose -> explore::choose_i | choose_i | unresolved=false",
+      "Data | explore::choose -> explore::choose_f | choose_f | unresolved=false"
+    ],
+    "cbm_0_8_1": {
+      "nodes": 23,
+      "edges_by_type": {
+        "CALLS": 1,
+        "CONTAINS_FILE": 4,
+        "CONTAINS_FOLDER": 1,
+        "DEFINES": 17,
+        "USAGE": 13
+      },
+      "calls": [
+        {
+          "source_kind": "Module",
+          "source": "main.odin",
+          "target": "double",
+          "target_file": "lib/math.odin",
+          "match": {
+            "callee": "double",
+            "confidence": 0.75,
+            "strategy": "unique_name",
+            "candidates": 1
+          }
+        }
+      ]
+    },
+    "four_input_sha256": {
+      "lib/math.odin": "84dba9e1c11d37298a8567618987bdf1628dde779a0d0c4ae8faafa3074e52b0",
+      "main.odin": "a589d13d09219b72c4204017b21213cd06c7bda72139c004ff67825737820493",
+      "platform_linux.odin": "0048f8d0576800df8c895d9468f1b0954b57b5dde6eb0bf9a0574a3cd5e5baf8",
+      "platform_windows.odin": "0da2cbab4693ae4ce85d7f9b1a842768fec68b3c1a3817649a85ce24c85a179c"
+    },
+    "ols_dev_2026_11": {
+      "transport": "stdio",
+      "document_symbols": [
+        "ANSWER",
+        "Mode",
+        "Vector",
+        "calculate",
+        "choose",
+        "choose_f",
+        "choose_i",
+        "global_value",
+        "identity",
+        "platform_value"
+      ],
+      "definition_of_math_double": "lib/math.odin:3",
+      "definition_of_callback": "main.odin:11 (parameter)",
+      "references_to_double_including_declaration": [
+        "main.odin:13",
+        "lib/math.odin:3"
+      ],
+      "callHierarchyProvider": "absent in initialize response"
+    },
+    "ctags_p6_2_20261011_0": [
+      {
+        "name": "Active",
+        "kind": "enumerator",
+        "line": 6,
+        "path": "main.odin"
+      },
+      {
+        "name": "Idle",
+        "kind": "enumerator",
+        "line": 6,
+        "path": "main.odin"
+      },
+      {
+        "name": "Mode",
+        "kind": "enum",
+        "line": 6,
+        "path": "main.odin"
+      },
+      {
+        "name": "Vector",
+        "kind": "struct",
+        "line": 5,
+        "path": "main.odin"
+      },
+      {
+        "name": "double",
+        "kind": "proc",
+        "line": 3,
+        "path": "lib/math.odin"
+      },
+      {
+        "name": "explore",
+        "kind": "package",
+        "line": 1,
+        "path": "main.odin"
+      },
+      {
+        "name": "explore",
+        "kind": "package",
+        "line": 1,
+        "path": "platform_linux.odin"
+      },
+      {
+        "name": "explore",
+        "kind": "package",
+        "line": 1,
+        "path": "platform_windows.odin"
+      },
+      {
+        "name": "global_value",
+        "kind": "var",
+        "line": 7,
+        "path": "main.odin"
+      },
+      {
+        "name": "linux_only",
+        "kind": "proc",
+        "line": 2,
+        "path": "platform_linux.odin"
+      },
+      {
+        "name": "math",
+        "kind": "importName",
+        "line": 3,
+        "path": "main.odin"
+      },
+      {
+        "name": "math",
+        "kind": "package",
+        "line": 1,
+        "path": "lib/math.odin"
+      },
+      {
+        "name": "platform_value",
+        "kind": "const",
+        "line": 20,
+        "path": "main.odin"
+      },
+      {
+        "name": "windows_only",
+        "kind": "proc",
+        "line": 2,
+        "path": "platform_windows.odin"
+      },
+      {
+        "name": "x",
+        "kind": "member",
+        "line": 5,
+        "path": "main.odin"
+      },
+      {
+        "name": "y",
+        "kind": "member",
+        "line": 5,
+        "path": "main.odin"
+      }
+    ],
+    "november_compiler_windows_amd64": {
+      "selected_uses": [
+        {
+          "use_byte": 286,
+          "symbol": "global_value",
+          "kind": "Variable",
+          "definition_file": "main.odin",
+          "definition_byte": 97
+        },
+        {
+          "use_byte": 322,
+          "symbol": "double",
+          "kind": "Procedure",
+          "definition_file": "lib/math.odin",
+          "definition_byte": 14
+        },
+        {
+          "use_byte": 347,
+          "symbol": "callback",
+          "kind": "Parameter",
+          "definition_file": "main.odin",
+          "definition_byte": 239
+        }
+      ],
+      "inactive_byte_ranges_flat": [
+        607,
+        630
+      ],
+      "platform_value": [
+        "1"
+      ]
+    },
+    "november_compiler_linux_amd64": {
+      "selected_uses": [
+        {
+          "use_byte": 286,
+          "symbol": "global_value",
+          "kind": "Variable",
+          "definition_file": "main.odin",
+          "definition_byte": 97
+        },
+        {
+          "use_byte": 322,
+          "symbol": "double",
+          "kind": "Procedure",
+          "definition_file": "lib/math.odin",
+          "definition_byte": 14
+        },
+        {
+          "use_byte": 347,
+          "symbol": "callback",
+          "kind": "Parameter",
+          "definition_file": "main.odin",
+          "definition_byte": 239
+        }
+      ],
+      "inactive_byte_ranges_flat": [
+        578,
+        601
+      ],
+      "platform_value": [
+        "2"
+      ]
+    },
+    "llvm": {
+      "input": "explore.ll emitted at -o:none with separate modules, from an exported wrapper passing choose_i to calculate",
+      "named_edges_in_dot_callgraph": [
+        [
+          "explore::calculate",
+          "math::double"
+        ]
+      ],
+      "ir_in_calculate": [
+        "%4 = call i32 @\"math::double\"(i32 %0, ptr %__.context_ptr)",
+        "%6 = call i32 %1(i32 %5, ptr %__.context_ptr)",
+        "store i32 0, ptr @\"explore::global_value\", align 4"
+      ]
+    }
+  },
+  "duplicate_names": {
+    "odviser_cli_summary": "8 declarations, 3 files, 5 relationships",
+    "odviser_engine_relations": [
+      "Import | same-name::package -> same-name/left::package | left | unresolved=false",
+      "Import | same-name::package -> same-name/right::package | right | unresolved=false",
+      "Call | same-name::calculate -> same-name::calculate::indirect:callback | callback | unresolved=true",
+      "Call | same-name::calculate -> same-name/left::double | a.double | unresolved=false",
+      "Call | same-name::calculate -> same-name/right::double | b.double | unresolved=false"
+    ],
+    "cbm_0_8_1": {
+      "nodes": 15,
+      "edges_by_type": {
+        "CALLS": 1,
+        "CONTAINS_FILE": 3,
+        "CONTAINS_FOLDER": 2,
+        "DEFINES": 9,
+        "USAGE": 6
+      },
+      "calls": [
+        {
+          "source_kind": "Module",
+          "source": "main.odin",
+          "target": "double",
+          "target_file": "right/math.odin",
+          "match": {
+            "callee": "double",
+            "confidence": 0.55,
+            "strategy": "suffix_match",
+            "candidates": 2
+          }
+        }
+      ]
+    },
+    "sources": {
+      "left/math.odin": "package left\ndouble :: proc(x: i32) -> i32 { return 2*x }\n",
+      "main.odin": "package entry\nimport a \"left\"\nimport b \"right\"\n\ncalculate :: proc(x: i32, callback: proc(i32) -> i32) -> i32 {\n    return callback(a.double(x) + b.double(x))\n}\n",
+      "right/math.odin": "package right\ndouble :: proc(x: i32) -> i32 { return x+x }\n"
+    },
+    "november_compiler_windows_amd64": {
+      "selected_uses": [
+        {
+          "use_byte": 122,
+          "symbol": "callback",
+          "kind": "Parameter",
+          "definition_file": "main.odin",
+          "definition_byte": 74
+        },
+        {
+          "use_byte": 133,
+          "symbol": "double",
+          "kind": "Procedure",
+          "definition_file": "left/math.odin",
+          "definition_byte": 13
+        },
+        {
+          "use_byte": 147,
+          "symbol": "double",
+          "kind": "Procedure",
+          "definition_file": "right/math.odin",
+          "definition_byte": 14
+        }
+      ],
+      "inactive_byte_ranges_flat": [],
+      "platform_value": []
+    }
+  }
+}
