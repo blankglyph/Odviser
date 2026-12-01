@@ -1,0 +1,42 @@
+# Project files, source edits, and compiler jobs
+
+To find a saved change, start with the folder you opened in Odviser. For an authored project, that folder contains both its Odin package and the editor's project file. For an external project, Odviser saves exploration metadata in the project's `.odviser` folder. Sessions launched with an explicit detached workspace use that workspace's `.odviser` folder. [How a workspace is chosen](../src/app/exploration_workspace.odin) · [Documentation overview](README.md)
+
+## What lives where
+
+A folder picked in the editor or passed on the command line opens at the selected path. Reopening a saved detached workspace uses its recorded source path and retains its layouts and notes.
+
+| Relative to | File | What to look for |
+| --- | --- | --- |
+| Authored project | `.odviser/project.json` | The graph and socket IDs, wires, settings, annotations, view layouts, and hashes of generated files. The checked-in demo is a readable example. |
+| Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
+| Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
+| Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
+| Explored project or detached workspace | `.odviser/project.json`, `.odviser/catalog.json` | **Save** records arrangements, notes, and the source catalog. Exploration uses `.odviser/layout.json` when an authored project already owns `project.json`. |
+| Authored project, explored project, or detached workspace | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
+| Authored project, explored project, or detached workspace | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
+| Odviser checkout | `.odviser/window.json` | The windowed size and whether Odviser opens maximized. |
+| Odviser checkout | `build/last-project.json` | The ten most recently opened projects and source folders, including their exploration workspaces. The newest entry is the default at launch. |
+
+The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Example project JSON](../examples/demo/.odviser/project.json) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
+
+## Which action writes which file?
+
+- **Save** records the current project, including incomplete graph edits. This lets you close a project with an invalid draft and come back to fix it. **Generate** validates the authored graphs, writes source and line maps, and saves the updated project. [Editor commands](../src/app/main.odin) · [Generated output](../src/engine/generate.odin)
+- **Create procedure** on an Explorer file creates a graph, associates it with that file, and gives it an initial Return. For a procedure with results, the editor also creates declarations to supply zero values. The creation dialog generates that destination immediately. Later Generate actions replace its managed section while preserving its handwritten prefix and suffix. [Explorer procedure creation](../src/app/explorer_authoring.odin) · [Marked sections and source preservation tests](../tests/source_authoring.odin)
+- **Apply** on a writable type or import card edits the corresponding Odin declaration. For an import alias change, the editor identifies references in that file that use the old alias. A local that happens to have the same name keeps its meaning. The editor parses the candidate text and checks that the file on disk still matches the original before replacing it and rebuilding the view. [Import alias handling](../src/engine/import_definitions.odin) · [Source replacement](../src/engine/type_source_editing.odin) · [Type editor](../src/app/type_view.odin)
+
+**If Generate reports a file conflict**, inspect the named file and its diff. The stored hash covers the entire file, including handwritten text around a managed section. Preserve any edits you need before reconciling the file with the last generated version. The writer checks every target before it starts replacing files. Each Odin file is replaced separately, so an I/O failure during a multi-file write can leave earlier files updated. [Write sequence](../src/engine/storage.odin)
+
+## From Check or Run to a diagnostic
+
+**Check**, **Build**, and **Run** all generate first. The compiler worker resolves the entry package and working directory from the project config. It passes configured collections, defines, and target to the compiler. **Check** asks Odin to check the package. **Build** requests an executable. **Run** builds and then launches it with the configured run arguments if the build succeeds. The worker collects standard output and standard error while the editor polls for completion. [Settings model](../src/engine/model.odin) · [Compiler command and process worker](../src/engine/jobs.odin)
+
+| Symptom | Where to look |
+| --- | --- |
+| Generate identifies an invalid card | Its diagnostic already contains a graph and, when available, a node ID. Start at that card's inputs, scope, and execution order. |
+| Odin reports a compile error on a generated line | The worker matches the reported path and line against the current source map. A match can select the responsible node or procedure. A diagnostic in handwritten code opens its source location. |
+| A successful build prints an unexpected value | Compare the generated Odin and the captured output. For a wrong relative file path at runtime, inspect `working_directory` and `run_arguments` in the project settings. |
+| Check, Build, and Run are unavailable | Inspect the workspace mode. An external source tree opens for read-only exploration. Use the bundled demo or a fresh authored project under the checkout to exercise compilation. |
+
+The acceptance tests include a compiler error mapped to a call, a signature error mapped to its procedure, a stopped executable, and generated-file conflicts. [Compiler and persistence tests](../tests/acceptance.odin) · [Read-only workspace tests](../tests/exploration_workspace.odin)

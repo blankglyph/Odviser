@@ -1,0 +1,51 @@
+param([switch]$Release, [switch]$Debug, [switch]$Test)
+$ErrorActionPreference = 'Stop'
+if ($Release -and $Debug) { throw 'Choose either -Release or -Debug' }
+Push-Location $PSScriptRoot
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
+try {
+    $buildTemp = New-Item -ItemType Directory -Path build/temp -Force
+    $env:TEMP = $buildTemp.FullName
+    $env:TMP = $buildTemp.FullName
+    $sdl = Join-Path ((& odin root).Trim()) 'vendor/sdl3'
+    foreach ($relative in 'SDL3.dll','ttf/SDL3_ttf.dll') {
+        $library = Get-Item -LiteralPath (Join-Path $sdl $relative)
+        $destination = Join-Path build $library.Name
+        if (!(Test-Path -LiteralPath $destination) -or (Get-FileHash -LiteralPath $destination).Hash -ne (Get-FileHash -LiteralPath $library.FullName).Hash) {
+            Copy-Item -LiteralPath $library.FullName -Destination $destination
+        }
+    }
+    $notices = New-Item -ItemType Directory -Path build/licenses -Force
+    Copy-Item -LiteralPath (Join-Path $sdl 'LICENSE.txt') -Destination (Join-Path $notices 'SDL3.txt')
+    Get-ChildItem -LiteralPath (Join-Path $sdl 'ttf') -Filter 'LICENSE*.txt' | Copy-Item -Destination $notices
+    Copy-Item -LiteralPath src/desktop/fonts/OFL.txt -Destination (Join-Path $notices 'NotoSans.txt')
+    # The executable users launch must be optimized, including a plain build.
+    # Keep unoptimized troubleshooting builds separate from that executable.
+    $taskFlags = @('-o:speed')
+    $taskOutput = 'build/Odviser.exe'
+    if ($Debug) {
+        $taskFlags = @('-debug')
+        $taskOutput = 'build/Odviser-debug.exe'
+    }
+    # Odin places its compiled .res beside the .rc file.
+    $iconResource = Join-Path $buildTemp.FullName 'Odviser.rc'
+    Set-Content -LiteralPath $iconResource -Encoding ascii -Value '101 ICON "src/desktop/icons/Odviser.ico"'
+    & odin build src/app "-out:$taskOutput" "-resource:$iconResource" "-define:ODVISER_HOME=$PSScriptRoot" @taskFlags
+    if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+    Write-Host "Built $taskOutput"
+    if ($Test) {
+        & odin test tests '-out:build/acceptance.exe'
+        if ($LASTEXITCODE -ne 0) { throw 'Acceptance tests failed' }
+        & odin test src/app '-out:build/app-tests.exe'
+        if ($LASTEXITCODE -ne 0) { throw 'App tests failed' }
+        foreach ($package in 'ui','desktop') {
+            & odin test "src/$package" "-out:build/$package-tests.exe"
+            if ($LASTEXITCODE -ne 0) { throw "$package tests failed" }
+        }
+    }
+} finally {
+    $env:TEMP = $previousTemp
+    $env:TMP = $previousTmp
+    Pop-Location
+}

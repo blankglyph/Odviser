@@ -1,0 +1,317 @@
+package main
+
+import "core:crypto/sha2"
+import "core:encoding/hex"
+import "core:encoding/json"
+import "core:fmt"
+import "core:mem"
+import "core:odin/tokenizer"
+import "core:os"
+import "core:slice"
+import "core:strings"
+import e "../engine"
+import ui "../ui"
+
+// Store one complete decision per evidence fingerprint. Independent findings
+// can be reviewed by separate editor instances without rewriting a shared list.
+Memory_Disposition :: struct {
+    version:int,
+    source_root,anchor,fingerprint,reason,title,file,procedure:string,
+    original_line,instances:int,
+    intentional:bool,
+}
+Memory_Decl_Tokens :: struct { digest:string, offsets:[dynamic]int }
+Memory_Reviews :: struct {
+    loaded,panel,history,editor_open:bool,
+    load_error:string,
+    records:map[string]Memory_Disposition,
+    tokens:map[int]Memory_Decl_Tokens, enclosing:map[int]int,
+    anchors,keys:map[int]string,
+    candidates:map[string][dynamic]int,
+    scanned:map[string]bool,
+    editing:int, // one-based warning index for the review draft
+    reason:Text_Buffer,
+    scope:Memory_Report_Scope,
+}
+memory_digest :: proc(s:string)->string {
+    state:sha2.Context_256; sha2.init_256(&state); sha2.update(&state,transmute([]u8)s)
+    digest:[32]u8; sha2.final(&state,digest[:]); return string(hex.encode(digest[:]))
+}
+memory_output_path :: proc(a:^Editor,leaf:string)->(string,string) {
+    if a.workspace_root=="" || a.local_root=="" || a.root=="" { return "","No configured Odviser workspace." }
+    if err:=e.validate_exploration_workspace(a.local_root,a.root,a.workspace_root); err!="" { return "",err }
+    path:=e.join_path(e.metadata_dir(a.workspace_root),leaf)
+    if err:=e.validate_local_output(a.local_root,path); err!="" { return "",err }
+    return path,""
+}
+memory_review_directory :: proc(a:^Editor)->(string,string) {
+    return memory_output_path(a,"memory-reviews")
+}
+// Use a short disk name even for deeply nested Windows workspaces. Verify the
+// full source namespace and SHA-256 fingerprint in the file before replacing it.
+memory_review_name :: proc(source,key:string)->string {
+    root:=source
+    when ODIN_OS==.Windows { root=strings.to_lower(source,context.temp_allocator) }
+    return fmt.aprintf("%s.json",memory_digest(fmt.tprintf("%s\x00%s",root,key))[:32])
+}
+memory_review_parent :: proc(a:^Editor,i:int)->int {
+    r:=&a.cleanup_review.reviews; d:=&a.catalog.entries[i]
+    if !d.nested_literal { return i }
+    if parent,ok:=r.enclosing[i]; ok { return parent }
+    context.allocator=mem.dynamic_arena_allocator(&a.cleanup_review.index_arena)
+    for &candidate,j in a.catalog.entries {
+        if !candidate.nested_literal && candidate.file==d.file && candidate.source.offset<=d.source.offset &&
+           candidate.source.end_offset>=d.source.end_offset { r.enclosing[i]=j; return j }
+    }
+    return i
+}
+memory_report_target :: proc(a:^Editor)->string {
+    if a.catalog.build_target!="" { return a.catalog.build_target }
+    return strings.to_lower(fmt.tprintf("%v_%v",ODIN_OS,ODIN_ARCH),context.temp_allocator)
+}
+memory_review_anchor :: proc(a:^Editor,i:int)->string {
+    v:=&a.cleanup_review; r:=&v.reviews
+    if key,ok:=r.anchors[i]; ok { return key }
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    w:=v.overview.warnings[i]; d:=a.catalog.entries[memory_review_parent(a,w.site.entry)]
+    file:=memory_list_place(a,w.site.entry).file
+    key:=memory_digest(fmt.tprintf("%s\x00%s\x00%s\x00%v",file,d.package_name,d.name,w.kind))
+    r.anchors[i]=key; return key
+}
+// Positions are token ordinals within the declaration. The digest includes
+// literals and Odin's inserted semicolons, and ignores comment tokens.
+memory_review_decl :: proc(a:^Editor,i:int)->Memory_Decl_Tokens {
+    v:=&a.cleanup_review
+    if result,ok:=v.reviews.tokens[i]; ok { return result }
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    entry:=&a.catalog.entries[i]; result:=Memory_Decl_Tokens{}
+    b:=strings.builder_make(context.temp_allocator)
+    if entry.file!=nil {
+        lo:=clamp(entry.source.offset,0,len(entry.file.src))
+        hi:=clamp(entry.source.end_offset,lo,len(entry.file.src))
+        lexer:tokenizer.Tokenizer; tokenizer.init(&lexer,entry.file.src[lo:hi],"",nil)
+        for {
+            t:=tokenizer.scan(&lexer); if t.kind==.EOF { break }
+            if t.kind==.Comment { continue }
+            fmt.sbprintf(&b,"%d/%d:",int(t.kind),len(t.text)); strings.write_string(&b,t.text)
+            append(&result.offsets,lo+t.pos.offset)
+        }
+    }
+    result.digest=memory_digest(strings.to_string(b)); v.reviews.tokens[i]=result
+    return result
+}
+memory_review_site :: proc(a:^Editor,b:^strings.Builder,s:e.Cleanup_Site) {
+    if s.source.file=="" { strings.write_string(b,"-\x00"); return }
+    parent:=memory_review_parent(a,s.entry); entry:=&a.catalog.entries[parent]; decl:=memory_review_decl(a,parent)
+    first,last:=0,len(decl.offsets)
+    for first<last { mid:=(first+last)/2; if decl.offsets[mid]<s.source.offset { first=mid+1 } else { last=mid } }
+    fmt.sbprintf(b,"%s\x00%s\x00%s\x00%s\x00%d\x00%s\x00%v\x00%s\x00%s\x00",memory_list_place(a,s.entry).file,
+                 entry.package_name,entry.name,decl.digest,first,"procedure literal" if strings.contains(s.label,"proc@") else s.label,s.deferred,
+                 e.memory_field_guard(&a.cleanup_review.index,a.catalog,s),e.memory_iteration_title(&a.cleanup_review.index,s))
+}
+memory_review_path :: proc(a:^Editor,b:^strings.Builder,p:e.Memory_Evidence) {
+    v:=&a.cleanup_review; idx:=&v.index
+    fmt.sbprintf(b,"path/%v/%v/%v\x00",p.fate,p.stop,p.possible)
+    if p.allocation>=0 {
+        memory_review_site(a,b,idx.allocations[p.allocation].site)
+        fmt.sbprintf(b,"ordering limited/%v\x00",v.overview.allocations[p.allocation].order_limited)
+    }
+    if p.allocator>=0 {
+        g:=v.overview.allocators[p.allocator]
+        fmt.sbprintf(b,"%v/%v\x00",g.kind,g.caps)
+        // A worker temp label contains its launch line. The launch site itself
+        // supplies the durable identity. Ambient domains have only their name.
+        if g.has_site { memory_review_site(a,b,g.site) } else { fmt.sbprintf(b,"%s\x00",g.label) }
+    }
+    if p.call!=0 { memory_review_site(a,b,idx.call_sites[p.call]) }
+    if outcome,ok:=report_outcome(v,p.selection); ok {
+        fmt.sbprintf(b,"result/%s/%v\x00",outcome.result,outcome.limited)
+        for frame:=outcome.path; frame!=nil; frame=frame.outer { memory_review_site(a,b,idx.call_sites[frame.call]) }
+        if outcome.replacement>0 { memory_review_site(a,b,idx.loop_replacements[outcome.replacement-1].site) }
+        if outcome.boundary>0 {
+            boundary:=idx.boundaries[outcome.boundary-1]
+            fmt.sbprintf(b,"%v/%s/%s\x00",boundary.kind,boundary.api,boundary.explanation)
+            memory_review_site(a,b,boundary.site)
+        }
+    }
+    if p.ownership>0 {
+        own:=idx.ownership[p.ownership-1]; fmt.sbprintf(b,"%s/%s/%v/%v/%v/%v",own.field,own.flag,own.state,own.limited,own.guarded_release,own.release_disabled)
+    }
+    for step in p.steps {
+        fmt.sbprintf(b,"%v\x00",step.kind); memory_review_site(a,b,step.site)
+        if step.call!=0 { memory_review_site(a,b,idx.call_sites[step.call]) }
+    }
+}
+memory_review_key :: proc(a:^Editor,i:int)->string {
+    v:=&a.cleanup_review; r:=&v.reviews; idx:=&v.index
+    if key,ok:=r.keys[i]; ok { return key }
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    w:=v.overview.warnings[i]; p:=memory_selected_path(v,{true,{.Warning,i,0}})
+    b:=strings.builder_make(context.temp_allocator)
+    fmt.sbprintf(&b,"1\x00%s\x00%s\x00%v\x00",memory_review_anchor(a,i),memory_report_target(a),a.include_tests)
+    for d in a.catalog.build_defines { fmt.sbprintf(&b,"%d:%s",len(d),d) }
+    fmt.sbprintf(&b,"\x00%v/%v/%v/%v/%v/%v/%v/%v/%v\x00",w.kind,w.possible,w.prior_iteration,w.backing_access,w.backing_move,p.fate,p.stop,p.possible,memory_finding_level(&v.overview,w))
+    memory_review_site(a,&b,w.site)
+    if w.has_related { memory_review_site(a,&b,w.related) }
+    if w.kind==.Use_After_Free || w.kind==.Double_Free {
+        site:=w.site; site.guard=w.condition
+        fmt.sbprintf(&b,"condition/%v/%v/%v/%s\x00",w.condition==e.GUARD_TRUE,w.condition==e.GUARD_FALSE,
+                     w.condition==e.GUARD_UNKNOWN,e.memory_field_guard(idx,a.catalog,site))
+    }
+    memory_review_path(a,&b,p)
+    if w.kind==.Allocator_Mismatch { fmt.sbprintf(&b,"%v\x00",memory_warning_route(&v.overview,w)) }
+    if w.kind==.No_Release || w.kind==.Temp_Escape {
+        owner:=v.overview.owners[w.owner]; fmt.sbprintf(&b,"%s/%v\x00",owner.label,owner.status)
+    }
+    if w.kind==.No_Release {
+        owner:=v.overview.owners[w.owner]
+        stores:=make([dynamic]string,context.temp_allocator)
+        for si in owner.unreleased_stores {
+            signature:=strings.builder_make(context.temp_allocator)
+            memory_review_site(a,&signature,idx.stores[si].site)
+            memory_review_path(a,&signature,memory_selected_path(v,{true,{.Store,si,-1}}))
+            append(&stores,memory_digest(strings.to_string(signature)))
+        }
+        slice.sort(stores[:]); for digest in stores { strings.write_string(&b,digest) }
+    }
+    if w.borrow_row>0 {
+        x:=v.overview.borrows[w.borrow_row-1]; fmt.sbprintf(&b,"%v/%v/%v",x.state,x.limited,x.uncertain_offset)
+        memory_review_site(a,&b,x.owner)
+    }
+    if w.kind==.Async_Lifetime {
+        x:=v.overview.async_lifetimes[w.async_row]; fmt.sbprintf(&b,"%v/%s/%s/%d/%v",x.state,x.subject,x.member,x.argument,x.limited)
+    }
+    if w.kind==.Boundary_Cleanup {
+        x:=idx.boundaries[w.boundary]; fmt.sbprintf(&b,"%v/%s/%s",x.kind,x.api,x.explanation)
+    }
+    key:=memory_digest(strings.to_string(b)); r.keys[i]=key; return key
+}
+memory_review_scan :: proc(a:^Editor,anchor:string) {
+    v:=&a.cleanup_review; r:=&v.reviews
+    if r.scanned[anchor] { return }
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    r.scanned[anchor]=true
+    for _,i in v.overview.warnings {
+        if memory_review_anchor(a,i)!=anchor { continue }
+        key:=memory_review_key(a,i); group:=r.candidates[key]
+        append(&group,i); r.candidates[key]=group
+    }
+}
+memory_reviews_load :: proc(a:^Editor) {
+    v:=&a.cleanup_review; r:=&v.reviews
+    if r.loaded || a.workspace_root=="" || a.local_root=="" { return }
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    r.loaded=true
+    dir,err:=memory_review_directory(a)
+    if err!="" { r.load_error=strings.clone(err); return }
+    if !os.exists(dir) { return }
+    files,io_err:=os.read_directory_by_path(dir,-1,context.temp_allocator)
+    if io_err!=nil { r.load_error="Could not read saved memory reviews."; return }
+    for file in files {
+        if !strings.has_suffix(file.name,".json") { continue }
+        path:=e.join_path(dir,file.name)
+        if e.validate_local_output(a.local_root,path)!="" { r.load_error="A saved review has an unsafe path."; continue }
+        bytes,read_err:=os.read_entire_file(path,context.temp_allocator)
+        record:Memory_Disposition
+        if read_err!=nil || json.unmarshal(bytes,&record)!=nil || record.version!=1 ||
+           len(record.fingerprint)!=64 || file.name!=memory_review_name(record.source_root,record.fingerprint) || record.instances<=0 || strings.trim_space(record.reason)=="" {
+            r.load_error="A saved review is unreadable or has an unsupported version."; continue
+        }
+        if !e.same_path(record.source_root,a.root) { continue }
+        if record.intentional { r.records[record.fingerprint]=record; memory_review_scan(a,record.anchor) }
+    }
+}
+memory_disposition :: proc(a:^Editor,i:int)->(Memory_Disposition,bool) {
+    r:=&a.cleanup_review.reviews; key:=r.keys[i]; record,ok:=r.records[key]
+    return record,ok && len(r.candidates[key])==record.instances
+}
+memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)->bool {
+    v:=&a.cleanup_review; r:=&v.reviews
+    if i<0 || i>=len(v.overview.warnings) { return false }
+    memory_reviews_load(a)
+    reason:=strings.trim_space(reason)
+    if reason=="" { a.status="Enter a reason for this review."; return false }
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    dir,err:=memory_review_directory(a); if err!="" { set_status(a,"%s",err); return false }
+    anchor:=memory_review_anchor(a,i); memory_review_scan(a,anchor); key:=memory_review_key(a,i)
+    w:=v.overview.warnings[i]; decl:=&a.catalog.entries[w.site.entry]
+    record:=Memory_Disposition{1,e.canonical_path(a.root),anchor,key,strings.clone(reason),strings.clone(memory_warning_title(&v.overview,w)),
+                              memory_list_place(a,w.site.entry).file,decl.name,w.site.source.line,len(r.candidates[key]),intentional}
+    path:=e.join_path(dir,memory_review_name(record.source_root,key))
+    if e.validate_local_output(a.local_root,path)!="" { a.status="Invalid review destination."; return false }
+    existing:=os.exists(path)
+    if existing {
+        bytes,read_err:=os.read_entire_file(path,context.temp_allocator); saved:Memory_Disposition
+        if read_err!=nil || json.unmarshal(bytes,&saved)!=nil || saved.version!=1 || saved.fingerprint!=key || !e.same_path(saved.source_root,a.root) {
+            a.status="Could not verify the existing review file."; return false
+        }
+    }
+    data,jerr:=json.marshal(record,{pretty=true}); if jerr!=nil { a.status="Could not encode the review."; return false }
+    if failure:=e.write_metadata_file(path,data,replace_existing=existing); failure!="" { set_status(a,"%s",failure); return false }
+    if !existing {
+        // An exclusive metadata publish also succeeds if another editor won the
+        // create race. Only reflect a decision in the UI after it reached disk.
+        published,read_err:=os.read_entire_file(path,context.temp_allocator)
+        if read_err!=nil || string(published)!=string(data) {
+            a.status="The review changed in another editor. Reopen the overview to load it."; return false
+        }
+    }
+    if intentional { r.records[key]=record } else { delete_key(&r.records,key) }
+    for section in ([2]Overview_Section{.Warnings,.Notes}) {
+        list:=&v.lists[section]
+        for &row in list.rows { _,row.intentional=memory_disposition(a,row.item) }
+        list.filtered=false
+    }
+    r.editing=0; r.reason={}; r.editor_open=false; r.loaded=true
+    a.status="Saved intentional finding." if intentional else "Reopened finding."
+    return true
+}
+memory_review_editor :: proc(a:^Editor) {
+    ctx:=&a.ui; v:=&a.cleanup_review; r:=&v.reviews; i:=v.item
+    memory_reviews_load(a)
+    record,accepted:=memory_disposition(a,i)
+    if accepted { row(ctx,44); ui.text(ctx,fmt.tprintf("Intentional · %s",record.reason)) }
+    open:=r.editor_open && r.editing==i+1
+    row(ctx)
+    rect:=ui.layout_next(ctx)
+    id:=ui.get_id(ctx,"Review finding")
+    if ui.button_pressed(ctx,id,rect) {
+        open=!open
+        r.editor_open=open
+        if open && r.editing!=i+1 {
+            r.editing=i+1; r.reason={}
+            if accepted { text_set(&r.reason,record.reason) }
+            memory_review_scan(a,memory_review_anchor(a,i))
+        }
+    }
+    ui.draw_control_frame(ctx,id,rect,.BUTTON)
+    ui.draw_control_text(ctx,"Close review" if open else "Review finding",rect,.TEXT,{.ALIGN_CENTER})
+    if !open { return }
+    row(ctx); _=ui.textbox_raw(ctx,r.reason.bytes[:],&r.reason.length,ui.get_id(ctx,"Review reason"),ui.layout_next(ctx),"Reason for accepting this finding")
+    count:=len(r.candidates[r.keys[i]])
+    row(ctx)
+    if button(ctx,fmt.tprintf("Mark %d equivalent findings intentional",count) if count>1 else "Mark intentional") {
+        _=memory_save_disposition(a,i,text_get(&r.reason),true)
+    }
+    if accepted { row(ctx); if button(ctx,"Reopen finding") { _=memory_save_disposition(a,i,record.reason,false) } }
+}
+memory_review_history :: proc(a:^Editor) {
+    ctx:=&a.ui; v:=&a.cleanup_review; r:=&v.reviews
+    ids:=make([dynamic]string,context.temp_allocator)
+    for id in r.records { append(&ids,id) }
+    slice.sort(ids[:])
+    if len(ids)==0 { row(ctx); ui.text(ctx,"No intentional findings have been saved.") }
+    for id in ids {
+        record:=r.records[id]; matches:=r.candidates[id]
+        current:=len(matches)==record.instances
+        ui.push_id(ctx,id); defer ui.pop_id(ctx)
+        row(ctx); ui.heading(ctx,record.title)
+        row(ctx,44); ui.text(ctx,fmt.tprintf("%s · %s:%d · %s",record.procedure,record.file,record.original_line,record.reason))
+        if !current { row(ctx); ui.text(ctx,"Previous review · no exact current match"); continue }
+        row(ctx); if button(ctx,"Inspect intentional finding") {
+            i:=matches[0]; section:=memory_warning_section(v.overview.warnings[i].kind)
+            memory_switch_list(v,section); list:=&v.lists[section]; list.filter={}; list.restore_scroll=true; list.reveal=true
+            memory_list_choose(v,Memory_List_Row{item=i},""); r.panel=false
+        }
+    }
+}

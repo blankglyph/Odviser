@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 24 24">
+  <title>Odviser</title>
+  <path fill="#80dec0" d="M5 0h14l5 5v14l-5 5H5l-5-5V5z"/>
+  <g stroke="#0e2722" stroke-width="2">
+    <path fill="none" d="m7 15 10-6"/>
+    <g fill="#80dec0">
+      <circle cx="7" cy="15" r="2.5"/>
+      <circle cx="17" cy="9" r="2.5"/>
+    </g>
+  </g>
+</svg>

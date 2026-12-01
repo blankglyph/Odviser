@@ -1,0 +1,102 @@
+package main
+
+import "core:mem"
+import "core:strings"
+import "core:testing"
+import e "../engine"
+import ui "../ui"
+
+reset_test_panel :: proc(a:^Editor) { cleanup_result_panel(a,{0,0,1400,1400}) }
+reset_test_texts :: proc(a:^Editor) -> map[string]bool {
+    seen:=make(map[string]bool,context.temp_allocator)
+    for c in a.ui.commands { if text,ok:=c.variant.(ui.Command_Text); ok { seen[text.str]=true } }
+    return seen
+}
+reset_test_select :: proc(a:^Editor,procedure:string,nth:=0) -> bool {
+    v:=&a.cleanup_review; count:=0
+    for reset,i in v.index.resets {
+        if a.catalog.entries[reset.site.entry].name!=procedure { continue }
+        if count==nth { select_cleanup_reset(v,i); return true }
+        count+=1
+    }
+    return false
+}
+
+@test
+memory_reset_timeline_reads_one_reset_as_time :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/cleanup_review"); defer path_test_close(a)
+    v:=&a.cleanup_review; v.page=.Resets
+    if !testing.expect(t,reset_test_select(a,"review")) { return }
+    kinds:bit_set[e.Cleanup_Kind]
+    for item in v.result.items { kinds+={item.kind} }
+    testing.expect(t,.Allocation in kinds && kinds&{.At_Reset,.External_Store,.Prior_Store}!={} && kinds&{.Later_Read,.Unknown_Call}!={})
+
+    ui.begin(&a.ui); reset_test_panel(a); ui.end(&a.ui)
+    texts:=reset_test_texts(a)
+    for needle in ([]string{"Before the reset","After the reset","Earlier reset or allocator creation"}) {
+        testing.expectf(t,texts[needle],"Missing %s",needle)
+    }
+    cut:=false
+    for s in texts { if strings.has_prefix(s,"Arena reset  ·  review:") { cut=true } }
+    testing.expect(t,cut)
+    for kind in kinds {
+        testing.expectf(t,texts[cleanup_kind_title(kind)],"Missing heading for %v",kind)
+        testing.expectf(t,texts[reset_timeline_note(kind)],"Missing note for %v",kind)
+    }
+
+    // A row selects its site for the Source evidence panel.
+    target:= -1
+    for item,i in v.result.items {
+        if item.kind!=.Allocation { continue }
+        unique:=true
+        for other,j in v.result.items { if j!=i && other.site.label==item.site.label { unique=false } }
+        if unique { target=i; break }
+    }
+    if !testing.expect(t,target>=0) { return }
+    path_test_click(t,a,reset_test_panel,v.result.items[target].site.label,true)
+    testing.expect_value(t,v.finding,target)
+
+    // A filter keeps only its group.
+    path_test_click(t,a,reset_test_panel,"Later uses (")
+    testing.expect(t,v.section==.Later_Uses && v.finding== -1)
+    ui.begin(&a.ui); reset_test_panel(a); ui.end(&a.ui)
+    texts=reset_test_texts(a)
+    testing.expect(t,!texts[cleanup_kind_title(.Allocation)] && (texts[cleanup_kind_title(.Later_Read)] || texts[cleanup_kind_title(.Unknown_Call)]))
+
+    ui.input_key_down(&a.ui,.RIGHT); ui.input_key_up(&a.ui,.RIGHT)
+    ui.begin(&a.ui); reset_test_panel(a); ui.end(&a.ui)
+    testing.expect_value(t,v.section,.All)
+
+    draw_narrow :: proc(a:^Editor) {
+        if a.popup==.MemoryFilterChoice { ui.capture_root(&a.ui,ui.get_container(&a.ui,popup_title(a.popup))) }
+        cleanup_result_panel(a,{0,0,260,720})
+        popup_ui(a,800,740)
+    }
+    path_test_click(t,a,draw_narrow,"All (")
+    if !testing.expect(t,a.popup==.MemoryFilterChoice && v.filter_menu.choice==.Reset_Results) { return }
+    path_test_click(t,a,draw_narrow,"References (")
+    testing.expect(t,a.popup==.None && v.section==.References)
+    ui.begin(&a.ui); reset_test_panel(a); ui.end(&a.ui)
+    texts=reset_test_texts(a)
+    testing.expect(t,!texts[cleanup_kind_title(.Allocation)] &&
+                     (texts[cleanup_kind_title(.At_Reset)] || texts[cleanup_kind_title(.External_Store)] ||
+                      texts[cleanup_kind_title(.Prior_Store)]))
+}
+
+@test
+memory_reset_timeline_starts_at_the_previous_reset :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/cleanup_review"); defer path_test_close(a)
+    v:=&a.cleanup_review; v.page=.Resets
+    // successive resets `first` twice: the second reset's lifetime starts at the first.
+    resets:=make([dynamic]int,context.temp_allocator)
+    for reset,i in v.index.resets { if a.catalog.entries[reset.site.entry].name=="successive" && strings.contains(reset.site.text,"&first") { append(&resets,i) } }
+    if !testing.expect(t,len(resets)==2) { return }
+    later:=resets[0] if v.index.resets[resets[0]].site.order>v.index.resets[resets[1]].site.order else resets[1]
+    earlier:=resets[1] if later==resets[0] else resets[0]
+    testing.expect_value(t,reset_timeline_previous(&v.index,v.index.resets[later]),earlier)
+    testing.expect_value(t,reset_timeline_previous(&v.index,v.index.resets[earlier]),-1)
+}
