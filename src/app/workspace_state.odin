@@ -2,6 +2,7 @@ package main
 
 import "base:runtime"
 import "core:encoding/json"
+import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:strings"
@@ -59,6 +60,7 @@ Workspace_State :: struct {
     graph_sidebar_open:bool,
     graph_sidebar_width:f32,
     left_width,right_width,bottom_height:f32,
+    memory_details:map[string]f32, // Memory overview split by page name; missing: the default
     memory:Maybe(Workspace_Memory_State),
 }
 
@@ -90,6 +92,9 @@ save_editor_workspace :: proc(a:^Editor) -> string {
         explorer_scroll=catalog_tree_container(a).scroll,
         graph_sidebar_open=a.graph_sidebar_open,graph_sidebar_width=a.graph_sidebar_width,
         left_width=a.left_width,right_width=a.right_width,bottom_height=a.bottom_height,
+    }
+    for share,page in a.memory_details_share {
+        if share>0 { state.memory_details[fmt.aprint(page)]=share }
     }
     active_bookmark:Nav_Location
     defer delete(active_bookmark.selection)
@@ -151,6 +156,9 @@ load_editor_workspace :: proc(a:^Editor) {
     a.workspace_to_restore=state
     if state.left_width>0 && state.right_width>0 && state.bottom_height>0 {
         a.left_width=state.left_width; a.right_width=state.right_width; a.bottom_height=state.bottom_height
+    }
+    for page in Memory_Page {
+        if share,ok:=state.memory_details[fmt.tprint(page)]; ok && share>0 && share<1 { a.memory_details_share[page]=share }
     }
 }
 

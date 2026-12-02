@@ -133,6 +133,7 @@ Editor :: struct {
     favorite_only,show_inactive:bool,
     hidden_catalog_kinds:Catalog_Kinds,
     left_width,right_width,bottom_height:f32,
+    memory_details_share:[Memory_Page]f32, // Memory overview details as a share of its height; 0 is the page default
     canvas:gfx.Rectangle,
     compact_visual_code:bool,
     canvas_middle_drag:bool,
