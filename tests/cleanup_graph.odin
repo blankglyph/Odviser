@@ -1,6 +1,7 @@
 package acceptance
 
 import "core:mem"
+import "core:slice"
 import "core:testing"
 import e "../src/engine"
 
@@ -56,6 +57,63 @@ cleanup_search_reuses_storage_without_sharing_caller_results :: proc(t:^testing.
         testing.expect_value(t,e.cleanup_reached_at(reached,6,1),seed==2)
         testing.expect_value(t,e.cleanup_reached_at(reached,7,3),seed==1)
         testing.expect(t,!e.cleanup_reached(reached,4))
+    }
+}
+
+@test
+store_frame_summaries_preserve_each_stores_origins_and_callers :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    idx:=e.Cleanup_Index{next=14,forward={allocator=context.allocator},backward={allocator=context.allocator}}
+    // Two calls store different actuals. Their common callee has a nested
+    // call, a recursive edge, and another input through shared storage.
+    e.cleanup_link(&idx,1,3,20); e.cleanup_link(&idx,2,3,21)
+    e.cleanup_link(&idx,3,10,30); e.cleanup_link(&idx,10,11)
+    e.cleanup_link(&idx,11,10,31); e.cleanup_link(&idx,11,4,-30)
+    e.cleanup_link(&idx,4,5,-20); e.cleanup_link(&idx,4,6,-21)
+    idx.shared[9]=true; e.cleanup_link(&idx,8,9); e.cleanup_link(&idx,9,4)
+    e.cleanup_link(&idx,5,7,kind=.Contains_Key)
+    e.cleanup_link(&idx,6,7,kind=.Contains)
+    facts:map[int]int
+    for value in ([]int{1,2,8,10,11}) { facts[e.cleanup_fact(value,1)]=value }
+    roles:=e.memory_allocation_roles(&idx,[]int{1,2,8,10,11})
+    q:=e.Cleanup_Origin_Query{facts=facts,allocator=context.allocator}
+    search:=e.Cleanup_Search{index=&idx,first_state=make([]int,idx.next+1)}
+    options:=e.Cleanup_Flow_Options{backward=true,roles=roles,origins=&q}
+    seeds:=[]int{e.cleanup_fact(5,1),e.cleanup_fact(6,1),e.cleanup_fact(7,3),e.cleanup_fact(7,2)}
+    cached:e.Cleanup_Store_Summaries
+    preparation:=q; preparation.prepare_stores=&cached
+    prepare:=options; prepare.origins=&preparation
+    probe:=e.Cleanup_Search{index=&idx,first_state=search.first_state}
+    _=e.cleanup_flow(&probe,idx.backward,seeds,prepare,work_limit=1)
+    testing.expect(t,probe.limited && !cached.ready && !search.limited)
+    _=e.cleanup_flow(&search,idx.backward,seeds,prepare)
+    if !testing.expect(t,cached.ready) { return }
+    for seed,i in seeds {
+        q.store_frames=nil
+        _=e.cleanup_flow(&search,idx.backward,[]int{seed},options)
+        direct:=q.result
+        q.store_frames=&cached
+        _=e.cleanup_flow(&search,idx.backward,[]int{seed},options)
+        reused:=q.result
+        testing.expect_value(t,1 in reused.frames,i==0 || i==2)
+        testing.expect_value(t,2 in reused.frames,i==1 || i==3)
+        testing.expect(t,8 in reused.frames && 10 in reused.frames)
+        testing.expect_value(t,len(reused.frames),len(direct.frames))
+        for alloc,wanted in direct.frames {
+            got:=reused.frames[alloc]
+            slice.sort(wanted[:]); slice.sort(got[:])
+            testing.expect(t,slice.equal(wanted[:],got[:]))
+        }
+        testing.expect_value(t,len(reused.parents),len(direct.parents))
+        for frame,wanted in direct.parents {
+            got:=reused.parents[frame]
+            counts:map[e.Cleanup_Caller]int
+            for parent in wanted { counts[parent]+=1 }
+            for parent in got { counts[parent]-=1 }
+            for _,count in counts { testing.expect_value(t,count,0) }
+        }
     }
 }
 

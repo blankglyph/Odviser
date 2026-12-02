@@ -76,6 +76,36 @@ The `memory` object records wall time from opening the overview until its result
 
 The analyzer now creates synthetic field copies for members that can carry a reference or whose layout it cannot establish. It keeps explicit field accesses. The value graph uses paged adjacency lists and stores ordinary links in two machine words. Annotated links retain their call direction, branch, container role and source evidence. The preliminary release-order search stores compact states and predecessor indices, then reconstructs full source steps on candidate paths.
 
+### Cold Memory overview on a large project
+
+The median time from opening Memory overview to seeing results fell from **38.46 s to 24.64 s** on a separate Odin application. The catalog contained 870 files and 25,520 declarations, including dependencies. With tests excluded, the overview reported 1,617 allocation instances, 197 owners and 1,281 findings.
+
+| Windows release build | Three cold opens (s) | Median cached reopen (s) | Median cold peak working set (MiB) |
+| --- | --- | ---: | ---: |
+| Before, `81b3731` | 38.46, 34.44, 39.44 | 1.23 | 2,063 |
+| After | 27.63, 23.29, 24.64 | 1.25 | 2,064 |
+
+The original analyzer visited 36 million graph states across 381 queries tracing stored values back to allocations. Multiple stores entered the same callee with the same value. The optimized traversal computes which allocations, nested calls, shared values and return edges are reachable inside that invocation once. Each store still establishes its own callers and consumes only the exits matching its calls. Small analyses use the direct traversal. Larger analyses use the summaries only after a bounded search covers every remaining store. An incomplete preparation falls back to direct searches with their original work budget.
+
+The cleanup index also reuses the result of substituting a Boolean ownership condition through the same caller frames within one ownership search.
+
+| Engine work | Before | After |
+| --- | ---: | ---: |
+| Build the cleanup index | 3.92 s | 3.55 s |
+| Ownership analysis within that index | 1.01 s | 0.71 s |
+| Group allocators | 2.30 s | 2.56 s |
+| Compute allocation fates | 0.28 s | 0.28 s |
+| Match owner stores to releases | 18.19 s | 6.74 s |
+| Compute the complete overview after indexing | 31.03 s | 19.64 s |
+
+Separate engine runs timed the index three times and the full overview twice per build. The table gives medians. A follow-up isolated allocator grouping on the same saved index. Across six runs per build, its median was 2.20 s before and 2.22 s after. On a smaller package with 173 allocation instances, the median for the index and overview together was 148 ms before and 146 ms after across five runs per build.
+
+Both binaries used Odin `dev-2026-10:84bc3fc21` with `-o:speed` on a Windows AMD64 machine with an i7-8700K. The runs used the app's `--profile-memory` workload, the SDL dummy video driver and 12 post-load frames. Each cold sample started in a new workspace. Each cached sample reopened that workspace in another process. The build order alternated across pairs. Peak working set covers the whole process. To repeat, use the memory profiler command above with the same source tree in both builds and a fresh workspace for each pair of cold and warm measurements.
+
+All 15 fixture configurations produced matching reports, including ordered evidence steps. A comparison on the same saved large-project index matched every reported row and limit, including 26,559 ownership records and 523 asynchronous lifetimes. All 197 owner records also matched byte for byte when exported in display order. The optimized app reopened the original build's cache. A regression test exercises distinct callers, nested and recursive calls, shared storage, map keys and values, and a preparation that reaches its work budget. [Regression test](../tests/cleanup_graph.odin)
+
+Independent cold indexes of the large application agreed on all allocation fates, allocators and warnings. They sometimes selected a different caller as evidence. All 55 differing proofs, including their stop reasons, also occurred in runs of the original binary. One field's mixed-receiver flag varied in both builds before ownership analysis began.
+
 ### Reopening a saved Memory overview
 
 Run the `--profile-memory` command above twice against the same workspace. The report's `memory.cache_hit` field identifies a restored overview. The worker stores the static outcomes, warnings and the query index together, including both traversal orders of the evidence graph. Reopening verifies the source inventory and content hashes, build configuration, test selection, and ordered catalog declaration identities. The snapshot has a format and analyzer revision and a payload checksum. The worker replaces the file atomically after a successful build.

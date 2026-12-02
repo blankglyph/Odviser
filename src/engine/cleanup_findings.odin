@@ -41,7 +41,11 @@ Cleanup_Origins :: struct {
     parents:map[int][]Cleanup_Caller,
     limited:bool,
 }
-Cleanup_Origin_Query :: struct { facts:map[int]int, allocator:mem.Allocator, result:Cleanup_Origins }
+Cleanup_Origin_Query :: struct {
+    facts:map[int]int, allocator:mem.Allocator, result:Cleanup_Origins,
+    visited:int,
+    prepare_stores,store_frames:^Cleanup_Store_Summaries, // build once from all remaining seeds, then query individual stores
+}
 Cleanup_Flow_State :: struct {
     seen:map[[2]int]bool, work:[dynamic][2]int, reached:Cleanup_Reached,
     trace_origins:bool,
@@ -152,12 +156,19 @@ cleanup_collect_origins :: proc(f:^Cleanup_Flow_State,q:^Cleanup_Origin_Query) {
     out.frames=make(map[int][dynamic]int,q.allocator)
     out.parents=make(map[int][]Cleanup_Caller,q.allocator)
     pending:[dynamic]int
+    record :: proc(q:^Cleanup_Origin_Query,pending:^[dynamic]int,alloc,frame:int) {
+        frames:=q.result.frames[alloc]; frames.allocator=q.allocator
+        append(&frames,frame); q.result.frames[alloc]=frames
+        if frame!=0 { append(pending,frame) }
+    }
     for state in f.work {
         frame,fact:=state[0],state[1]
-        alloc,found:=q.facts[fact]; if !found { continue }
-        frames:=out.frames[alloc]; frames.allocator=q.allocator
-        append(&frames,frame); out.frames[alloc]=frames
-        if frame!=0 { append(&pending,frame) }
+        if q.store_frames!=nil && frame!=0 {
+            info:=q.store_frames.frames[frame]
+            for alloc in info.allocations { record(q,&pending,alloc,frame) }
+        } else if alloc,found:=q.facts[fact]; found {
+            record(q,&pending,alloc,frame)
+        }
     }
     for head:=0;head<len(pending);head+=1 {
         frame:=pending[head]
@@ -178,7 +189,7 @@ cleanup_collect_origins :: proc(f:^Cleanup_Flow_State,q:^Cleanup_Origin_Query) {
 //
 // Positive edge calls enter a callee, negative ones return from it. In the
 // backward edge map the signs are swapped, so the same search runs backward.
-cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=Cleanup_Flow_Options{}) -> Cleanup_Reached {
+cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=Cleanup_Flow_Options{},work_limit:=CLEANUP_FLOW_LIMIT) -> Cleanup_Reached {
     idx:=s.index
     reached:Cleanup_Reached
     if options.origins==nil { reached=make(Cleanup_Reached) }
@@ -198,13 +209,28 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
     for seed in seeds {
         if options.relevant==nil || options.relevant[cleanup_fact_value(seed)] { cleanup_propagate(&f,initial,seed) }
     }
+    store_frames:^Cleanup_Store_Summaries
+    if options.origins!=nil { store_frames=options.origins.store_frames }
     for head:=0;head<len(f.work);head+=1 {
         if head%1024==0 && cleanup_stopping(idx) {
             if options.origins!=nil { options.origins.result={} }
             return reached
         }
-        if head>=CLEANUP_FLOW_LIMIT { s.limited=true; break }
+        if head>=min(work_limit,CLEANUP_FLOW_LIMIT) { s.limited=true; break }
         entry,fact:=f.work[head][0],f.work[head][1]
+        if store_frames!=nil && entry!=0 {
+            // The closed frame's local facts are independent of its caller.
+            // Its nested calls and escapes to shared storage still happen
+            // in this store's query. The caller consumes only matching exits.
+            info:=store_frames.frames[entry]
+            for child in info.children {
+                _,waiting,_,_:=map_entry(&f.callers,child.entry)
+                append(waiting,Cleanup_Caller{entry,child.call})
+                cleanup_propagate(&f,child.entry,child.entry)
+            }
+            for shared in info.shared { cleanup_propagate(&f,0,shared) }
+            continue
+        }
         value,layer:=fact/CLEANUP_LAYERS,fact%CLEANUP_LAYERS
         allocator:=layer==0 || layer>=CLEANUP_VALUE_LAYERS
         if options.definite_receivers && idx.uncertain_receiver[value] { continue }
@@ -229,6 +255,11 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
                 waiting:=f.callers[target]; append(&waiting,Cleanup_Caller{entry,edge.call}); f.callers[target]=waiting
                 cleanup_propagate(&f,target,target)
                 // Reuse exits the callee already reached from this entry.
+                if store_frames!=nil {
+                    exits:=store_frames.exits[{target,edge.call}]
+                    for returned in exits { cleanup_propagate(&f,entry,returned) }
+                    continue
+                }
                 done:=f.returns[target]
                 for r in done { if r.call==edge.call { cleanup_propagate(&f,entry,r.target) } }
             } else if entry==0 {
@@ -248,7 +279,15 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
             }
         }
     }
-    if options.origins!=nil { cleanup_collect_origins(&f,options.origins) }
+    if options.origins!=nil && options.origins.prepare_stores!=nil {
+        if !s.limited {
+            context.allocator=options.origins.allocator
+            cleanup_prepare_store_summaries(options.origins.prepare_stores,&f,idx,options.origins)
+        }
+    } else if options.origins!=nil {
+        options.origins.visited=len(f.work)
+        cleanup_collect_origins(&f,options.origins)
+    }
     return f.reached
 }
 // Intersect the allocation's lifetime with preceding resets in this invocation.
