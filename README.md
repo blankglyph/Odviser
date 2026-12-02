@@ -1,12 +1,26 @@
 # Odviser
 
-A local desktop tool written in Odin for visual procedure authoring and read-only exploration of Odin projects. Odviser draws its own Odin widgets and node canvas through SDL3. SDL_ttf measures and renders text. The node canvas, catalog, validation, generation, and persistence are implemented here. There is no interpreter, language server, database, or web runtime.
+Odviser is a desktop tool for understanding how an Odin program fits together. It reads your local source files and maps the calls between procedures across files and packages. You can follow those connections to learn your way through an unfamiliar project or see how callers use a procedure before you change it.
+
+## Who calls `dispatch`?
+
+In the parcel-routing demo, three procedures across two files call `dispatch`. Here, the selected arrow from `if_else` leads to the call at `branches.odin:15`.
+
+![Callers of dispatch grouped by file. The selected arrow runs from if_else to dispatch, and the Source panel shows dispatch() at branches.odin:15.](docs/screenshots/dispatch-callers.png)
+
+Open that line to see why both van routes reach the same call. [Try the caller walkthrough](demos/control-flow/README.md#find-who-calls-dispatch).
+
+## More tutorials
+
+- [Trace a call path across packages](docs/exploring-source.md#follow-a-call-from-main). Follow `main → dispatch → step → left.finish` and inspect the call sites along the way.
+- [Follow a definition across files](docs/tutorials/follow-a-definition.md). Use the source outline to find a procedure, follow a call inside it, and return to your place.
+- [Follow ownership across a channel](docs/tutorials/channel-handoff.md). Compare who releases a parcel after a failed send and during queue shutdown.
 
 New to the codebase? The [developer guide](docs/README.md) follows a runnable example through the editor, engine, and compiler.
 
-The [Memory overview baseline](docs/memory-baseline.md) explains how to run and compare the checked-in analyzer fixtures.
-
 ## Build and launch
+
+Odviser draws its own Odin widgets and node canvas through SDL3. SDL_ttf measures and renders text. The node canvas, catalog, validation, generation, and persistence are implemented here. There is no interpreter, language server, database, or web runtime.
 
 Use a current Odin installation with its matching `core`, `base`, and `vendor` collections. `odin` must be on PATH; the compiler's normal platform prerequisites must also be installed. The Windows build copies SDL3 and SDL3_ttf from that installation into `build` alongside the executable.
 
@@ -14,7 +28,7 @@ Windows, from PowerShell:
 
 ```powershell
 ./build.ps1 -Test
-./build/Odviser.exe examples/demo
+./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
 ```
 
 The normal build is optimized for interactive use. `./build.ps1 -Debug` creates a separate `build/Odviser-debug.exe` for debugging; `-Release` remains an alias for the normal optimized build. Double-clicking `build/Odviser.exe` restores the last project selected in the app, or opens `examples/demo` on first launch. It does not use the executable's working directory as a project. **File → Open Recent** lists the ten most recently opened projects and source folders. A source folder reopens read-only with its saved exploration workspace. Launch choices are stored in `build/last-project.json` inside Odviser.
@@ -25,7 +39,7 @@ Linux:
 
 ```sh
 sh build.sh test
-./build/Odviser examples/demo
+./build/Odviser --explore demos/control-flow --workspace build/control-flow-workspace
 ```
 
 Linux and macOS need a display and the SDL3 and SDL3_ttf libraries matching the Odin bindings. SDL 3.4 or newer supplies PNG screenshot support. Native interaction and frame-time measurements for this backend were taken on Windows.
@@ -156,7 +170,7 @@ Close any dialog with the **X** in its top-right title bar or **Esc**. The title
 
 ## Explore existing code
 
-Explore the included control-flow examples with layouts and exports saved under `build`.
+Open the included control-flow examples with layouts and exports saved under `build`.
 
 ```powershell
 ./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
@@ -203,6 +217,12 @@ In local handwritten source, **Apply** saves the import while preserving surroun
 The tab strip above the central view keeps files, declarations, and graphs open side by side. **Ctrl+click** a file or declaration in the Explorer, or a definition link in Source, to open it in a new tab. A single click or the arrow keys select a row for browsing. Double-click it or press **Enter** to open it in the current tab. Purple marks the browsing selection, and teal highlights the active tab’s file or declaration. If it is inside a collapsed branch, click the teal bar to expand the full path and scroll to the active row. Switching tabs also reveals the active row. Your filters stay in place, with the active item and its path visible even when they fall outside the results. Use **+** for an empty tab, **Ctrl+Tab** or **Ctrl+Shift+Tab** to cycle, and **×** to close a tab. **View → Project packages** and **View → Project overview** each open a dedicated tab and return to it on subsequent visits.
 
 Click **Memory overview** in the top toolbar to see where the indexed project's memory lives. **Overview** lists each allocator with its allocation sites and resets, the fields and globals that hold allocated memory, and what each procedure allocates and frees. It also warns about uses after release, double releases, mismatched allocators, temp memory stored in persistent state, and memory that is never released. **Arena resets** reviews one reset at a time: its allocation sites, references, and possible later uses. Each finding links to its source statement and procedure graph. [See where a project's memory lives](docs/procedure-graphs.md#see-where-a-projects-memory-lives) · [Review an arena reset across the project](docs/procedure-graphs.md#review-an-arena-reset-across-the-project)
+
+In the parcel depot example, **Send failed** reveals the sender’s call to `retire(&leftover)` alongside the helper’s `delete(box.content)`. [Walk through the channel handoff](docs/tutorials/channel-handoff.md).
+
+![The Dock.ready handoff with the failed-send path selected and both cleanup statements visible in Source evidence.](docs/screenshots/channel-handoff.png)
+
+The [Memory overview baseline](docs/memory-baseline.md) explains how to run and compare the checked-in analyzer fixtures.
 
 Right-click a file or directory in **Source Explorer** and choose **Exclude from analysis** to remove it from the project index and Memory overview. Grey rows can be restored with **Include in analysis**. To exclude recognized tests across the project, use **Source Explorer → Filters → Exclude test files from analysis**.
 

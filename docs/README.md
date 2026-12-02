@@ -1,5 +1,20 @@
 # How Odviser works
 
+Start in **Relationships → Call paths**. Choose **Callers of** to find the procedures that call your selection, or **Calls from** to see the procedures it calls. Each arrow points from caller to callee. Click one to inspect that occurrence in **Source**.
+
+![Incoming call graph for dispatch with callers grouped under branches.odin and loops.odin and the selected call shown below.](screenshots/dispatch-callers.png)
+
+## Hands-on tutorials
+
+| Try it in the editor | What you’ll find |
+| --- | --- |
+| [Find who calls dispatch](../demos/control-flow/README.md#find-who-calls-dispatch) | Three callers in two files, each linked to its call site. |
+| [Trace a call path across packages](exploring-source.md#follow-a-call-from-main) | One route from `main` to `left.finish` through two intermediate procedures. |
+| [Follow a definition across files](tutorials/follow-a-definition.md) | A jump from a call in `loops.odin` to its definition and back. |
+| [Follow ownership across a channel](tutorials/channel-handoff.md) | The cleanup call on a failed send and the helper that releases the payload. |
+
+## Find your way through the code
+
 Odviser is a desktop editor for Odin programs. You can build a procedure by wiring nodes together, or open an existing Odin project to see how its procedures, types, and packages fit together. Both workflows use the same canvas. An authored procedure lives in the saved project. A graph of an existing procedure is a view derived from its Odin source files. That distinction determines what a canvas edit can change.
 
 ```mermaid
@@ -12,8 +27,6 @@ flowchart LR
     Authored --> Canvas["Node canvas"]
     Derived --> Canvas
 ```
-
-## Find your way through the code
 
 Start with the demo below. It follows one value from a wire on the canvas to a line in a compiled program. Then choose the guide that matches what you're trying to understand.
 
