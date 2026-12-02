@@ -527,7 +527,7 @@ source_file_button :: proc(a:^Editor,source:e.Source_Location) -> bool {
     source_location_preview(a,source)
     row(&a.ui)
     clicked:=button(&a.ui,"Show source file")
-    if clicked { open_source(a,source,show_in_source=true) }
+    if clicked { request_source_file_tab(a,source) }
     return clicked
 }
 add_catalog_call :: proc(a:^Editor,key:string,pos:e.Vec2) {
@@ -875,7 +875,7 @@ bottom_panel :: proc(a:^Editor,w,h:f32) {
         rect:=ui.Rect{layout.x,layout.y+i32(i)*pitch,layout.w,19}
         line:=lines[i]
         if a.source_tab==0 {
-            line,_=strings.replace_all(strings.trim_suffix(line,"\r"),"\t",SOURCE_TAB_SPACES,context.temp_allocator)
+            line=ui.expand_display_tabs(strings.trim_suffix(line,"\r"))
         }
         ui.draw_control_text(ctx,fmt.tprintf("%4d  %s",base_line+i+1,short_text(line,160)),rect,role)
     }
@@ -898,6 +898,7 @@ popup_title :: proc(popup:Popup) -> string {
     case .PathTarget: return "Find call path"
     case .ExplorerMenu: return "Explorer actions"
     case .EditorTabMenu: return "Editor tab actions"
+    case .NodeMenu: return "Node actions"
     case .MemoryFilterChoice: return "Memory filter options"
     case .ExplorerCreate: return "Create in Explorer"
     }
@@ -909,7 +910,7 @@ popup_rect :: proc(w,h:f32) -> ui.Rect {
 }
 close_popup :: proc(a:^Editor) {
     if a.popup==.MainMenu { ui.get_container(&a.ui,"Recent locations").open=false }
-    if a.popup==.ExplorerMenu || a.popup==.EditorTabMenu || a.popup==.MemoryFilterChoice || a.popup==.MainMenu { ui.get_container(&a.ui,popup_title(a.popup)).open=false }
+    if a.popup==.ExplorerMenu || a.popup==.EditorTabMenu || a.popup==.NodeMenu || a.popup==.MemoryFilterChoice || a.popup==.MainMenu { ui.get_container(&a.ui,popup_title(a.popup)).open=false }
     focus:=ui.Id(0)
     if a.popup==.MemoryFilterChoice && a.cleanup_review.filter_menu.seen==a.ui.frame {
         focus=a.cleanup_review.filter_menu.anchor_id
@@ -922,6 +923,13 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
     if a.popup==.MainMenu { main_menu_popup(a,w,h); return }
     if a.popup==.ExplorerMenu { explorer_context_menu_ui(a,w,h); return }
     if a.popup==.EditorTabMenu { editor_tab_menu_ui(a,i32(w),i32(h)); return }
+    if a.popup==.NodeMenu {
+        source:=a.node_menu_source
+        if pointer_action_menu(a,&a.node_menu,i32(w),i32(h),NODE_OPEN_SOURCE_LABEL,source.file!="") {
+            request_source_file_tab(a,source)
+        }
+        return
+    }
     if a.popup==.MemoryFilterChoice { memory_filter_choice_menu(a,i32(w),i32(h)); return }
     if a.popup==.None { return }; ctx:=&a.ui; title:=popup_title(a.popup); rect:=popup_rect(w,h)
     ui.push_clip_rect(ctx,{0,0,i32(w),i32(h)})

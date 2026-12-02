@@ -17,7 +17,7 @@ import gfx "../desktop"
 import ui "../ui"
 
 Text_Buffer :: struct { bytes:[2048]u8, length:int }
-Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget }
+Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu }
 Node_Input_Edit :: struct { graph,node,socket:e.Id, text:Text_Buffer, checkpointed:bool, error:string }
 Node_Name_Edit :: struct { graph,node:e.Id, checkpointed:bool }
 Connection :: struct { a,ao,b,bi:e.Id }
@@ -79,6 +79,8 @@ Editor :: struct {
     import_view_smoke:bool,
     include_dependencies,include_tests:bool,
     click_node,pending_click_node:e.Id,
+    node_menu:Pointer_Action_Menu,
+    node_menu_source:e.Source_Location,
     catalog_click_key:string,
     catalog_browse_key,catalog_browse_directory:string,
     catalog_expanded:Catalog_Tree_Expansion,
@@ -289,31 +291,32 @@ save_editor_on_leave :: proc(a:^Editor) -> string {
     return save_editor_workspace(a)
 }
 open_graph :: proc(a:^Editor,id:e.Id,keep_navigation:=false) { store_view(a); forget_view_selection(a); a.explorer_selected_path=""; a.view_mode=.VisualCode; a.visual_code_selection_unavailable=false; if !keep_navigation { clear(&a.navigation) }; a.viewing=false; a.entry_key=""; a.body_entry_key=""; a.catalog_selected_index=-1; a.source_location={}; a.relation_overview=false; a.relation_focus=""; a.active_graph=id; g:=current_graph(a); if g!=nil { a.scope=g.root_scope }; a.selected=0; clear(&a.selection); a.inspect_id=0 }
-open_source :: proc(a:^Editor,location:e.Source_Location,show_in_source:=false) {
+Source_Open_Destination :: enum { Preview, New_Tab }
+open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Open_Destination.Preview) {
+    new_tab:=destination==.New_Tab
     started:=profile_navigation_work_start(a)
     defer profile_navigation_work_end(a,.Source_Open,started)
     buffer:=source_buffer_new()
     data,err:=os.read_entire_file(location.file,source_buffer_allocator(buffer)); if err!=nil {
         source_buffer_release(&buffer)
-        if a.view_mode==.Source && !show_in_source { set_source_view_content(a,{}) }
+        if a.view_mode==.Source && !new_tab { set_source_view_content(a,{}) }
         a.status="Cannot read source file"; return
     }
     location:=location; location.file=strings.clone(location.file)
-    if show_in_source && a.view_mode!=.Source {
-        selection:=own_view_selection(a,current_view_selection(a))
-        remember_mode_view(a); store_view(a); clear_mode_interaction(a)
-        a.view_mode=.Source; a.source_view_selection=selection
-        set_catalog_selected_entry(a,view_selection_entry(a,selection))
+    if new_tab {
+        new_editor_tab(a)
+        a.source_view_selection=own_view_selection(a,View_Selection{kind=.Container,path=location.file,container_kind=.File})
+        a.explorer_selected_path=a.source_view_selection.path; a.explorer_selected_kind=.File
     }
     source_buffer_release(&a.source_text_buffer); a.source_text_buffer=buffer
     a.source_text=string(data); a.source_location=location; a.source_scroll=max(0,location.line-1); a.source_tab=0
     if a.view_mode!=.Source { return }
-    if !show_in_source && a.visual_code_selection_unavailable && selected_catalog_entry(a)==nil {
+    if !new_tab && a.visual_code_selection_unavailable && selected_catalog_entry(a)==nil {
         a.source_view_selection=own_view_selection(a,View_Selection{kind=.Container,path=location.file,container_kind=.File})
     }
     set_source_view_content(a,source_content_for_location(location.file,a.source_text,location,true))
     a.source_view_start_line=max(0,location.line-1)
-    if show_in_source {
+    if new_tab {
         // A recorded token offset applies only while the indexed bytes still match the file.
         exact:=false
         if location.column>0 && a.catalog!=nil {
@@ -539,7 +542,7 @@ main :: proc() {
         else if os.args[i]=="--declaration-smoke" { a.declaration_smoke=true; a.smoke_frames=600 }
         else if os.args[i]=="--sidebar-smoke" { a.sidebar_smoke=true; a.smoke_frames=600 }
         else if os.args[i]=="--view-preference-smoke" { a.view_preference_smoke=true; a.smoke_frames=600 }
-        else if os.args[i]=="--source-view-smoke" { a.source_view_smoke=true; a.smoke_frames=630 }
+        else if os.args[i]=="--source-view-smoke" { a.source_view_smoke=true; a.smoke_frames=650 }
         else if os.args[i]=="--type-view-smoke" { a.type_view_smoke=true; a.smoke_frames=300 }
         else if os.args[i]=="--import-view-smoke" { a.import_view_smoke=true; a.smoke_frames=300 }
         else if os.args[i]=="--branch-smoke" { a.branch_smoke=true; a.smoke_frames=600 }

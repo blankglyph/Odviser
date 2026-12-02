@@ -23,12 +23,17 @@ Memory_List_Selection :: struct {
     site:e.Cleanup_Site, has_site:bool, subject:e.Memory_Reset_Subject, path_choice:Memory_Path_Choice, group:string,
 }
 Memory_List_Place :: struct { pkg,file,search:string }
-// A row can stand for several findings at one site, such as loop visits.
-// item is the first; members lists all of them.
+// One distinct source-level path among a row's findings. item is its first
+// finding; members are the findings whose visible evidence is the same.
+Memory_Row_Path :: struct { item:int, members:[]int, title,detail:string }
+// A row can stand for several findings at one statement, such as loop visits
+// or the same access reached through different callers. item is the first;
+// members lists all of them. paths is empty unless they differ visibly.
 Memory_List_Row :: struct {
     borrow_groups:^[3]string,
     item:int, title,detail,search,kind:string, places:[]Memory_List_Place, level:Memory_Level, intentional:bool,
     members:[dynamic]int, rank:int, trace:Memory_Trace_Filter, stop:e.Memory_Evidence_Stop, // trace .All: not computed
+    paths:[]Memory_Row_Path,
 }
 memory_row_has :: proc(r:Memory_List_Row,item:int) -> bool {
     if r.item==item { return true }
@@ -116,23 +121,22 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
     #partial switch section {
     case .Warnings,.Notes:
         memory_reviews_load(a)
-        // One row per finding at one site: loop visits and other repeats of
-        // the same statement are counted on the first.
-        Merge_Key :: struct { kind:e.Memory_Warning_Kind, entry,call:int, source,related:e.Source_Location, title:string }
+        // One row per finding at one statement. Loop visits, accesses in
+        // another column of the line and paths through different callers
+        // share it. The details offer each distinct path.
+        Merge_Key :: struct { kind:e.Memory_Warning_Kind, entry,line:int, file:string, related:e.Source_Location, title:string }
         merged:=make(map[Merge_Key]int,context.temp_allocator)
         for w,i in o.warnings {
             if memory_warning_section(w.kind)!=section { continue }
             title:=memory_warning_title(o,w); level:=memory_finding_level(o,w)
-            key:=Merge_Key{w.kind,w.site.entry,w.ordered_call,w.site.source,w.related.source if w.has_related else {},title}
+            key:=Merge_Key{w.kind,w.site.entry,w.site.source.line,w.site.source.file,w.related.source if w.has_related else {},title}
             if at,found:=merged[key]; found {
                 r:=&list.rows[at]; append(&r.members,i)
                 if level==.Confirmed { r.level=.Confirmed }
                 continue
             }
             place:=memory_site_place(a,w.site)
-            if w.ordered_call!=0 {
-                caller:=idx.call_sites[w.ordered_call]; place=fmt.tprintf("%s · via %s:%d",place,a.catalog.entries[caller.entry].name,caller.source.line)
-            }
+            if via:=memory_warning_via(a,w); via!="" { place=fmt.tprintf("%s · %s",place,via) }
             kind:=memory_finding_kind(w.kind)
             detail:=fmt.tprintf("%s · %s · %s",memory_level_label(level),kind,place)
             add(list,i,title,detail,[]Memory_List_Place{memory_list_place(a,w.site.entry)},level,kind,fmt.tprintf("%v %s",w.kind,w.site.text))
@@ -147,10 +151,21 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
             w:=o.warnings[r.item]; site:=w.site
             item:=&a.catalog.entries[site.entry]
             place:=fmt.tprintf("%s.%s   ·   %s:%d",item.package_name,item.name,filepath.base(site.source.file),site.source.line)
-            visits:=e.memory_iteration_title(idx,site)!=""
-            count:=fmt.tprintf("%d loop visits",len(r.members)) if visits else fmt.tprintf("%d occurrences",len(r.members))
+            // Name the caller when every path goes through the same one.
+            via:=memory_warning_via(a,w)
+            for m in r.members { if memory_warning_via(a,o.warnings[m])!=via { via=""; break } }
+            if via!="" { place=fmt.tprintf("%s · %s",place,via) }
+            memory_row_paths(a,&r)
+            count:=fmt.tprintf("%d paths",len(r.paths))
+            if len(r.paths)==0 {
+                visits:=e.memory_iteration_title(idx,site)!=""
+                count=fmt.tprintf("%d loop visits",len(r.members)) if visits else fmt.tprintf("%d occurrences",len(r.members))
+            }
             r.detail=fmt.aprintf("%s · %s · %s   ·   %s",memory_level_label(r.level),r.kind,place,count)
+            // A caller or column named only on a path is still searchable.
+            for p in r.paths { r.search=strings.to_lower(fmt.tprintf("%s %s %s",r.search,p.title,p.detail)) }
         }
+        memory_rows_distinct(a,list)
     case .Procedures:
         for p,i in o.procedures {
             entry:=&a.catalog.entries[p.entry]; place:=memory_list_place(a,p.entry)
@@ -209,6 +224,180 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
             }
             add(list,i,owner.label,memory_owner_detail(o,owner),places[:])
         }
+    }
+}
+// The call through which an ordered finding's path reaches its statement.
+memory_warning_via :: proc(a:^Editor,w:e.Memory_Warning)->string {
+    if w.ordered_call==0 { return "" }
+    caller:=a.cleanup_review.index.call_sites[w.ordered_call]
+    return fmt.tprintf("via %s:%d",a.catalog.entries[caller.entry].name,caller.source.line)
+}
+// Findings that read the same in the source share a path: loop visits,
+// analysis instances and call records can differ without any visible
+// difference in the code.
+memory_warning_path_key :: proc(a:^Editor,w:e.Memory_Warning)->string {
+    b:=strings.builder_make(context.temp_allocator)
+    fmt.sbprintf(&b,"%v|%s|",w.site.source,memory_warning_via(a,w))
+    for s in w.ordered_steps { fmt.sbprintf(&b,"%v@%v;",s.kind,s.site.source) }
+    return strings.to_string(b)
+}
+// Label each distinct path of a merged row by what sets it apart: the column
+// of the access, the calls between the steps every path shares, and the
+// caller. Loop visits of one path stay together and are counted.
+memory_row_paths :: proc(a:^Editor,r:^Memory_List_Row) {
+    v:=&a.cleanup_review; o:=&v.overview; idx:=&v.index
+    groups:=make([dynamic][dynamic]int,context.temp_allocator)
+    by_key:=make(map[string]int,context.temp_allocator)
+    for m in r.members {
+        key:=memory_warning_path_key(a,o.warnings[m])
+        if at,ok:=by_key[key]; ok { append(&groups[at],m); continue }
+        by_key[key]=len(groups)
+        g:=make([dynamic]int,context.temp_allocator); append(&g,m); append(&groups,g)
+    }
+    if len(groups)<2 { return }
+    first:=o.warnings[groups[0][0]]
+    columns,callers:=false,false
+    for g in groups[1:] {
+        w:=o.warnings[g[0]]
+        columns=columns || w.site.source.column!=first.site.source.column
+        callers=callers || memory_warning_via(a,w)!=memory_warning_via(a,first)
+    }
+    // Each path as the places it passes, without the finding's own statement,
+    // which the row already names.
+    chains:=make([][dynamic]string,len(groups),context.temp_allocator)
+    for g,i in groups {
+        w:=o.warnings[g[0]]
+        chains[i].allocator=context.temp_allocator
+        for s in w.ordered_steps {
+            if s.site.source.file==w.site.source.file && s.site.source.line==w.site.source.line { continue }
+            name:=fmt.tprintf("%s:%d",a.catalog.entries[s.site.entry].name,s.site.source.line)
+            if len(chains[i])==0 || chains[i][len(chains[i])-1]!=name { append(&chains[i],name) }
+        }
+    }
+    // Places every path passes at its start or end do not tell them apart.
+    shortest:=len(chains[0])
+    for c in chains[1:] { shortest=min(shortest,len(c)) }
+    prefix,suffix:=0,0
+    prefix_loop: for prefix<shortest {
+        for c in chains[1:] { if c[prefix]!=chains[0][prefix] { break prefix_loop } }
+        prefix+=1
+    }
+    suffix_loop: for prefix+suffix<shortest {
+        for c in chains[1:] { if c[len(c)-1-suffix]!=chains[0][len(chains[0])-1-suffix] { break suffix_loop } }
+        suffix+=1
+    }
+    // Paths usually part ways near the finding. Name the calls closest to it,
+    // as few as tell every path apart.
+    longest:=0
+    for c in chains { longest=max(longest,len(c)-prefix-suffix) }
+    shown:=min(longest,MEMORY_PATH_CALLS)
+    tails: for count in 1..<shown {
+        seen:=make(map[string]bool,context.temp_allocator)
+        for c,i in chains {
+            middle:=c[prefix:len(c)-suffix]
+            w:=o.warnings[groups[i][0]]
+            key:=fmt.tprintf("%d|%s|%s",w.site.source.column,memory_warning_via(a,w),strings.join(middle[max(0,len(middle)-count):]," ",context.temp_allocator))
+            if key in seen { continue tails }
+            seen[key]=true
+        }
+        shown=count; break
+    }
+    paths:=make([]Memory_Row_Path,len(groups))
+    labels:=make(map[string]bool,context.temp_allocator)
+    for g,i in groups {
+        w:=o.warnings[g[0]]
+        title:=strings.builder_make(context.temp_allocator)
+        if columns { memory_detail_part(&title,fmt.tprintf("Column %d",w.site.source.column)) }
+        if middle:=chains[i][prefix:len(chains[i])-suffix]; len(middle)>0 {
+            cut:=max(0,len(middle)-shown)
+            chain:=strings.join(middle[cut:]," → ",context.temp_allocator)
+            memory_detail_part(&title,fmt.tprintf("Through %s%s%s","… → " if prefix+cut>0 else "",chain," → …" if suffix>0 else ""))
+        }
+        if strings.builder_len(title)==0 { fmt.sbprintf(&title,"Path %d",i+1) }
+        detail:=strings.builder_make(context.temp_allocator)
+        if len(w.ordered_steps)>0 { memory_detail_part(&detail,memory_count(len(w.ordered_steps),"step","steps")) }
+        if callers { if via:=memory_warning_via(a,w); via!="" { memory_detail_part(&detail,via) } }
+        visits:=make(map[string]bool,context.temp_allocator)
+        for m in g { if visit:=e.memory_iteration_title(idx,o.warnings[m].site); visit!="" { visits[visit]=true } }
+        if len(visits)>1 { memory_detail_part(&detail,fmt.tprintf("%d loop visits",len(visits))) }
+        if len(g)>max(1,len(visits)) { memory_detail_part(&detail,fmt.tprintf("%d analyzed instances",len(g))) }
+        label:=strings.to_string(title); text:=strings.to_string(detail)
+        if fmt.tprintf("%s\x00%s",label,text) in labels { memory_detail_part(&detail,fmt.tprintf("path %d",i+1)); text=strings.to_string(detail) }
+        labels[fmt.tprintf("%s\x00%s",label,text)]=true
+        paths[i]={item=g[0],members=slice.clone(g[:]),title=strings.clone(label),detail=strings.clone(text)}
+    }
+    r.paths=paths
+}
+// Rows with one title at one statement differ in their related site, such as
+// which release the access follows. Name it. Rows that still read the same
+// sit in different files or declarations. Name those too.
+memory_rows_distinct :: proc(a:^Editor,list:^Memory_List) {
+    o:=&a.cleanup_review.overview
+    groups:=make(map[string][dynamic]int,context.temp_allocator)
+    for r,i in list.rows {
+        w:=o.warnings[r.item]
+        key:=fmt.tprintf("%s\x00%d\x00%s\x00%d",r.title,w.site.entry,w.site.source.file,w.site.source.line)
+        rows:=groups[key]; rows.allocator=context.temp_allocator; append(&rows,i); groups[key]=rows
+    }
+    for _,rows in groups {
+        if len(rows)<2 { continue }
+        hints:=make([]string,len(rows),context.temp_allocator)
+        for i,n in rows {
+            w:=o.warnings[list.rows[i].item]
+            if !w.has_related { continue }
+            verb:="released at" if w.kind==.Use_After_Free || w.kind==.Double_Free else "related site"
+            hints[n]=fmt.tprintf("%s %s:%d",verb,a.catalog.entries[w.related.entry].name,w.related.source.line)
+        }
+        // Two related sites on one line differ in their column.
+        for i,n in rows {
+            w:=o.warnings[list.rows[i].item]
+            for m in 0..<len(rows) { if m!=n && hints[m]==hints[n] && hints[n]!="" { hints[n]=fmt.tprintf("%s:%d",hints[n],w.related.source.column); break } }
+        }
+        for i,n in rows { if hints[n]!="" { r:=&list.rows[i]; r.detail=fmt.aprintf("%s   ·   %s",r.detail,hints[n]) } }
+    }
+    shown:=make(map[string][dynamic]int,context.temp_allocator)
+    for r,i in list.rows {
+        text:=fmt.tprintf("%s\x00%s",r.title,r.detail)
+        rows:=shown[text]; rows.allocator=context.temp_allocator; append(&rows,i); shown[text]=rows
+    }
+    for _,rows in shown {
+        if len(rows)<2 { continue }
+        files:=make(map[string]bool,context.temp_allocator)
+        for i in rows { files[memory_list_place(a,o.warnings[list.rows[i].item].site.entry).file]=true }
+        for i,n in rows {
+            r:=&list.rows[i]
+            hint:=memory_list_place(a,o.warnings[r.item].site.entry).file if len(files)==len(rows) else fmt.tprintf("finding %d of %d",n+1,len(rows))
+            r.detail=fmt.aprintf("%s   ·   %s",r.detail,hint)
+        }
+    }
+}
+// A row that merges several paths to one finding offers each of them in its
+// details. Choosing one shows its own lifecycle and review. Long lists show
+// the first few and the chosen path until the user asks for all of them.
+MEMORY_PATH_ROW_LIMIT :: 12
+MEMORY_PATH_CALLS :: 5 // most calls a path label names
+memory_warning_paths :: proc(a:^Editor) {
+    ctx:=&a.ui; v:=&a.cleanup_review; list:=&v.lists[v.overview_section]
+    for r in list.rows {
+        if !memory_row_has(r,v.item) { continue }
+        if len(r.paths)<2 { return }
+        row(ctx,25); ui.heading(ctx,fmt.tprintf("Paths (%d)",len(r.paths)))
+        for p,i in r.paths {
+            selected:=slice.contains(p.members,v.item)
+            if !v.warning_paths_all && i>=MEMORY_PATH_ROW_LIMIT && !selected { continue }
+            detail:=p.detail
+            if _,ok:=memory_disposition(a,p.item); ok { detail=fmt.tprintf("Intentional · %s",detail) }
+            if memory_overview_row(a,p.title,detail,7300000+i,selected) && !selected {
+                group:=v.group; memory_overview_select(v,p.item); v.group=group
+                v.site=v.overview.warnings[p.item].site; v.has_site=true; v.path_choice={true,{.Warning,p.item,0}}
+            }
+        }
+        if len(r.paths)>MEMORY_PATH_ROW_LIMIT {
+            row(ctx)
+            label:=fmt.tprintf("Show all %d paths",len(r.paths)) if !v.warning_paths_all else "Show fewer paths"
+            if button(ctx,label) { v.warning_paths_all=!v.warning_paths_all }
+        }
+        return
     }
 }
 memory_list_matches :: proc(search,location:string,words:[]string)->bool {

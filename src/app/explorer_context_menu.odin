@@ -138,6 +138,49 @@ pointer_menu_rect :: proc(pointer:e.Vec2,window_width,window_height,width,height
     return {clamp(x,margin_x,limit_x-margin_x),clamp(y,margin_y,limit_y-margin_y),width,height}
 }
 
+Pointer_Action_Menu :: struct {
+    position:e.Vec2,
+    opened:ui.Frame_Index,
+    pressed:bool,
+}
+
+open_pointer_action_menu :: proc(a:^Editor,menu:^Pointer_Action_Menu,popup:Popup,mouse:gfx.Vector2) {
+    menu^={position=e.Vec2(mouse),opened=a.ui.frame}
+    ui.set_focus(&a.ui,0)
+    a.popup=popup
+    ui.open_popup(&a.ui,popup_title(popup))
+}
+
+pointer_action_menu :: proc(a:^Editor,menu:^Pointer_Action_Menu,w,h:i32,label:string,enabled:bool) -> bool {
+    ctx:=&a.ui
+    width:=ctx.text_width(ctx.style.font,label)+4*MENU_PADDING+2*MENU_LABEL_PADDING
+    rect:=pointer_menu_rect(menu.position,w,h,width,MENU_ROW_HEIGHT+2*MENU_PADDING)
+    outside_click:=!ui.contains(rect,ctx.mouse_pos) && (gfx.mouse_pressed(.LEFT) || gfx.mouse_pressed(.MIDDLE))
+    if !gfx.focused() || menu.opened!=ctx.frame && (gfx.mouse_pressed(.RIGHT) || outside_click) {
+        close_popup(a)
+        return false
+    }
+    padding:=ctx.style.padding
+    ctx.style.padding=MENU_PADDING
+    defer { ctx.style.padding=padding }
+    if !ui.begin_window(ctx,popup_title(a.popup),rect,{.NO_TITLE,.NO_CLOSE,.NO_RESIZE,.NO_SCROLL}) { return false }
+    defer ui.end_window(ctx)
+    ui.draw_box(ctx,rect,ctx.style.colors[.BORDER])
+    row(ctx,min(MENU_ROW_HEIGHT,max(1,rect.h-2*MENU_PADDING)))
+    item:=ui.layout_next(ctx)
+    id:=ui.get_id(ctx,label)
+    if enabled {
+        ui.register_focus(ctx,id,item)
+        if gfx.key_pressed(.DOWN) || gfx.key_pressed(.UP) { ui.set_focus(ctx,id) }
+        if gfx.mouse_pressed(.LEFT) { menu.pressed=ui.pressed_over(ctx,item) }
+    }
+    menu_draw_row(ctx,item,label,"",enabled,enabled && (ui.hot(ctx,item) || ctx.focus_id==id))
+    chosen:=enabled && (menu.pressed && ui.released_over(ctx,item) || gfx.key_pressed(.RETURN) || gfx.key_pressed(.KP_ENTER))
+    if gfx.mouse_released(.LEFT) { menu.pressed=false }
+    if chosen { close_popup(a) }
+    return chosen
+}
+
 explorer_open_context_menu :: proc(a:^Editor,path:string,kind:Catalog_Tree_Kind,mouse:gfx.Vector2,selection:View_Selection={}) {
     a.explorer_context_path=strings.clone(path); a.explorer_context_kind=kind
     a.explorer_context_selection=own_view_selection(a,selection)

@@ -77,11 +77,18 @@ heading :: proc(c:^Context,s:string) {
 caption :: proc(c:^Context,s:string) { draw_control_text(c,s,layout_next(c),.SECONDARY_TEXT) }
 label :: proc(c:^Context,s:string) { draw_control_text(c,s,layout_next(c),.TEXT) }
 
+DISPLAY_TAB_SPACES :: "    "
+
+expand_display_tabs :: proc(s:string,allocator:=context.temp_allocator) -> string {
+    expanded,_:=strings.replace_all(s,"\t",DISPLAY_TAB_SPACES,allocator)
+    return expanded
+}
+
 text :: proc(c:^Context,s:string) {
     r:=layout_next(c)
     font:=c.style.font
     y:=r.y
-    remaining:=s
+    remaining:=expand_display_tabs(s)
     for paragraph in strings.split_lines_iterator(&remaining) {
         line:=paragraph
         if line=="" { y+=c.text_height(font)+c.style.spacing }

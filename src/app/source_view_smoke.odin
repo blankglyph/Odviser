@@ -16,7 +16,9 @@ Source_View_Smoke :: struct {
     autoscroll_origin:gfx.Vector2,
     paused_scroll:ui.Vec2,
     call_site_scroll,definition_scroll:ui.Vec2,
-    shown_source:e.Source_Location,
+    shown_source,menu_source:e.Source_Location,
+    menu_origin:gfx.Vector2,
+    graph_tab,graph_tab_count:int,
     find_tab:int,
     selected,scope:e.Id,
     authored:e.Id,
@@ -110,7 +112,7 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
         gfx.set_window_size(gfx.window_width(),gfx.window_height()+EDITOR_TAB_BAR_HEIGHT)
         // This opt-in smoke owns a fresh project under Odviser/build.
         // Original blank lines make rebased declaration gutters fail visibly.
-        s.source="package source_fixture\n\n// Record keeps its original line numbers.\nRecord :: struct {\n    value: i32,\n}\n\nhelper :: proc(value: i32) -> i32 {\n    doubled := value * 2\n    return doubled\n}\n\nmain :: proc() {\n\tvalue := helper(7)\r\n    _ = value\n}\n"
+        s.source="package source_fixture\n\n// Record keeps its original line numbers.\nRecord :: struct {\n\tvalue:\ti32,\r\n}\n\nhelper :: proc(value: i32) -> i32 {\n    doubled := value * 2\n    return doubled\n}\n\nmain :: proc() {\n\tvalue := helper(7)\r\n    _ = value\n}\n"
         s.source=fmt.aprintf("%s%s",s.source,"\nhighlight_text :: \"hello // still a string\"\nhighlight_enabled :: true\nhighlight_raw :: `first line\nsecond if /* string text */\nlast`\n/* outer comment\n   /* nested */ return \"comment text\"\n*/\n")
         for i in 0..<100 { s.source=fmt.aprintf("%sscroll_symbol_%d :: %d\n",s.source,i,i) }
         s.source=fmt.aprintf("%s// %s\n",s.source,strings.repeat("long source line ",100))
@@ -390,10 +392,12 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
             break
         }
         smoke_expect(procedure_root_view(a) && s.shown_source.line>0,"The procedure's Inspector is available before opening its file")
+        s.graph_tab=a.tabs.active; s.graph_tab_count=len(a.tabs.items)
     case 562,568: source_link_smoke_hover(a,"Show source file",false); smoke_button(.LEFT,true)
-    case 563,565,569: smoke_button(.LEFT,false)
-    case 564: smoke_hover_view_radio(a,.VisualCode); smoke_button(.LEFT,true)
+    case 563,569: smoke_button(.LEFT,false)
+    case 564: switch_editor_tab(a,s.graph_tab)
     case 566:
+        s.graph_tab_count=len(a.tabs.items)
         open_body(a,selected_catalog_entry(a))
         g:=current_graph(a)
         for &node in g.nodes {
@@ -401,7 +405,32 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
             s.shown_source=node.source; s.selected=node.id; focus_flow_node(a,node.id)
             break
         }
-    case 570: s.done=true
+    case 570:
+        switch_editor_tab(a,s.graph_tab)
+        frame_graph(a,false)
+        s.graph_tab=a.tabs.active; s.graph_tab_count=len(a.tabs.items)
+    case 571:
+        g:=current_graph(a)
+        smoke_expect(g!=nil && a.selected==s.selected,"Return to the original flow node before using the canvas menu")
+        for &node in g.nodes {
+            if node.id==a.selected || node.source.file=="" || !canvas_node_visible(a,g,&node) { continue }
+            r:=node_rect(a,g,&node); point:=gfx.Vector2{r.x+r.width/2,r.y+min(12,r.height/2)}
+            if !gfx.contains(point,a.canvas) || node_at(a,g,point)!=node.id || graph_sidebar_blocks_canvas(a,point) { continue }
+            s.menu_origin=point; s.menu_source=node.source
+            break
+        }
+        smoke_expect(s.menu_source.file!="","The visible graph has another node with source")
+        smoke_mouse(s.menu_origin); smoke_button(.RIGHT,true)
+    case 572,577: smoke_button(.RIGHT,false)
+    case 574: smoke_mouse({10,12}); smoke_button(.LEFT,true)
+    case 575,580,584: smoke_button(.LEFT,false)
+    case 576: smoke_mouse(s.menu_origin); smoke_button(.RIGHT,true)
+    case 579: source_link_smoke_hover(a,NODE_OPEN_SOURCE_LABEL,false); smoke_button(.LEFT,true)
+    case 582: switch_editor_tab(a,s.graph_tab)
+    case 583:
+        source_link_smoke_hover(a,"Show source file",false)
+        smoke_key(.LCTRL,true); smoke_button(.LEFT,true); smoke_key(.LCTRL,false)
+    case 586: s.done=true
     }
 }
 
@@ -472,7 +501,20 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(a.view_mode==.Relationships && selected_catalog_entry(a)==entry && a.relation_focus==entry.key,"Native Relationships radio follows the current selection instead of its previous cached declaration")
         node:=e.node_by_id(current_graph(a),a.selected)
         smoke_expect(node!=nil && node.callee==entry.key,"Relationship canvas and Inspector select the same current declaration")
-        if frame==141 { smoke_expect(visual_code_view_available(a),"A selected type keeps Visual Code available in Relationships") }
+        if frame==141 {
+            smoke_expect(visual_code_view_available(a),"A selected type keeps Visual Code available in Relationships")
+            smoke_expect(strings.contains(entry.signature,"\tvalue:\ti32") && strings.contains(entry.members,"value:\ti32"),
+                         "The indexed type retains the source tabs")
+            signature,member:=false,false
+            for command in a.ui.commands {
+                if text,ok:=command.variant.(ui.Command_Text); ok && f32(text.pos[0])>=a.graph_workspace.x+a.graph_workspace.width {
+                    signature=signature || text.str=="    value:    i32,"
+                    member=member || strings.has_prefix(text.str,"Members: value:    i32")
+                }
+            }
+            smoke_expect(signature && member,"The Inspector expands leading and inline tabs in type signatures and member previews")
+            sidebar_smoke_capture(a,"inspector-indentation.png")
+        }
     case 111: source_view_smoke_content(a,s.main,13,16)
     case 123: view_preference_smoke_expect_procedure(a,s.main,.VisualCode)
     case 169:
@@ -680,19 +722,36 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         content:=a.source_view_content
         smoke_expect(a.view_mode==.Source && content.whole_file && same_path(content.file,s.shown_source.file) &&
                      a.source_view_target_line==s.shown_source.line,"Show source file opens the full file in Source and highlights the Inspector's line")
+        smoke_expect(a.tabs.active!=s.graph_tab && len(a.tabs.items)==s.graph_tab_count+1,"A plain click on Show source file opens a separate tab")
         source_view_smoke_gutter(a,s.shown_source.line)
-        selection:=current_view_selection(a)
         if frame==563 {
-            smoke_expect(selection.kind==.Declaration && selection.entry_source==s.shown_source && visual_code_view_available(a),"The declaration stays selected when its file opens")
-            smoke_expect(capture_editor(a,e.join_path(a.root,"show-source-file.png")),"Capture the file opened from the Inspector")
-        } else {
-            smoke_expect(selection.kind==.Node && selection.node==s.selected && visual_code_view_available(a),"The source jump keeps the inspected flow node selected")
+            smoke_expect(capture_editor(a,e.join_path(a.root,"show-source-file.png")),"Capture the new Source tab opened from the Inspector")
         }
     case 565:
         smoke_expect(procedure_root_view(a) && selected_catalog_entry(a)!=nil && selected_catalog_entry(a).source==s.shown_source,
-                     "Switching back to Visual Code returns to the inspected procedure")
-    case 570:
-        fmt.println("Source view smoke passed, including Show source file, find-in-file, and reopening workspaces.")
+                     "Returning to the original tab restores the inspected procedure")
+    case 573:
+        smoke_expect(a.popup==.NodeMenu && source_link_smoke_text(a,NODE_OPEN_SOURCE_LABEL) &&
+                     a.node_menu.position==e.Vec2(s.menu_origin),"Right-clicking a node opens a menu at the pointer")
+        smoke_expect(a.node_menu_source==s.menu_source && a.selected==s.selected,"The menu targets the right-clicked node and preserves the graph selection")
+    case 574:
+        smoke_expect(a.popup==.None && len(a.tabs.items)==s.graph_tab_count && a.selected==s.selected,"A click outside dismisses the node menu")
+    case 581,585:
+        loc:=s.menu_source if frame==581 else s.shown_source
+        previous:=s.graph_tab_count if frame==581 else s.graph_tab_count+1
+        smoke_expect(a.view_mode==.Source && a.tabs.active!=s.graph_tab && len(a.tabs.items)==previous+1 &&
+                     a.source_view_content.whole_file && same_path(a.source_view_content.file,loc.file) &&
+                     a.source_view_target_line==loc.line,"The action opens the full file in a separate Source tab at the target line")
+        source_view_smoke_gutter(a,loc.line)
+        if frame==581 {
+            smoke_expect(capture_editor(a,e.join_path(a.root,"node-source-tab.png")),"Capture the new Source tab with the graph tab still open")
+        }
+    case 578:
+        smoke_expect(capture_editor(a,e.join_path(a.root,"node-source-menu.png")),"Capture the node context menu")
+    case 582:
+        smoke_expect(a.view_mode==.VisualCode && a.selected==s.selected && a.selection[s.selected],"The graph tab restores its original selected node")
+    case 586:
+        fmt.println("Source view smoke passed, including opening node source in a new tab.")
         return true
     }
     return false

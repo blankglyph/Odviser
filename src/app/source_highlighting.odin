@@ -5,8 +5,6 @@ import "core:slice"
 import "core:strings"
 import ui "../ui"
 
-SOURCE_TAB_SPACES :: "    "
-
 Source_Highlight_Kind :: enum {
     Text, Keyword, Type, Procedure, String, Number, Constant, Comment, Directive, Operator, Punctuation,
 }
@@ -158,10 +156,10 @@ source_highlight_lines :: proc(text:string,allocator:=context.allocator) -> (lin
             for &span in spans {
                 tabs:=strings.count(line[span.start:span.end],"\t")
                 span.start+=extra
-                extra+=(len(SOURCE_TAB_SPACES)-1)*tabs
+                extra+=(len(ui.DISPLAY_TAB_SPACES)-1)*tabs
                 span.end+=extra
             }
-            lines[index],_=strings.replace_all(line,"\t",SOURCE_TAB_SPACES,allocator)
+            lines[index]=ui.expand_display_tabs(line,allocator)
         }
         highlights[index]=slice.clone(spans[:],allocator)
         line_start+=len(raw_line)+1
