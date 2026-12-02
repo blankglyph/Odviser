@@ -2,19 +2,11 @@
 
 ## Odin controls and the SDL3 renderer
 
-The pre-refactor raylib/MicroUI build and the SDL3/Odin build ran on the same Windows machine, both compiled with `-o:speed`. Each run warmed up for 30 frames after indexing, then sampled 120 frames. Times below measure CPU work per frame up to presentation, excluding the 60 Hz pacing wait.
+The previous and current renderers ran the bundled authored demo on the same Windows machine with both builds compiled at `-o:speed`. Each run warmed up for 30 frames after indexing and sampled 120 frames. The timings measure CPU work before presentation and exclude the 60 Hz frame wait.
 
 | Workload | Before mean (ms) | After mean (ms) | Before p95 (ms) | After p95 (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Idle Explorer | 2.09 | 0.66 | 3.51 | 1.22 |
-| Open procedure body | 5.76 | 3.06 | 7.11 | 3.90 |
-| Pan the procedure graph | 6.37 | 3.26 | 9.76 | 7.09 |
-| Scroll source code | 0.83 | 0.49 | 1.20 | 0.72 |
 | Drag a graph wire | 1.53 | 0.31 | 2.34 | 0.45 |
-
-The Explorer, procedure, pan and scroll runs used the same source snapshot with 405 indexed files and 16,605 declarations. The wire run used fresh copies of the authored demo. For the three active workloads, a driver replayed the same pointer path in each build and checked that the camera moved, the source scrolled, or a wire was being dragged. The native runs wrote their input snapshots, driver sources, screenshots and raw JSON under `build/ui-refactor`. The paired reports are named `before-<workload>.json` and `verified-<workload>.json`.
-
-The release passed 144 automated tests. All 18 native Windows interaction scenarios passed on both builds, including graph editing, compilation and execution, and read-only source navigation. The larger exploration fixture contained 498 indexed files, 19,776 declarations and 50,922 relationships. Linux x86-64 and macOS arm64 were checked with the Odin compiler. Native rendering and timings were verified on Windows.
 
 ## Earlier Explorer and graph optimizations
 
@@ -44,7 +36,7 @@ The Windows indexer enumerates directories once and takes file size and modifica
 
 The first index writes a base snapshot. After an edit, Odviser rechecks dependent lookups, writes records whose indexed content changed, and atomically publishes a manifest of differences from that base. An edit that only changes the source hash updates the manifest alone. Inserting or deleting a file uses one fingerprint for the new file order. Reverting the last change clears the manifest and reclaims the superseded records. Existing version 2 snapshots serve as bases in place.
 
-The editor publishes declarations, relationships, and procedure signatures as soon as they are ready. A first-time save can finish in the background. On cached opens, Visual Code requests the selected file and any definitions its projection needs. Whole-project syntax is loaded on request. Explorer builds declaration rows when their containing branch is expanded.
+The editor publishes declarations, relationships, and procedure signatures as soon as they are ready. A first-time save can finish in the background. On cached opens, Visual Code can request individual files while the Memory overview preload loads whole-project syntax. With preloading off, whole-project syntax waits for a view that needs it. Explorer builds declaration rows when their containing branch is expanded.
 
 ## Reproduce
 
@@ -64,7 +56,9 @@ Add `--profile-procedure main` to measure its open body. Profiles print per-stag
 
 ### Memory overview
 
-The overview and source procedure drawer share a background analysis for the current catalog and test-file selection. The editor displays progress and continues handling input. Closing the overview during loading cancels that request. Reset details are computed when opened.
+Opening a project starts the shared allocation analysis for Memory overview and the procedure memory drawer as soon as the catalog and syntax are available. The toolbar shows the current stage and its completed and total units when available. Closing the overview lets the preload finish. Opening it later checks the sources and reuses the findings and memory map held in memory. Reset details are computed when opened.
+
+Clear **Edit → Settings → Load Memory overview when a project opens** to load on demand. The preference applies across projects. Turning it off cancels unused memory analysis and keeps work required by open memory views.
 
 Automatic project discovery stops descending into a bundled Odin toolchain identified by its compiler, runtime source and core library. Imported packages and explicitly selected library roots remain available. Opening the toolchain itself as the project indexes it normally.
 
@@ -76,35 +70,15 @@ The `memory` object records wall time from opening the overview until its result
 
 The analyzer now creates synthetic field copies for members that can carry a reference or whose layout it cannot establish. It keeps explicit field accesses. The value graph uses paged adjacency lists and stores ordinary links in two machine words. Annotated links retain their call direction, branch, container role and source evidence. The preliminary release-order search stores compact states and predecessor indices, then reconstructs full source steps on candidate paths.
 
-### Cold Memory overview on a large project
+### Opening the tab after project preload
 
-The median time from opening Memory overview to seeing results fell from **38.46 s to 24.64 s** on a separate Odin application. The catalog contained 870 files and 25,520 declarations, including dependencies. With tests excluded, the overview reported 1,617 allocation instances, 197 owners and 1,281 findings.
+Preloading starts the memory analysis once the source catalog and syntax are available. Opening the tab after that analysis checks the indexed sources for changes and displays the available results. The bundled regression compares allocation outcomes, warnings, and evidence paths across a preload, an on-demand analysis, and a cached reopen.
 
-| Windows release build | Three cold opens (s) | Median cached reopen (s) | Median cold peak working set (MiB) |
-| --- | --- | ---: | ---: |
-| Before, `81b3731` | 38.46, 34.44, 39.44 | 1.23 | 2,063 |
-| After | 27.63, 23.29, 24.64 | 1.25 | 2,064 |
+### Cold analysis
 
-The original analyzer visited 36 million graph states across 381 queries tracing stored values back to allocations. Multiple stores entered the same callee with the same value. The optimized traversal computes which allocations, nested calls, shared values and return edges are reachable inside that invocation once. Each store still establishes its own callers and consumes only the exits matching its calls. Small analyses use the direct traversal. Larger analyses use the summaries only after a bounded search covers every remaining store. An incomplete preparation falls back to direct searches with their original work budget.
+Repeated searches for the origins of stored values share a compact graph of reachable states. Each store starts from its own seeds and follows the returns that match its calls. Small batches use the direct traversal. When the shared preparation reaches its work budget, the analyzer falls back to direct searches with their original limits.
 
-The cleanup index also reuses the result of substituting a Boolean ownership condition through the same caller frames within one ownership search.
-
-| Engine work | Before | After |
-| --- | ---: | ---: |
-| Build the cleanup index | 3.92 s | 3.55 s |
-| Ownership analysis within that index | 1.01 s | 0.71 s |
-| Group allocators | 2.30 s | 2.56 s |
-| Compute allocation fates | 0.28 s | 0.28 s |
-| Match owner stores to releases | 18.19 s | 6.74 s |
-| Compute the complete overview after indexing | 31.03 s | 19.64 s |
-
-Separate engine runs timed the index three times and the full overview twice per build. The table gives medians. A follow-up isolated allocator grouping on the same saved index. Across six runs per build, its median was 2.20 s before and 2.22 s after. On a smaller package with 173 allocation instances, the median for the index and overview together was 148 ms before and 146 ms after across five runs per build.
-
-Both binaries used Odin `dev-2026-10:84bc3fc21` with `-o:speed` on a Windows AMD64 machine with an i7-8700K. The runs used the app's `--profile-memory` workload, the SDL dummy video driver and 12 post-load frames. Each cold sample started in a new workspace. Each cached sample reopened that workspace in another process. The build order alternated across pairs. Peak working set covers the whole process. To repeat, use the memory profiler command above with the same source tree in both builds and a fresh workspace for each pair of cold and warm measurements.
-
-All 15 fixture configurations produced matching reports, including ordered evidence steps. A comparison on the same saved large-project index matched every reported row and limit, including 26,559 ownership records and 523 asynchronous lifetimes. All 197 owner records also matched byte for byte when exported in display order. The optimized app reopened the original build's cache. A regression test exercises distinct callers, nested and recursive calls, shared storage, map keys and values, and a preparation that reaches its work budget. [Regression test](../tests/cleanup_graph.odin)
-
-Independent cold indexes of the large application agreed on all allocation fates, allocators and warnings. They sometimes selected a different caller as evidence. All 55 differing proofs, including their stop reasons, also occurred in runs of the original binary. One field's mixed-receiver flag varied in both builds before ownership analysis began.
+For large batches, up to three workers check release and use order for different allocations. Each allocation keeps its own search budget. The analyzer merges the warnings and evidence in allocation order. The checked-in regressions cover multiple callers, recursion, shared storage, map keys and values, and searches that reach their limits. [Cleanup graph tests](../tests/cleanup_graph.odin) · [Release order tests](../tests/memory_order.odin)
 
 ### Reopening a saved Memory overview
 

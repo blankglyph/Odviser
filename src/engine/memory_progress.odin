@@ -4,7 +4,7 @@ import "core:sync"
 
 Memory_Stage :: enum {
     Checking, Loading, Indexing, Procedures, Linking,
-    Preparing_Analysis, Allocators, Resolving_Releases, Allocations, Hazards, Summarizing, Saving,
+    Preparing_Analysis, Allocators, Resolving_Releases, Allocations, Hazards, Summarizing, Saving, Preparing_Map,
 }
 
 Memory_Progress_Snapshot :: struct {

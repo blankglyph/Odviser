@@ -115,6 +115,12 @@ store_frame_summaries_preserve_each_stores_origins_and_callers :: proc(t:^testin
             for _,count in counts { testing.expect_value(t,count,0) }
         }
     }
+    // A seed outside the prepared union and a caller-supplied smaller
+    // budget both use the ordinary search.
+    _=e.cleanup_flow(&search,idx.backward,[]int{e.cleanup_fact(1,1)},options)
+    testing.expect(t,1 in q.result.frames && 2 not_in q.result.frames)
+    _=e.cleanup_flow(&search,idx.backward,seeds[:1],options,work_limit=1)
+    testing.expect(t,search.limited)
 }
 
 @test

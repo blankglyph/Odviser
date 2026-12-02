@@ -296,7 +296,7 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             mem.dynamic_arena_reset(&work)
             payload:[dynamic]int
             memory_value_seeds(&payload,idx.stores[si].value)
-            if !attempted && store_work>=CLEANUP_STORE_PREPARE_LIMIT && remaining>=8 {
+            if !attempted && store_work>=CLEANUP_STORE_TRIGGER_WORK && remaining>=8 {
                 attempted=true
                 cleanup_index_store_frames(s,o.owners[oi:],j,options,&summaries,mem.dynamic_arena_allocator(&summary_arena))
                 if cleanup_stopping(idx) { return }
@@ -304,7 +304,7 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             }
             remaining-=1
             _=cleanup_flow(s,idx.backward,payload[:],options)
-            if !attempted { store_work=min(store_work+query.visited,CLEANUP_STORE_PREPARE_LIMIT) }
+            if !attempted { store_work=min(store_work+query.visited,CLEANUP_STORE_TRIGGER_WORK) }
             missing_store:=false
             for &g in groups {
                 if g.mode==.Bulk_Only || !slice.contains(g.allocator.stores[:],si) { continue }

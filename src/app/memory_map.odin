@@ -2,7 +2,6 @@ package main
 
 import "core:fmt"
 import "core:math"
-import "core:mem"
 import "core:slice"
 import "core:strings"
 import e "../engine"
@@ -32,7 +31,6 @@ Memory_Map_Owner :: struct { owner,stores:int }
 Memory_Map_Top :: struct { entry,count,ties:int }
 Memory_Map_Store :: struct { owner,store,allocator:int }
 Memory_Map :: struct {
-    generation:int, built:bool,
     sources:[dynamic]Memory_Map_Source, // most outcomes first; a remainder group last
     fates:[e.Memory_Fate]int,
     lifetimes:[e.Memory_Fate][e.Memory_Lifetime_State]int,
@@ -111,11 +109,7 @@ memory_map_top_title :: proc(a:^Editor,m:^Memory_Map,fate:e.Memory_Fate) -> stri
     return fmt.tprintf("Largest contributor · %s · %s%s",memory_map_share(top.count,m.fates[fate]),memory_procedure_title(a,top.entry),tie)
 }
 
-memory_map_build :: proc(a:^Editor) {
-    v:=&a.cleanup_review; m:=&v.map_model; o:=&v.overview
-    if m.built && m.generation==v.generation { return }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
-    m^={generation=v.generation,built=true}
+build_memory_map :: proc(index:^e.Cleanup_Index,o:^e.Memory_Overview) -> (m:Memory_Map) {
     // Rank allocator cards before assigning records to the remainder group.
     weights:=make([]int,len(o.allocators),context.temp_allocator)
     for allocation in o.allocations {
@@ -147,7 +141,7 @@ memory_map_build :: proc(a:^Editor) {
     for allocation,ai in o.allocations {
         if len(allocation.outcomes)==0 { continue }
         m.instances+=1
-        site:=v.index.allocations[ai].site
+        site:=index.allocations[ai].site
         all_sites[site.source]=true
         for x,oi in allocation.outcomes {
             card:=unresolved
@@ -181,7 +175,7 @@ memory_map_build :: proc(a:^Editor) {
     }
     slice.sort_by(m.owners[:],proc(a,b:Memory_Map_Owner)->bool { return a.stores>b.stores || a.stores==b.stores && a.owner<b.owner })
     m.store_links=make(map[[2]int][dynamic]Memory_Map_Store)
-    store_allocators:=make([][dynamic]int,len(v.index.stores),context.temp_allocator)
+    store_allocators:=make([][dynamic]int,len(index.stores),context.temp_allocator)
     for allocator,ai in o.allocators {
         for si in allocator.stores {
             store_allocators[si].allocator=context.temp_allocator
@@ -203,6 +197,7 @@ memory_map_build :: proc(a:^Editor) {
             }
         }
     }
+    return
 }
 
 memory_map_summary :: proc(m:^Memory_Map) -> string {
@@ -443,7 +438,7 @@ memory_map_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if !panel(ctx,"Memory map",rect) { return }; defer ui.end_window(ctx)
     memory_page_tabs(a)
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }
-    memory_map_build(a); m:=&v.map_model
+    m:=&v.map_model
     row(ctx,20); ui.text(ctx,memory_map_summary(m))
     row(ctx,20); ui.text(ctx,"Solid line width counts outcomes. Dashed lines connect allocators to stores in fields and globals.")
     row(ctx,22); ui.disclosure(ctx,"How to read the counts",&m.show_guide)

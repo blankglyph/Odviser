@@ -1,6 +1,7 @@
 package acceptance
 
 import "core:mem"
+import "core:reflect"
 import "core:testing"
 import e "../src/engine"
 
@@ -85,5 +86,51 @@ synchronous_release_order_follows_one_allocation :: proc(t:^testing.T) {
     for safe in ([]string{"reversed","different_receivers","replaced","replaced_in_helper","disabled","exclusive",
                           "different_instance","only_replacement_read","field_through_out","old_before_new","try_make","use_success","other_choice","factory_receivers","distinct_returned_values","pass_old_use_new","indirect_copies","nested_receivers"}) {
         testing.expect_value(t,counts[safe],0)
+    }
+}
+
+@test
+ordered_warning_batches_preserve_allocation_order_and_evidence :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    c:=e.build_catalog(e.absolute_path("tests/fixtures/memory_order"),&e.Config{odin_root=ODIN_ROOT})
+    idx:=e.build_cleanup_index(&c); overview:=e.memory_overview(&idx,&c)
+    ai:=-1
+    for w in overview.warnings { if len(w.ordered_steps)>0 { ai=w.allocation; break } }
+    if !testing.expect(t,ai>=0) { return }
+    repeat :: proc(index:^e.Cleanup_Index,overview:^e.Memory_Overview,ai,count,budget:int) -> e.Memory_Overview {
+        idx:=index^; o:=overview^
+        idx.allocations=make([dynamic]e.Cleanup_Allocation,count)
+        o.allocations=make([dynamic]e.Memory_Allocation,count)
+        for i in 0..<count {
+            idx.allocations[i]=index.allocations[ai]; o.allocations[i]=overview.allocations[ai]
+            o.allocations[i].order_limited=false
+        }
+        o.order_limited=0
+        o.warnings=make([dynamic]e.Memory_Warning)
+        for w in overview.warnings { if len(w.ordered_steps)==0 { append(&o.warnings,w) } }
+        first:=len(o.warnings)
+        roles:=e.memory_allocation_roles(&idx,[]int{idx.allocations[0].value})
+        e.memory_order_hazards(&idx,&o,context.allocator,budget,roles)
+        return_rows:=make([dynamic]e.Memory_Warning)
+        append(&return_rows,..o.warnings[first:]); o.warnings=return_rows
+        return o
+    }
+    for budget in ([2]int{e.MEMORY_ORDER_WORK_LIMIT,1}) {
+        one:=repeat(&idx,&overview,ai,1,budget)
+        batch:=repeat(&idx,&overview,ai,128,budget)
+        if budget==1 { testing.expect_value(t,one.order_limited,1) }
+        else { testing.expect(t,len(one.warnings)>0) }
+        testing.expect_value(t,batch.order_limited,128*one.order_limited)
+        if !testing.expect_value(t,len(batch.warnings),128*len(one.warnings)) { continue }
+        for a,i in batch.allocations {
+            testing.expect_value(t,a.order_limited,one.allocations[0].order_limited)
+            for expected,j in one.warnings {
+                w:=batch.warnings[i*len(one.warnings)+j]
+                testing.expect_value(t,w.allocation,i)
+                w.allocation=0
+                testing.expect(t,reflect.equal(w,expected,true))
+            }
+        }
     }
 }

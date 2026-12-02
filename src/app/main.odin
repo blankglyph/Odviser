@@ -138,6 +138,7 @@ Editor :: struct {
     graph_workspace:gfx.Rectangle,
     memory_view:Memory_View,
     memory_investigation_view:Memory_Investigation_View,
+    memory_preload_disabled:bool,
     cleanup_review:Cleanup_Review_View,
     graph_sidebar_open:bool,
     graph_sidebar_width:f32,
@@ -533,7 +534,10 @@ main :: proc() {
         else if strings.has_prefix(os.args[i],"--") { fmt.eprintln("Unknown option or missing option value:",os.args[i]); os.exit(2) }
         else { explicit_project=true; a.root=e.absolute_path(os.args[i]) }
     }
-    if !startup_run_is_automated(a) { a.memory_investigation_view=load_memory_investigation_view(a.local_root) }
+    if !startup_run_is_automated(a) {
+        a.memory_investigation_view=load_memory_investigation_view(a.local_root)
+        a.memory_preload_disabled=load_memory_preload_disabled(a.local_root)
+    }
     if a.profile.navigation.procedure!="" && (a.profile.count==0 || !a.explore_only || a.workspace_root=="") {
         fmt.eprintln("--profile-memory-navigation requires --explore SOURCE --workspace LOCAL_DIR --profile-frames COUNT")
         os.exit(2)
@@ -643,7 +647,6 @@ main :: proc() {
     defer clear_cleanup_review(&a.cleanup_review)
     frames:=0
     for gfx.poll() {
-        reap_cleanup_review(&a.cleanup_review)
         context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
         compact_document_if_due(a)
         if a.interaction_smoke { smoke_input(a,frames) }
