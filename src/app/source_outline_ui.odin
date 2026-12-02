@@ -98,10 +98,10 @@ source_side_panel_ui :: proc(a:^Editor,w,h:f32) {
     ctx:=&a.ui
     if !panel(ctx,"Source sidebar",inspector_panel_rect(a,w,h)) { return }
     defer ui.end_window(ctx)
-    columns(ctx,2,26)
-    for tab in ([]Source_Side_Tab{.Inspector,.Outline}) {
-        label:="Inspector" if tab==.Inspector else "Outline"
-        if ui.tab_button(ctx,label,a.source_side_tab==tab) { a.source_side_tab=tab }
+    labels:=[?]string{"Inspector","Outline"}
+    active:=0 if a.source_side_tab==.Inspector else 1
+    if selected:=bordered_tab_strip(ctx,"Source sidebar tabs",labels[:],active); selected>=0 {
+        a.source_side_tab=.Inspector if selected==0 else .Outline
     }
     if a.source_side_tab==.Outline { source_outline_ui(a); return }
     available:=max(i32(1),ui.get_layout(ctx).body.h-ui.get_layout(ctx).next_row)
