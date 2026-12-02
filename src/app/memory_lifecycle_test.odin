@@ -256,3 +256,38 @@ memory_lifecycle_compares_existing_api_outcomes :: proc(t:^testing.T) {
     }
     testing.expect(t,false,"Expected the successful and failed font-open outcomes")
 }
+
+@test
+memory_lifecycle_scrollbars_stay_stable_during_resize :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/memory_call_fates"); defer path_test_close(a)
+    path_test_click(t,a,path_test_overview,"Procedures (")
+    path_test_click(t,a,path_test_overview,"calls.two_callers")
+    path_test_click(t,a,lifecycle_test_details,"freed   ·")
+    if !testing.expect(t,a.cleanup_review.path_choice.valid) { return }
+
+    ctx:=&a.ui
+    ui.push_id(ctx,"Memory details")
+    wrapper:=ui.get_container(ctx,"Lifecycle view")
+    ui.push_id(ctx,"Lifecycle view")
+    diagram:=ui.get_container(ctx,"Memory lifecycle")
+    ui.pop_id(ctx); ui.pop_id(ctx)
+    draw :: proc(a:^Editor,height:f32) {
+        ui.begin(&a.ui); memory_details_panel(a,{0,0,1400,height}); ui.end(&a.ui)
+    }
+
+    draw(a,321); draw(a,321)
+    wrapper_scroll_frames:=0
+    diagram_lost_horizontal,diagram_started_vertical,diagram_lost_vertical:=false,false,false
+    for height:=320;height>=120-ui.SPLITTER_WIDTH;height-=1 {
+        draw(a,f32(height))
+        if wrapper.rect.w!=wrapper.body.w || wrapper.rect.h!=wrapper.body.h { wrapper_scroll_frames+=1 }
+        if diagram.rect.h==diagram.body.h { diagram_lost_horizontal=true }
+        if diagram.rect.w!=diagram.body.w { diagram_started_vertical=true }
+        else if diagram_started_vertical { diagram_lost_vertical=true }
+    }
+    testing.expectf(t,wrapper_scroll_frames==0,"The layout wrapper drew scrollbars on %d resize frames",wrapper_scroll_frames)
+    testing.expect(t,!diagram_lost_horizontal && diagram_started_vertical && !diagram_lost_vertical,
+                   "The diagram retains horizontal overflow and adds vertical overflow once as it shrinks")
+}

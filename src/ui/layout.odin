@@ -8,7 +8,7 @@ layout_row :: proc(c: ^Context, widths: []i32, height: i32) {
     l:=get_layout(c)
     assert(len(widths)>0 && len(widths)<=len(l.widths))
     l.columns=copy(l.widths[:],widths)
-    l.column,l.x,l.row_y,l.height=0,0,l.next_row,height
+    l.column,l.x,l.intrinsic_x,l.row_y,l.height=0,0,0,l.next_row,height
 }
 
 layout_set_next :: proc(c: ^Context, r: Rect, relative: bool) {
@@ -19,22 +19,31 @@ layout_set_next :: proc(c: ^Context, r: Rect, relative: bool) {
 layout_next :: proc(c: ^Context) -> Rect {
     l:=get_layout(c)
     r:Rect
+    right,bottom:i32
     if l.has_override {
         l.has_override=false
         r=l.override
         if !l.relative { return r }
+        right,bottom=r.x+r.w,r.y+r.h
     } else {
-        if l.column==l.columns { l.x,l.row_y,l.column=0,l.next_row,0 }
-        r={l.x,l.row_y,l.widths[l.column],l.height}
+        if l.column==l.columns { l.x,l.intrinsic_x,l.row_y,l.column=0,0,l.next_row,0 }
+        width,height:=l.widths[l.column],l.height
+        r={l.x,l.row_y,width,height}
         l.column+=1
-        if r.w<0 { r.w+=l.body.w-r.x+1 }
-        if r.h<0 { r.h+=l.body.h-r.y+1 }
-        if r.w==0 { r.w=c.style.size.x }
-        if r.h==0 { r.h=c.style.size.y }
+        if width<0 { r.w=max(0,l.body.w-r.x+width+1) }
+        else if width==0 { r.w=c.style.size.x }
+        if height<0 { r.h=max(0,l.body.h-r.y+height+1) }
+        else if height==0 { r.h=c.style.size.y }
+
+        // A cell can fill the viewport without contributing that space to
+        // scrollable content. Keep fixed columns measured on either side.
+        right=l.intrinsic_x+(0 if width<0 else r.w)
+        bottom=r.y+(0 if height<0 else r.h)
     }
     l.x=r.x+r.w+c.style.spacing
+    l.intrinsic_x=right+c.style.spacing
     l.next_row=max(l.next_row,r.y+r.h+c.style.spacing)
-    l.extent={max(l.extent.x,r.x+r.w),max(l.extent.y,r.y+r.h)}
+    l.extent={max(l.extent.x,right),max(l.extent.y,bottom)}
     r.x+=l.body.x
     r.y+=l.body.y
     return r
