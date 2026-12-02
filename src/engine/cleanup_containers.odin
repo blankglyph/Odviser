@@ -73,6 +73,7 @@ container_move :: proc(r:^Cleanup_Reader,n:^ast.Node,storage:int,success:Cleanup
     if storage==0 || success==GUARD_FALSE { return }
     site:=cleanup_site(r,n,source_slice(r.b.catalog.entries[r.entry].file,n))
     site.guard=container_and(r,site.guard,success)
+    invalidation_snapshot(r,site)
     list:=r.b.index.backing_moves[storage]; append(&list,site); r.b.index.backing_moves[storage]=list
 }
 // Robin Hood insertion and backward-shift deletion may overwrite a saved

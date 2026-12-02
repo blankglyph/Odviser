@@ -89,10 +89,14 @@ Choose a section according to the question you want to answer.
 - **Owners** groups stores by field or global. Each release listed in Details can reach an allocation held by that owner through compatible calls. When a delete covers only part of the stored context allocator memory, the row shows a partial release and the warning identifies the affected stores.
 - **Procedures**: what each procedure allocates and releases, which parameters it frees, and whether it returns allocated memory, takes an allocator, or uses temp memory.
 - **Notes** explains unsupported or uncertain individual frees and identifies procedures that return context-allocated memory without taking an allocator parameter.
-- **Borrows** shows where a pointer, slice, string or container element gets its backing storage, what may invalidate it, and which access uses it. A saved value copy can survive the loss of the source backing.
+- **Borrows** shows where a pointer, slice, string or container element gets its backing storage, what may invalidate it, and which access uses it. Search all three source locations or group by **Backing allocation**, **Invalidating event**, or **Use site**.
 - **Types** lists fields with lifecycle evidence. Select a field to inspect construction, storage, ownership flags, allocator and cleanup sites. Follow individual instances when a type has several valid lifecycles. An embedded record can have unresolved ownership even when another field has a traced destructor.
 
-Search within a section by symbol, file or displayed finding. Use **Package** or **File** to group results. Warnings also group by **Finding kind**, most severe kind first: use after free, double free, allocator mismatch, temp escape, and so on. The counter shows matching rows and total rows in the section. Returning from a graph restores the search and selection.
+Select **What becomes invalid here?** on a release, reset, scope exit, or possible move. You can also choose a source operation directly on the **Invalidation** tab. The diagram connects each traced reference to its first later access on a compatible path. A reference with no later access still appears when its binding was traced at the event. Select a card or evidence row to inspect its source.
+
+An independently cloned string or slice has its own backing allocation. The view links the clone to its own observed access and release, and identifies a clone covered by the same allocator reset. Copying a slice descriptor or storing it in a field keeps the address, without extending the backing allocation’s lifetime. A resize can move the backing on success. An in-place resize preserves the address.
+
+Search within a section by symbol, file or displayed finding. Outside Borrows, use **Package** or **File** to group results. Warnings also group by **Finding kind**, with the most severe kinds first. The counter shows matching rows and total rows in the section. Returning from a graph restores the search and selection.
 
 A finding repeated at one statement, such as on each visit of a loop, is one row with a count, for example **3 loop visits**. Selecting it opens the first occurrence.
 
@@ -157,7 +161,7 @@ Open **Arena resets** on the Memory overview tab. The reset list at the bottom i
 Select a reset to see its lifetime as a timeline. A red cut line marks the reset, labeled with the operation and its line. The left edge is where this lifetime begins: the previous reset of the same arena in the same procedure, the start of a temp region, or an earlier reset or the allocator's creation. Each row is one source site; loop visits of the same statement share a row.
 
 - **References in scope at reset** cross the cut as dangling lines: they still point into the arena after it is reset.
-- **References stored in other procedures** cross the cut as red lines: the memory is kept in a field and survives the reset. This is where a temp allocation escapes its scope.
+- **References stored in other procedures** cross the cut as red lines. A field can retain the old address after the reset retires its backing storage. A later access through that address can be invalid.
 - **Possible reads after reset** and calls with unknown effects are marks to the right of the cut.
 - **Allocation sites** are spans that end at the cut: memory this reset frees.
 

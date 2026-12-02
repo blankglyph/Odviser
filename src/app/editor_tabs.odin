@@ -67,6 +67,7 @@ Tab_Request :: struct {
     definition:Source_Definition,
     path:Memory_Graph_Path,
     memory_destination:Maybe(Memory_Investigation_View),
+    invalidation_event:int, // one-based selection to apply after restoring the overview tab
 }
 
 Editor_Tab :: struct {
@@ -373,6 +374,10 @@ service_editor_tab_request :: proc(a:^Editor) {
     case .Packages,.Overview: project_map_tab(a,request.kind)
     case .MemoryOverview:
         if !memory_overview_available(a) { return }
+        defer {
+            v:=&a.cleanup_review
+            if i:=request.invalidation_event-1; i>=0 && i<len(v.invalidation.index.events) { memory_invalidation_select(v,i) }
+        }
         for tab,i in a.tabs.items { if tab.map_kind==.MemoryOverview { switch_editor_tab(a,i); return } }
         new_editor_tab(a); a.tabs.items[a.tabs.active].map_kind=.MemoryOverview
         a.cleanup_review.page=.Map

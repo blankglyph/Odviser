@@ -70,6 +70,7 @@ cleanup_async_scope_end :: proc(r:^Cleanup_Reader,frame:^Cleanup_Unwind) {
     site.source.line=end.line; site.source.column=max(1,end.column-1)
     site.source.offset=max(site.source.offset,site.source.end_offset-1)
     site.text="End of local storage"
+    invalidation_snapshot(r,site)
     ends:=r.b.index.scope_ends[frame.scope_id]; append(&ends,site); r.b.index.scope_ends[frame.scope_id]=ends
 }
 

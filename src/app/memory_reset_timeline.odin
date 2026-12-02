@@ -33,8 +33,8 @@ reset_timeline_note :: proc(kind:e.Cleanup_Kind) -> string {
     switch kind {
     case .Allocation: return "freed by this reset"
     case .Prior_Allocation: return "allocated by an earlier call, freed by this reset"
-    case .At_Reset,.Caller_Binding: return "still refers to the arena after the reset"
-    case .External_Store,.Prior_Store: return "kept in a field, survives the reset"
+    case .At_Reset,.Caller_Binding: return "binding can retain an address into retired storage"
+    case .External_Store,.Prior_Store: return "field can retain a stale address after the reset"
     case .Later_Read,.Caller_Read: return "may read released memory"
     case .Unknown_Call,.Caller_Unknown_Call: return "handed to code with unknown effects"
     }

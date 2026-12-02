@@ -262,12 +262,6 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
     b.review_error=v.reviews.load_error
     for section in Overview_Section {
         if scope!=.Overview && section!=v.overview_section { continue }
-        if section==.Borrows {
-            for borrow,i in o.borrows {
-                if scope!=.Selected || i==v.item { report_row(&b,section,{item=i,title=e.memory_borrow_label(borrow.state),detail=e.memory_borrow_detail(borrow)}) }
-            }
-            continue
-        }
         memory_list_prepare(a,section); list:=&v.lists[section]
         if scope==.Filtered {
             memory_list_project(list); seen:=make(map[int]bool)
