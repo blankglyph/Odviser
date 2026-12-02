@@ -131,7 +131,9 @@ open_main_menu :: proc(a:^Editor,category:Menu_Category,keyboard:bool) {
 
 toolbar :: proc(a:^Editor,w:f32) {
     ctx:=&a.ui
-    if !panel(ctx,"Toolbar",{0,0,w,44},background=.CHROME) { return }; defer ui.end_window(ctx)
+    height :: 44
+    if !panel(ctx,"Toolbar",{0,0,w,height},background=.CHROME) { return }; defer ui.end_window(ctx)
+    ui.draw_rect(ctx,{0,height-1,i32(w),1},ctx.style.colors[.BORDER])
     layout:=ui.get_layout(ctx)
     layout.next_row+=3
     body:=layout.body
