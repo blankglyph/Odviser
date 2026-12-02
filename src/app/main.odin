@@ -466,7 +466,7 @@ cli :: proc(args:[]string) -> bool {
     if command=="--demo" { err:=e.create_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created example project:",root); return true }
     if command=="--variable-declarations-demo" { err:=e.create_variable_declaration_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created Variable Declarations demo:",root); return true }
     if command=="--literals-demo" { err:=e.create_literals_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created Literals demo:",root); return true }
-    loaded,err:=e.load_project(root); if err!="" { fmt.eprintln(err); os.exit(1) }; p=loaded
+    loaded,err:=load_authored_project(odviser_home(),root); if err!="" { fmt.eprintln(err); os.exit(1) }; p=loaded
     if p.exploration_source!="" { fmt.eprintln("Read-only exploration workspace: generation, check, build, and run are disabled"); os.exit(2) }
     if !os.is_directory(p.config.odin_root) { p.config.odin_root=ODIN_ROOT }
     if command!="--generate" { if err:=validate_compiler_workspace(odviser_home(),root,p.config); err!="" { fmt.eprintln(err); os.exit(2) } }
@@ -517,7 +517,7 @@ main :: proc() {
         else if os.args[i]=="--declaration-smoke" { a.declaration_smoke=true; a.smoke_frames=600 }
         else if os.args[i]=="--sidebar-smoke" { a.sidebar_smoke=true; a.smoke_frames=600 }
         else if os.args[i]=="--view-preference-smoke" { a.view_preference_smoke=true; a.smoke_frames=600 }
-        else if os.args[i]=="--source-view-smoke" { a.source_view_smoke=true; a.smoke_frames=600 }
+        else if os.args[i]=="--source-view-smoke" { a.source_view_smoke=true; a.smoke_frames=630 }
         else if os.args[i]=="--type-view-smoke" { a.type_view_smoke=true; a.smoke_frames=300 }
         else if os.args[i]=="--import-view-smoke" { a.import_view_smoke=true; a.smoke_frames=300 }
         else if os.args[i]=="--branch-smoke" { a.branch_smoke=true; a.smoke_frames=600 }

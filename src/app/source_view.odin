@@ -52,6 +52,7 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
         a.source_document=document
         source_buffer_release(&a.source_document_buffer); a.source_document_buffer=next
         a.source_view_width=0; a.source_view_measured=false
+        a.source_find.dirty=true
         if content.available { source_view_measure(a) }
     }
     a.source_view_reset_scroll=true; a.source_view_start_line=0; a.source_view_reveal_offset=0
@@ -80,7 +81,7 @@ source_view_measure :: proc(a:^Editor) {
     a.source_view_measured=true
 }
 
-source_view_ui :: proc(a:^Editor) {
+source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     a.source_links.hovered=false
     if a.view_mode!=.Source { return }
     source_view_measure(a)
@@ -90,13 +91,25 @@ source_view_ui :: proc(a:^Editor) {
     if content.available { gutter=max(gutter,ctx.text_width(font,fmt.tprintf("%d",content.last_line))+20) }
     size:=ui.Vec2{a.source_view_width+gutter+16,i32(len(a.source_view_lines))*SOURCE_VIEW_LINE_HEIGHT}
     cnt:=ui.get_container(ctx,"Source view"); cnt.content_size=size
+    workspace:=a.graph_workspace
+    reveal_find:=false
+    if content.available {
+        anchor:=a.source_view_start_line if a.source_view_reset_scroll else max(0,int(cnt.scroll.y/SOURCE_VIEW_LINE_HEIGHT))
+        reveal_find=source_find_controls(a,workspace,anchor,shortcuts)
+        if a.source_find.open {
+            height:=min(workspace.height,SOURCE_FIND_HEIGHT)
+            workspace.y+=height; workspace.height-=height
+        }
+    }
+    padding:=ctx.style.padding
+    viewport:=ui.scrollable_body(widget_rect(workspace),size+ui.Vec2{2*padding,2*padding},ctx.style.scrollbar_size)
     if a.source_view_reset_scroll {
         if ctx.autoscroll.target==cnt { ctx.autoscroll={} }
         cnt.scroll={0,i32(a.source_view_start_line)*SOURCE_VIEW_LINE_HEIGHT}
         if a.source_view_reveal_offset>0 {
             target:=a.source_view_target_line-content.first_line
             if target>=0 && target<len(a.source_view_highlights) {
-                available:=i32(a.graph_workspace.width)-gutter-ctx.style.scrollbar_size-2*ctx.style.padding
+                available:=viewport.w-gutter-2*padding
                 for span in a.source_view_highlights[target] { if span.token_offset==a.source_view_reveal_offset {
                     if i32(span.x+span.width)>available { cnt.scroll.x=max(0,i32(span.x)-max(0,available)/4) }
                     break
@@ -114,8 +127,6 @@ source_view_ui :: proc(a:^Editor) {
         offset:=span.offset-content.first_offset
         if offset>=0 && offset<len(content.text) {
             index:=source_line_at_offset(content.text,offset)-1
-            padding:=ctx.style.padding
-            viewport:=ui.scrollable_body(widget_rect(a.graph_workspace),size+ui.Vec2{2*padding,2*padding},ctx.style.scrollbar_size)
             top:=i32(index)*SOURCE_VIEW_LINE_HEIGHT+ctx.style.padding
             if top<cnt.scroll.y || top+SOURCE_VIEW_LINE_HEIGHT>cnt.scroll.y+viewport.h {
                 cnt.scroll.y=max(0,top-2*SOURCE_VIEW_LINE_HEIGHT)
@@ -130,7 +141,8 @@ source_view_ui :: proc(a:^Editor) {
             }
         }
     }
-    if !panel(ctx,"Source view",a.graph_workspace,true,background=.BASE) { return }
+    if reveal_find { source_find_reveal(a,cnt,viewport,gutter) }
+    if !panel(ctx,"Source view",workspace,true,background=.BASE) { return }
     defer { ui.end_window(ctx); cnt.content_size=size }
     source_history_record(a,cnt.scroll)
     if !content.available {
@@ -168,6 +180,8 @@ source_view_ui :: proc(a:^Editor) {
     }
     hovered,clicked:Source_Definition
     memory_clicked:=Source_Memory_Mark{step= -1}; memory_focus:= -1
+    find:=&a.source_find
+    match_index:=source_find_at_line(find.matches[:],first) if find.open else len(find.matches)
     for index in first..<last {
         y:=layout.y+i32(index)*SOURCE_VIEW_LINE_HEIGHT+2
         if content.first_line+index==a.source_view_target_line {
@@ -221,6 +235,7 @@ source_view_ui :: proc(a:^Editor) {
                     }
                 }
             }
+            if match_index<len(find.matches) { source_find_draw_span(ctx,find,&match_index,index,line,span,layout.x+gutter,y) }
             ui.draw_text(ctx,font,line[span.start:span.end],{x,y},source_highlight_color(span.kind))
         }
         ui.pop_clip_rect(ctx)

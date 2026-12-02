@@ -362,6 +362,8 @@ keyboard_help_ui :: proc(ctx:^ui.Context) {
         {"Ctrl+Z / Ctrl+Y","Undo / redo"}, {"F5","Build and run the project"},
         {"Home / .","Fit the graph / selected node"}, {"N","Toggle the graph sidebar"},
         {"Tab","Return to the parent in Visual Code"}, {"F3","Find a node to add to an editable graph"},
+        {"Ctrl+F","Find text in Source"}, {"F3 / Shift+F3","Next / previous match in Source"},
+        {"Enter / Shift+Enter","Next / previous match in the Find field"}, {"Esc","Close Find in Source"},
     }) {
         ui.layout_row(ctx,[]i32{126,-1},26); ui.caption(ctx,item[0]); ui.label(ctx,item[1])
     }
