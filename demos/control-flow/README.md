@@ -1,12 +1,27 @@
 # Control-flow demos
 
-Open the parcel-routing examples in Odviser's Visual Code view from the repository root.
+Which parts of the parcel-routing demo can dispatch a van? Odviser finds three callers across two files. Select a call arrow to read the exact Odin statement behind it.
 
-```powershell
-./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
-```
+![Callers of dispatch grouped by source file. The arrow from if_else is selected and branches.odin line 15 is visible below.](../../docs/screenshots/dispatch-callers.png)
 
-In the Source Explorer, expand `branches.odin` and click `if_else`. Follow the white wires between square sockets. **True** leads to `load_express`, **Else** leads to `load_standard`, and both calls lead to the same `dispatch` input.
+## Find who calls dispatch
+
+1. [Build Odviser](../../README.md#build-and-launch), then open the examples from the repository root. On Linux, use `./build/Odviser` in place of `./build/Odviser.exe`.
+
+   ```powershell
+   ./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
+   ```
+
+2. Choose **Relationships** above the workspace. In **Source Explorer**, expand `branches.odin` and double-click the `dispatch` procedure.
+3. Click **Call paths**, then **Callers of**. Enable **Group by file** to match the screenshot. Two callers, `if_else` and `early_return`, are in [branches.odin](branches.odin). The third, `dispatch_after_checks`, is in [loops.odin](loops.odin).
+4. Click the arrow **from `if_else` to `dispatch`**. The Source panel shows `dispatch()` at `branches.odin:15`. In the Inspector, click **Open in Source tab** to read the surrounding lines. The call comes after the `if/else`, so either choice of van reaches it.
+5. Close that source tab to return to the map. Pick the arrow from `early_return` and open its call site. This time a guard returns before `dispatch()` when `ready` is false. Both procedures are callers, but they reach the call under different conditions.
+
+To follow the third caller from its file, try [Follow a definition across files](../../docs/tutorials/follow-a-definition.md).
+
+## Control-flow example reference
+
+Open the parcel-routing examples in Odviser's Visual Code view. In the Source Explorer, expand `branches.odin` and open `if_else`. Follow the white wires between square sockets. **True** leads to `load_express`, **Else** leads to `load_standard`, and both calls lead to the same `dispatch` input.
 
 | Procedure | What to follow |
 | --- | --- |
