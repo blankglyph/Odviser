@@ -58,7 +58,8 @@ main_menu_enabled :: proc(a:^Editor,command:Menu_Command) -> bool {
     case .Redo: return len(a.history.redo)>0
     case .NewFile,.NewDirectory,.NewProcedure: return !a.explore_only && !a.protected_project
     case .Save: return !a.protected_project
-    case .ProjectPackages,.ProjectOverview,.MemoryOverview: return a.catalog!=nil
+    case .ProjectPackages,.ProjectOverview: return a.catalog!=nil
+    case .MemoryOverview: return memory_overview_available(a)
     case .Relationships: return !cleanup_tab_active(a) && relationships_view_available(a)
     case .VisualCode: return !cleanup_tab_active(a) && visual_code_view_available(a)
     case .Source: return !cleanup_tab_active(a)

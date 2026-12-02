@@ -61,7 +61,7 @@ Cleanup_Review_View :: struct {
 Cleanup_Review_Build :: struct {
     catalog:^e.Catalog,
     tests,stop:bool,
-    stage:enum { Checking, Loading, Indexing, Analyzing, Saving },
+    progress:e.Memory_Progress,
     cache_path:string,
     cache_hit,stale:bool,
     arena:^mem.Dynamic_Arena,
@@ -80,35 +80,30 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
         mem.dynamic_arena_free_all(job.arena)
         if job.stale || sync.atomic_load(&job.stop) { return }
         key=e.memory_cache_key(job.catalog,job.tests)
-        sync.atomic_store(&job.stage,.Loading)
+        e.memory_progress_begin(&job.progress,.Loading)
         if e.load_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop) {
             job.cache_hit=true; return
         }
         mem.dynamic_arena_free_all(job.arena)
         if sync.atomic_load(&job.stop) { return }
     }
-    sync.atomic_store(&job.stage,.Indexing)
-    job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop)
+    job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress)
     if sync.atomic_load(&job.stop) { return }
-    sync.atomic_store(&job.stage,.Analyzing)
-    job.overview=e.memory_overview(&job.index,job.catalog)
+    job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress)
     job.index.stop=nil
     if job.cache_path!="" && !sync.atomic_load(&job.stop) {
-        sync.atomic_store(&job.stage,.Saving)
+        e.memory_progress_begin(&job.progress,.Saving)
         e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
     }
 }
 cleanup_review_loading_text :: proc(v:^Cleanup_Review_View)->string {
     if v.pending==nil { return "Waiting for the project index…" }
-    switch sync.atomic_load(&v.pending.stage) {
-    case .Checking: return "Checking project sources…"
-    case .Loading: return "Loading the saved Memory overview…"
-    case .Indexing: return "Indexing memory operations…"
-    case .Analyzing: return "Analyzing allocation lifetimes…"
-    case .Saving: return "Saving the Memory overview…"
-    }
-    return ""
+    return memory_progress_label(e.memory_progress_snapshot(&v.pending.progress).stage)
 }
+memory_overview_available :: proc(a:^Editor) -> bool {
+    return a.catalog!=nil || a.workspace_to_restore==nil && a.index_job!=nil && !e.job_done(a.index_job)
+}
+
 Memory_Page :: enum { Overview, Resets, Map, Handoffs }
 Overview_Section :: enum { Warnings, Allocators, Owners, Procedures, Notes, Borrows, Types }
 cleanup_tab_active :: proc(a:^Editor) -> bool {
@@ -987,9 +982,7 @@ cleanup_review_ui :: proc(a:^Editor,w,h:f32) {
     lower:=gfx.Rectangle{x,bottom+ui.SPLITTER_WIDTH,width,max(1,a.bottom_height-ui.SPLITTER_WIDTH)}
     upper:=gfx.Rectangle{x,y,width,max(1,bottom-y)}
     if !a.cleanup_review.ready {
-        if panel(&a.ui,"Memory overview",upper) {
-            row(&a.ui); ui.label(&a.ui,cleanup_review_loading_text(&a.cleanup_review)); ui.end_window(&a.ui)
-        }
+        memory_overview_progress(a,upper)
         return
     }
     if a.cleanup_review.page==.Handoffs {

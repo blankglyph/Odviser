@@ -2809,7 +2809,8 @@ cleanup_defaults :: proc(e:^Catalog_Entry) -> [dynamic]string {
 cleanup_stopping :: proc(idx:^Cleanup_Index)->bool {
     return idx.stop!=nil && sync.atomic_load(idx.stop)
 }
-build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil) -> Cleanup_Index {
+build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil,progress:^Memory_Progress=nil) -> Cleanup_Index {
+    memory_progress_begin(progress,.Indexing)
     idx:=Cleanup_Index{names=make(map[string]int),forward={allocator=context.allocator},backward={allocator=context.allocator},call_sites=make(map[int]Cleanup_Site)}
     idx.call_bindings=make(map[int]map[int]Cleanup_Saved_Binding)
     idx.stop=stop
@@ -3025,9 +3026,12 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
         }
         if v.members!="" || v.element_type!="" || v.channel_element!="" { b.global_records[slot]=v }
     }
+    memory_progress_begin(progress,.Procedures,len(b.procs))
     for &e,i in c.entries {
-        info,ok:=b.procs[i]; if !ok || e.nested_literal && b.proc_values[i]==0 { continue }
+        info,ok:=b.procs[i]; if !ok { continue }
         if cleanup_stopping(&idx) { return idx }
+        defer memory_progress_advance(progress)
+        if e.nested_literal && b.proc_values[i]==0 { continue }
         if e.nested_literal { cleanup_default_callables(&b,&e,i,info.params[:]) }
         order:=0
         mem.dynamic_arena_reset(&scratch)
@@ -3096,6 +3100,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
         cleanup_statement(&r,e.body)
     }
     if cleanup_stopping(&idx) { return idx }
+    memory_progress_begin(progress,.Linking)
     field_by_node:=make(map[int]int,b.scratch)
     for field,i in idx.fields { if field.write { field_by_node[field.node]=i } }
     write_guards:=make(map[Cleanup_Predicate]Cleanup_Predicate,b.scratch)

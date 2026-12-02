@@ -290,7 +290,7 @@ graph_header :: proc(a:^Editor) {
                 ui.label(ctx,fit_text(fmt.tprintf("%s  /  %s",relative,content.title),max(0,r.width-216),16))
             } else { ui.label(ctx,"Choose a file or declaration in the Explorer") }
             if a.explorer_selected_kind==.Directory && a.explorer_selected_path!="" && same_path(a.explorer_selected_path,a.root) {
-                row(ctx); if ui.action_button(ctx,"Memory overview",a.catalog!=nil) { a.tabs.request={kind=.MemoryOverview} }
+                row(ctx); if ui.action_button(ctx,"Memory overview",memory_overview_available(a)) { a.tabs.request={kind=.MemoryOverview} }
             } else {
                 label :: "Definition links"
                 ui.layout_row(ctx,{24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label),82},24)
