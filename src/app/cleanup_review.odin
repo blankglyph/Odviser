@@ -58,6 +58,7 @@ Cleanup_Review_View :: struct {
     map_model:Memory_Map, // built in index_arena for the current generation
     map_pick:Memory_Map_Pick,
     outcome_table_all:bool, // the outcome table lists every caller
+    warning_paths_all:bool, // a merged warning row lists every path
     path_steps_closed:bool,
 }
 Cleanup_Review_Build :: struct {
@@ -873,6 +874,7 @@ memory_detail_sites :: proc(a:^Editor) {
         w:=o.warnings[v.item]
         row(ctx); ui.heading(ctx,memory_level_label(memory_finding_level(o,w)))
         row(ctx,44); ui.text(ctx,memory_warning_title(o,w))
+        memory_warning_paths(a)
         memory_review_editor(a)
         tracking_site_note(a,tracking_warning_source(v,w),true)
         switch w.kind {

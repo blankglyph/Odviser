@@ -98,7 +98,7 @@ An independently cloned string or slice has its own backing allocation. The view
 
 Search within a section by symbol, file or displayed finding. Outside Borrows, use **Package** or **File** to group results. Warnings also group by **Finding kind**, with the most severe kinds first. The counter shows matching rows and total rows in the section. Returning from a graph restores the search and selection.
 
-A finding repeated at one statement, such as on each visit of a loop, is one row with a count, for example **3 loop visits**. Selecting it opens the first occurrence.
+A finding repeated at one statement, such as on each visit of a loop, is one row with a count, for example **3 loop visits**. Selecting it opens the first occurrence. When the repeats reach the statement differently, for example through two callers or at two places on the line, the row counts them as paths, for example **4 paths**. Its details list them under **Paths**, each named by its column and the calls closest to the finding. Choose one to see its own Lifecycle and review it. When two rows share a title and a line, each row names the release it follows.
 
 **Evidence** filters warnings by how far their evidence path reaches. **Reaches its end** keeps findings whose path ends at a traced release, reset or inferred drop. **Trace incomplete** keeps findings whose path stopped early, and each row names why, for example *search limit reached* or *opaque call*. The first use traces every warning once. When some warnings are confirmed, **Hazards** also filters by **Confirmed** or **Possible**. When all of them are possible, that control is hidden and a note says so.
 

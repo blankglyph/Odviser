@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:strings"
 import e "../engine"
 import gfx "../desktop"
@@ -719,6 +720,24 @@ update_canvas_motion :: proc(a:^Editor) {
     }
 }
 
+NODE_OPEN_SOURCE_LABEL :: "Open source in new tab"
+
+open_node_context_menu :: proc(a:^Editor,g:^e.Graph) -> bool {
+    modifiers:=gfx.mouse_press_modifiers(.RIGHT)
+    if modifiers.ctrl || modifiers.alt { return false }
+    press,release:=gfx.press_position(.RIGHT),gfx.release_position(.RIGHT)
+    if !gfx.contains(press,a.canvas) || !gfx.contains(release,a.canvas) || gfx.distance(press,release)>4 ||
+       graph_sidebar_blocks_canvas(a,press) || graph_sidebar_blocks_canvas(a,release) { return false }
+    hit:=node_at(a,g,release)
+    if hit==0 || node_at(a,g,press)!=hit { return false }
+    node:=canvas_node_by_id(a,g,hit)
+    if node==nil { return false }
+    a.node_menu_source=node.source
+    a.node_menu_source.file=strings.clone(node.source.file,mem.dynamic_arena_allocator(&a.session_arena))
+    open_pointer_action_menu(a,&a.node_menu,.NodeMenu,release)
+    return true
+}
+
 canvas_input :: proc(a:^Editor) {
     g:=current_graph(a); if g==nil || a.popup!=.None { return }; mouse:=gfx.mouse_position(); inside:=gfx.contains(mouse,a.canvas)
     ctrl:=gfx.key_down(.LCTRL)||gfx.key_down(.RCTRL); shift:=gfx.key_down(.LSHIFT)||gfx.key_down(.RSHIFT); alt:=gfx.key_down(.LALT)||gfx.key_down(.RALT)
@@ -742,7 +761,12 @@ canvas_input :: proc(a:^Editor) {
     }
     if gfx.key_pressed(.ESCAPE) { cancel_canvas_gesture(a); return }
     if inside && !a.node_control_hover && gfx.mouse_pressed(.RIGHT) { if ctrl && !g.read_only { a.cutting=true; a.cut_start=mouse } else if alt && !g.read_only { a.lazy=true; a.lazy_node=node_at(a,g,mouse); a.cut_start=mouse } }
-    if gfx.mouse_released(.RIGHT) { if a.cutting { cut_links(a,g,a.cut_start,mouse) }; if a.lazy { choose_connection(a,g,a.lazy_node,node_at(a,g,mouse),shift) }; a.cutting=false; a.lazy=false }
+    if gfx.mouse_released(.RIGHT) {
+        if a.cutting { cut_links(a,g,a.cut_start,mouse) }
+        if a.lazy { choose_connection(a,g,a.lazy_node,node_at(a,g,mouse),shift) }
+        if !a.cutting && !a.lazy && !gfx.mouse_down(.LEFT) && !gfx.mouse_down(.MIDDLE) && open_node_context_menu(a,g) { return }
+        a.cutting=false; a.lazy=false
+    }
     if inside && !a.node_control_hover && gfx.mouse_pressed(.LEFT) {
         if a.grab { a.grab=false; return }
         hit:=node_at(a,g,mouse)

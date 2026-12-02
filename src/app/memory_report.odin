@@ -185,6 +185,8 @@ report_row :: proc(b:^Memory_Report_Builder,section:Overview_Section,r:Memory_Li
     switch section {
     case .Warnings,.Notes:
         report_add_path(b,&row,{.Warning,i,0})
+        // A merged row covers every distinct path to its statement.
+        for p in r.paths { if p.item!=i { report_add_path(b,&row,{.Warning,p.item,0}) } }
         w:=o.warnings[i]
         if w.kind==.No_Release { for si in o.owners[w.owner].unreleased_stores { report_add_path(b,&row,{.Store,si,-1}) } }
     case .Borrows:

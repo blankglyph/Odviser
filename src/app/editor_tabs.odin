@@ -2,6 +2,7 @@ package main
 
 import "base:runtime"
 import "core:fmt"
+import "core:mem"
 import "core:path/filepath"
 import "core:reflect"
 import "core:strings"
@@ -59,12 +60,13 @@ Editor_Tab_Content :: struct {
     source_find:Source_Find,
 }
 
-Tab_Action :: enum { None, New, Select, Close, RevealInExplorer, Explorer, Definition, Packages, Overview, MemoryOverview, MemorySite }
+Tab_Action :: enum { None, New, Select, Close, RevealInExplorer, Explorer, Definition, Packages, Overview, MemoryOverview, MemorySite, SourceFile }
 Tab_Request :: struct {
     kind:Tab_Action,
     index:int,
     explorer_selection:View_Selection,
     definition:Source_Definition,
+    source:e.Source_Location,
     path:Memory_Graph_Path,
     memory_destination:Maybe(Memory_Investigation_View),
     invalidation_event:int, // one-based selection to apply after restoring the overview tab
@@ -87,9 +89,7 @@ Editor_Tabs :: struct {
     reveal:bool,
     request:Tab_Request,
     menu_index:int,
-    menu_open_frame:ui.Frame_Index,
-    menu_position:e.Vec2,
-    menu_pressed:bool,
+    menu:Pointer_Action_Menu,
 }
 
 ensure_editor_tab :: proc(a:^Editor) {
@@ -333,6 +333,12 @@ request_explorer_tab :: proc(a:^Editor,selection:View_Selection) {
     a.tabs.request={kind=.Explorer,explorer_selection=own_view_selection(a,selection)}
 }
 
+request_source_file_tab :: proc(a:^Editor,source:e.Source_Location) {
+    location:=source
+    location.file=strings.clone(location.file,mem.dynamic_arena_allocator(&a.session_arena))
+    a.tabs.request={kind=.SourceFile,source=location}
+}
+
 // Dispatch only after UI windows close, so scroll-container IDs are resolved
 // at the root and no renderer is still traversing the outgoing projection.
 service_editor_tab_request :: proc(a:^Editor) {
@@ -358,6 +364,8 @@ service_editor_tab_request :: proc(a:^Editor) {
     case .Definition:
         new_editor_tab(a)
         source_follow_definition(a,request.definition)
+    case .SourceFile:
+        open_source(a,request.source,.New_Tab)
     case .Explorer:
         selection:=request.explorer_selection
         entry:=view_selection_entry(a,selection)
@@ -470,48 +478,17 @@ editor_tab_has_source_selection :: proc(a:^Editor) -> bool {
 }
 
 open_editor_tab_menu :: proc(a:^Editor,index:int) {
-    mouse:=gfx.mouse_position()
     a.tabs.menu_index=index
-    a.tabs.menu_open_frame=a.ui.frame
-    a.tabs.menu_position={mouse.x,mouse.y}
-    a.tabs.menu_pressed=false
-    ui.set_focus(&a.ui,0)
-    a.popup=.EditorTabMenu
-    ui.open_popup(&a.ui,popup_title(a.popup))
+    open_pointer_action_menu(a,&a.tabs.menu,.EditorTabMenu,gfx.mouse_position())
 }
 
 editor_tab_menu_ui :: proc(a:^Editor,w,h:i32) {
-    ctx:=&a.ui
     index:=a.tabs.menu_index
     if index<0 || index>=len(a.tabs.items) { close_popup(a); return }
     enabled:=a.catalog!=nil && (editor_tab_has_source_selection(a) if index==a.tabs.active else a.tabs.items[index].has_source_selection)
-    width:=ctx.text_width(ctx.style.font,EDITOR_TAB_REVEAL_LABEL)+4*MENU_PADDING+2*MENU_LABEL_PADDING
-    rect:=pointer_menu_rect(a.tabs.menu_position,w,h,width,MENU_ROW_HEIGHT+2*MENU_PADDING)
-    outside_click:=!ui.contains(rect,ctx.mouse_pos) && (gfx.mouse_pressed(.LEFT) || gfx.mouse_pressed(.MIDDLE))
-    if !gfx.focused() || a.tabs.menu_open_frame!=ctx.frame && (gfx.mouse_pressed(.RIGHT) || outside_click) {
-        close_popup(a)
-        return
-    }
-    padding:=ctx.style.padding
-    ctx.style.padding=MENU_PADDING
-    defer { ctx.style.padding=padding }
-    if !ui.begin_window(ctx,popup_title(.EditorTabMenu),rect,{.NO_TITLE,.NO_CLOSE,.NO_RESIZE,.NO_SCROLL}) { return }
-    defer ui.end_window(ctx)
-    ui.draw_box(ctx,rect,ctx.style.colors[.BORDER])
-    row(ctx,min(MENU_ROW_HEIGHT,max(1,rect.h-2*MENU_PADDING)))
-    item:=ui.layout_next(ctx)
-    id:=ui.get_id(ctx,EDITOR_TAB_REVEAL_LABEL)
-    if enabled {
-        ui.register_focus(ctx,id,item)
-        if gfx.key_pressed(.DOWN) || gfx.key_pressed(.UP) { ui.set_focus(ctx,id) }
-        if gfx.mouse_pressed(.LEFT) { a.tabs.menu_pressed=ui.pressed_over(ctx,item) }
-    }
-    menu_draw_row(ctx,item,EDITOR_TAB_REVEAL_LABEL,"",enabled,enabled && (ui.hot(ctx,item) || ctx.focus_id==id))
-    if enabled && (a.tabs.menu_pressed && ui.released_over(ctx,item) || gfx.key_pressed(.RETURN) || gfx.key_pressed(.KP_ENTER)) {
-        close_popup(a)
+    if pointer_action_menu(a,&a.tabs.menu,w,h,EDITOR_TAB_REVEAL_LABEL,enabled) {
         a.tabs.request={kind=.RevealInExplorer,index=index}
     }
-    if gfx.mouse_released(.LEFT) { a.tabs.menu_pressed=false }
 }
 
 tab_strip_control :: proc(ctx:^ui.Context,label:string,r:ui.Rect,icon:ui.Icon,enabled:bool,frame_inset:=i32(0)) -> bool {
