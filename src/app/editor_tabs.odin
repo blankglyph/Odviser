@@ -372,7 +372,7 @@ service_editor_tab_request :: proc(a:^Editor) {
         catalog_open_selection(a,selection,entry)
     case .Packages,.Overview: project_map_tab(a,request.kind)
     case .MemoryOverview:
-        if a.catalog==nil { return }
+        if !memory_overview_available(a) { return }
         for tab,i in a.tabs.items { if tab.map_kind==.MemoryOverview { switch_editor_tab(a,i); return } }
         new_editor_tab(a); a.tabs.items[a.tabs.active].map_kind=.MemoryOverview
         a.cleanup_review.page=.Map

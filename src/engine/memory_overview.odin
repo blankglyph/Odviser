@@ -335,7 +335,8 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
     }
 }
 
-memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER_WORK_LIMIT) -> Memory_Overview {
+memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER_WORK_LIMIT,progress:^Memory_Progress=nil) -> Memory_Overview {
+    memory_progress_begin(progress,.Preparing_Analysis)
     out:=context.allocator
     o:=Memory_Overview{allocators=make([dynamic]Memory_Allocator,out),owners=make([dynamic]Memory_Owner,out),
         allocations=make([dynamic]Memory_Allocation,len(idx.allocations),out),procedures=make([dynamic]Memory_Procedure,out),
@@ -470,8 +471,10 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         append(&g.seeds,cleanup_fact(id,0))
     }
     from_allocation:=memory_allocation_roles(idx,origins[:])
+    memory_progress_begin(progress,.Allocators,len(groups))
     for &g in groups {
         if cleanup_stopping(idx) { return o }
+        defer memory_progress_advance(progress)
         g.origins=memory_origins(&s,g.seeds[:],allocator_facts,allocator_inputs=to_site)
         reach:=cleanup_flow(&s,idx.forward,g.seeds[:],{allocates=allocates,relevant=to_site,observations=observed})
         strict_differs:=s.limited
@@ -512,6 +515,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         if g.allocator.kind==.Context && g.allocator.interface==nil { context_values=cleanup_flow(&s,idx.forward,own_seeds[:],{relevant=to_result,observations=observed}) }
     }
 
+    memory_progress_begin(progress,.Resolving_Releases)
     // Keep allocators that have something to show, in a stable order.
     for g in groups {
         a:=g.allocator
@@ -637,9 +641,11 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     defer mem.dynamic_arena_destroy(&work)
     drops:=loop_drop_sites(idx)
     handoffs:=boundary_outcome_sites(idx)
+    memory_progress_begin(progress,.Allocations,len(idx.allocations))
     for alloc,i in idx.allocations {
         memory:=&o.allocations[i]; memory.outcomes.allocator=out
         if cleanup_stopping(idx) { return o }
+        defer memory_progress_advance(progress)
         {
             mem.dynamic_arena_reset(&work); context.allocator=mem.dynamic_arena_allocator(&work)
             graphs:=#partial Memory_Trace_Graphs{.Release=&released,.Possible=&possible,.Store=&stored,.Escape=&escapes,.Discard=&discarded}
@@ -708,6 +714,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         }
     }
 
+    memory_progress_begin(progress,.Hazards)
     // Owners: persistent fields and globals that hold allocated memory.
     by_slot:=make(map[int]int)
     for a,ai in o.allocators {
@@ -826,6 +833,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     memory_async_lifetimes(idx,&o,out)
     memory_borrow_lifetimes(idx,&o,out)
 
+    memory_progress_begin(progress,.Summarizing)
     // Procedure summaries and the procedures that return context memory.
     returns:=make(map[int]bool)
     for result,entry in idx.results {

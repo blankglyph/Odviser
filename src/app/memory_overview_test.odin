@@ -713,9 +713,11 @@ memory_overview_toolbar_opens_and_reuses_tab :: proc(t:^testing.T) {
     path_test_click(t,a,draw,"Memory overview",true)
     testing.expect(t,len(a.tabs.items)==1 && !cleanup_tab_active(a))
 
-    a.catalog=catalog
+    index:=e.Job{kind=.Index,index_progress={stage=.Source_Files,total=12}}
+    a.index_job=&index
     path_test_click(t,a,draw,"Memory overview",true)
-    if !testing.expect(t,len(a.tabs.items)==2 && cleanup_tab_active(a)) { return }
+    if !testing.expect(t,len(a.tabs.items)==2 && cleanup_tab_active(a),"Memory overview can open while the project index is running") { return }
+    a.index_job=nil; a.catalog=catalog
     existing:=a.tabs.items[a.tabs.active]
     right_aligned:=false
     for command in a.ui.commands {
