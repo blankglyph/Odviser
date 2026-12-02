@@ -16,6 +16,7 @@ Source_View_Smoke :: struct {
     autoscroll_origin:gfx.Vector2,
     paused_scroll:ui.Vec2,
     call_site_scroll,definition_scroll:ui.Vec2,
+    find_tab:int,
     selected,scope:e.Id,
     authored:e.Id,
     position,pan:e.Vec2,
@@ -32,6 +33,17 @@ source_link_smoke_hover :: proc(a:^Editor,label:string,in_code:bool) {
         if ui.contains(command.clip,point) { smoke_mouse(gfx.Vector2(point)); return }
     }
     smoke_expect(false,fmt.tprintf("Visible Source control or token %s",label))
+}
+
+source_find_smoke_hover :: proc(a:^Editor,icon:ui.Icon) {
+    bar:=ui.get_container(&a.ui,"Source find").body
+    for command in a.ui.commands {
+        if symbol,ok:=command.variant.(ui.Command_Icon); ok && symbol.id==icon {
+            point:=ui.Vec2{symbol.rect.x+symbol.rect.w/2,symbol.rect.y+symbol.rect.h/2}
+            if ui.contains(bar,point) && ui.contains(command.clip,point) { smoke_mouse(gfx.Vector2(point)); return }
+        }
+    }
+    smoke_expect(false,fmt.tprintf("Find control %v is visible",icon))
 }
 
 source_link_smoke_text :: proc(a:^Editor,label:string) -> bool {
@@ -333,7 +345,29 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
         smoke_mouse({f32(cnt.body.x+35),f32(cnt.body.y+MENU_PADDING+RECENT_ROW_HEIGHT+12)})
     case 535: smoke_button(.LEFT,true)
     case 536: smoke_button(.LEFT,false)
-    case 537: s.done=true
+    case 538:
+        s.find_tab=a.tabs.active
+        select_catalog_container(a,.File,e.join_path(a.root,"main.odin"))
+        smoke_key(.LCTRL,true); smoke_key(.F,true)
+    case 539:
+        smoke_key(.F,false); smoke_key(.LCTRL,false)
+        smoke_text(a,"SCROLL_SYMBOL_9")
+    case 540: smoke_key(.LSHIFT,true); smoke_key(.F3,true)
+    case 541: smoke_key(.F3,false); smoke_key(.LSHIFT,false)
+    case 542: smoke_key(.RETURN,true)
+    case 543: smoke_key(.RETURN,false)
+    case 544: smoke_key(.LSHIFT,true); smoke_key(.RETURN,true)
+    case 545: smoke_key(.RETURN,false); smoke_key(.LSHIFT,false)
+    case 546: source_find_smoke_hover(a,.ARROW_UP); smoke_button(.LEFT,true)
+    case 547,549,551: smoke_button(.LEFT,false)
+    case 548: source_find_smoke_hover(a,.CLOSE); smoke_button(.LEFT,true)
+    case 550: source_link_smoke_hover(a,"Find",false); smoke_button(.LEFT,true)
+    case 552: smoke_key(.ESCAPE,true)
+    case 553: smoke_key(.ESCAPE,false); smoke_key(.F3,true)
+    case 554: smoke_key(.F3,false); new_editor_tab(a)
+    case 555: switch_editor_tab(a,s.find_tab)
+    case 556: select_catalog_container(a,.File,e.join_path(a.root,"other.odin"))
+    case 557: s.done=true
     }
 }
 
@@ -577,7 +611,33 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(capture_editor(a,e.join_path(s.recent_project,"open-recent.png")),"Capture the recent menu")
     case 537:
         smoke_expect(!a.explore_only && same_path(a.root,s.recent_project) && same_path(a.recent_projects[0].root,a.root),"Clicking a recent project restores authoring and promotes it to first")
-        fmt.println("Source view smoke passed, including reopening projects and read-only workspaces with mouse and keyboard.")
+    case 538:
+        smoke_expect(a.source_find.open && a.ui.focus_id!=0 && a.ui.editor.id==u64(a.ui.focus_id),"Ctrl+F opens and focuses Find in Source")
+    case 539:
+        smoke_expect(a.source_find.current==1 && len(a.source_find.matches)==11 && source_link_smoke_text(a,"1 / 11"),"Find counts case-insensitive matches in the current file")
+    case 540:
+        smoke_expect(a.source_find.current==11 && source_link_smoke_text(a,"11 / 11"),"Shift+F3 wraps backward from the first match")
+        cnt:=ui.get_container(&a.ui,"Source view")
+        highlighted:=false
+        for command in a.ui.commands {
+            if rect,ok:=command.variant.(ui.Command_Rect); ok && rect.color==SOURCE_FIND_CURRENT &&
+               ui.intersection(rect.rect,cnt.body).h>0 { highlighted=true; break }
+        }
+        smoke_expect(highlighted && cnt.scroll.y>0,"Find scrolls to and highlights the active match")
+        smoke_expect(capture_editor(a,e.join_path(a.root,"find-in-source.png")),"Capture the Find bar and visible matches")
+    case 542: smoke_expect(a.source_find.current==1 && a.ui.focus_id!=0,"Enter wraps to the first match and keeps the Find field focused")
+    case 544: smoke_expect(a.source_find.current==11 && a.ui.focus_id!=0,"Shift+Enter cycles backward")
+    case 546: smoke_expect(a.source_find.current==10,"The previous-match arrow cycles backward")
+    case 548: smoke_expect(!a.source_find.open,"The close button hides Find")
+    case 551: smoke_expect(a.source_find.open && a.ui.focus_id!=0,"The header Find button opens and focuses the field")
+    case 552: smoke_expect(!a.source_find.open && a.ui.focus_id==0,"Escape closes Find and releases keyboard focus")
+    case 553: smoke_expect(a.source_find.open && a.source_find.current==11,"F3 resumes the previous search")
+    case 554: smoke_expect(!a.source_find.open && a.source_find.query.length==0,"A new tab has its own Find state")
+    case 555: smoke_expect(a.source_find.open && a.source_find.current==11,"Returning to a tab restores its search")
+    case 556:
+        smoke_expect(a.source_find.current==0 && len(a.source_find.matches)==0 && source_link_smoke_text(a,"0 matches"),"Changing files refreshes matches")
+    case 557:
+        fmt.println("Source view smoke passed, including find-in-file and reopening projects and read-only workspaces.")
         return true
     }
     return false

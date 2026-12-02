@@ -3,13 +3,11 @@ build/
 /demos/variable-declarations/
 # Local literals demo; remove this rule when promoting the fixture.
 /demos/literals/
-# Local settings and exploration layouts for this checkout.
-/.odviser/
+# Local Odviser project settings, layouts, and caches.
+.odviser/
 *.pdb
 *.obj
 *.o
-.odviser/build/
-**/.odviser/build/
 *.tmp
 /docs/.obsidian/
 *.odin.map.json

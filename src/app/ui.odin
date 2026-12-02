@@ -273,14 +273,17 @@ graph_header :: proc(a:^Editor) {
         if mode,activated:=ui.radio_group(ctx,"View mode",modes,a.view_mode); activated { switch_view_mode(a,mode) }
         if a.view_mode==.Source {
             content:=a.source_view_content
-            ui.layout_row(ctx,[]i32{55,74,-1},24)
+            ui.layout_row(ctx,[]i32{55,74,52,-1},24)
             history:=&a.source_history
             current:=source_history_at_current(a)
             back:=ui.action_button(ctx,"Back",current && history.index>0)
             forward:=ui.action_button(ctx,"Forward",current && history.index+1<len(history.entries))
+            if ui.action_button(ctx,"Find",content.available,a.source_find.open) {
+                a.source_find.open=true; a.source_find.focus=true
+            }
             if content.available {
                 relative,ok:=e.relative_path(a.root,content.file,context.temp_allocator); if !ok { relative=content.file }
-                ui.label(ctx,fit_text(fmt.tprintf("%s  /  %s",relative,content.title),max(0,r.width-162),16))
+                ui.label(ctx,fit_text(fmt.tprintf("%s  /  %s",relative,content.title),max(0,r.width-216),16))
             } else { ui.label(ctx,"Choose a file or declaration in the Explorer") }
             if a.explorer_selected_kind==.Directory && a.explorer_selected_path!="" && same_path(a.explorer_selected_path,a.root) {
                 row(ctx); if ui.action_button(ctx,"Memory overview",a.catalog!=nil) { a.tabs.request={kind=.MemoryOverview} }
@@ -1154,7 +1157,7 @@ ui_frame :: proc(a:^Editor) {
         if source_memory_active(a) { source_memory_prepare(a) }
         else if memory_available(a) && a.memory_view.enabled { memory_prepare(a,current_graph(a)) }
         branch_sidebar_ui(a); store_sidebar_ui(a); inspector(a,w,h); profile_mark(a,.Inspector)
-        bottom_panel(a,w,h); source_view_ui(a)
+        bottom_panel(a,w,h); source_view_ui(a,!popup_at_start)
     }
     draw_panel_dividers(a,w,h); popup_ui(a,w,h); profile_mark(a,.Source)
     if !popup_at_start && a.popup==.None && a.splitter==.None { graph_sidebar_canvas_input(a) }

@@ -8,7 +8,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 
 | Relative to | File | What to look for |
 | --- | --- | --- |
-| Authored project | `.odviser/project.json` | The graph and socket IDs, wires, settings, annotations, view layouts, and hashes of generated files. The checked-in demo is a readable example. |
+| Authored project | `.odviser/project.json` | The graph and socket IDs, wires, settings, annotations, view layouts, and hashes of generated files. Odviser creates this file locally when you save the bundled demo. |
 | Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
@@ -18,7 +18,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Odviser checkout | `.odviser/window.json` | The windowed size and whether Odviser opens maximized. |
 | Odviser checkout | `build/last-project.json` | The ten most recently opened projects and source folders, including their exploration workspaces. The newest entry is the default at launch. |
 
-The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Example project JSON](../examples/demo/.odviser/project.json) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
+The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Generate an example project](README.md#run-a-program-and-follow-it-through-the-code) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
 
 ## Which action writes which file?
 

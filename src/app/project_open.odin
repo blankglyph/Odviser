@@ -39,7 +39,7 @@ open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Pr
     p:e.Project; err:string
     {
         context.allocator=mem.dynamic_arena_allocator(staging)
-        if !exploring { p,err=e.load_project(root) }
+        if !exploring { p,err=load_authored_project(a.local_root,root) }
         if err=="" && p.exploration_source!="" {
             workspace=root; root=strings.clone(source_for_project_folder(a.local_root,workspace,&p),session); exploring=true
             p,err=load_exploration_workspace(a,root,workspace)

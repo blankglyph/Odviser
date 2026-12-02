@@ -156,6 +156,35 @@ remember_startup_project :: proc(a:^Editor) -> string {
 }
 
 when ODIN_TEST {
+    @test
+    bundled_demo_opens_without_saved_metadata :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        local:=e.join_path(odviser_home(),"build","startup-project-tests",fmt.aprintf("bundled-demo-%d-%d",os.get_pid(),time.now()._nsec))
+        root:=e.join_path(local,"examples","demo")
+        output:=e.join_path(root,"odviser_generated.odin")
+        bundled,read_err:=os.read_entire_file(e.join_path(odviser_home(),"examples","demo","odviser_generated.odin"),context.allocator)
+        if !testing.expect(t,read_err==nil && os.make_directory_all(root)==nil) { return }
+        normalized,_:=strings.replace_all(string(bundled),"\r\n","\n")
+        original,_:=strings.replace_all(normalized,"\n","\r\n")
+        if !testing.expect(t,os.write_entire_file(output,original)==nil) { return }
+
+        a:=new(Editor); a.local_root=local; a.root=root
+        if !testing.expect(t,prepare_editor_project(a)=="" && len(a.project.graphs)==2) { return }
+        testing.expect(t,!os.exists(e.project_path(root)), "Opening the demo leaves its metadata unsaved")
+        files,diags:=e.generate(&a.project,root)
+        if !testing.expect(t,len(diags)==0 && len(files)==1) { return }
+        modified:=e.cat(original,"// A local edit\n")
+        if !testing.expect(t,os.write_entire_file(output,modified)==nil) { return }
+        testing.expect(t,strings.contains(e.write_generated(root,&a.project,files[:]),"Generated file conflict"))
+        if !testing.expect(t,os.write_entire_file(output,original)==nil && e.write_generated(root,&a.project,files[:])=="") { return }
+
+        saved:=e.new_project()
+        if !testing.expect(t,e.save_project(root,&saved)=="") { return }
+        loaded,err:=load_authored_project(local,root)
+        testing.expect(t,err=="" && len(loaded.graphs)==0,"Saved demo edits take precedence over the built-in graphs")
+    }
+
     expect_source_marker :: proc(t:^testing.T,catalog:^e.Catalog,source,marker:string) {
         testing.expectf(t,same_path(catalog.root,source),"Indexed %s, expected %s",catalog.root,source)
         entry:=e.catalog_entry(catalog,e.cat(e.canonical_path(source),"::",marker))

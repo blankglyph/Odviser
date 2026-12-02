@@ -90,6 +90,7 @@ source_history_move :: proc(a:^Editor,step:int) {
         a.source_document=p.document
         source_buffer_assign(&a.source_document_buffer,p.document_buffer)
         a.source_view_measured=false; a.source_view_width=0
+        a.source_find.dirty=true
         a.source_links.ready=false
         source_outline_rebuild(a)
     }

@@ -56,6 +56,7 @@ Editor_Tab_Content :: struct {
     definition_links_enabled:bool,
     source_side_tab:Source_Side_Tab,
     source_outline:Source_Outline,
+    source_find:Source_Find,
 }
 
 Tab_Action :: enum { None, New, Select, Close, RevealInExplorer, Explorer, Definition, Packages, Overview, MemoryOverview, MemorySite }
@@ -105,6 +106,7 @@ free_editor_tab :: proc(tab:^Editor_Tab) {
     source_history_clear(&page.source_history); delete(page.source_history.entries)
     source_buffer_release(&page.source_document_buffer); source_buffer_release(&page.source_text_buffer)
     destroy_source_outline(&page.source_outline)
+    delete(page.source_find.matches)
     delete(tab.location.selection)
     delete(tab.title,runtime.heap_allocator())
     free(tab,runtime.heap_allocator())
@@ -112,6 +114,7 @@ free_editor_tab :: proc(tab:^Editor_Tab) {
 
 clear_editor_tabs :: proc(a:^Editor) {
     clear_cleanup_review(&a.cleanup_review)
+    delete(a.source_find.matches); a.source_find={}
     for tab in a.tabs.items { free_editor_tab(tab) }
     delete(a.tabs.items)
     a.tabs={}

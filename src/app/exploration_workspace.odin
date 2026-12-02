@@ -100,13 +100,36 @@ validate_screenshot :: proc(a:^Editor) -> string {
     if err:=os.make_directory_all(filepath.dir(path)); err!=nil && !os.is_directory(filepath.dir(path)) { return fmt.aprintf("Cannot create screenshot directory: %v",err) }
     return ""
 }
+load_authored_project :: proc(local_root,root:string) -> (e.Project,string) {
+    if !same_path(root,e.join_path(local_root,"examples","demo")) || !os.is_directory(root) {
+        return e.load_project(root)
+    }
+    if _,err:=os.lstat(e.project_path(root),context.temp_allocator); err!=.Not_Exist { return e.load_project(root) }
+
+    p:=e.demo_project()
+    // The bundled source is already generated. Only recognize the demo's
+    // expected output so manual source edits still trigger a conflict.
+    files,_:=e.generate(&p,root)
+    for file in files {
+        relative,inside:=e.relative_path(root,file.path)
+        if !inside { continue }
+        content_hash:=hash.fnv64a(transmute([]u8)file.content)
+        if current,err:=os.read_entire_file(file.path,context.temp_allocator); err==nil {
+            normalized,_:=strings.replace_all(string(current),"\r\n","\n",context.temp_allocator)
+            if normalized==file.content { content_hash=hash.fnv64a(current) }
+        }
+        append(&p.generated,e.Generated_Record{relative,content_hash})
+    }
+    return p,""
+}
+
 prepare_editor_project :: proc(a:^Editor) -> string {
     // A saved exploration workspace is also a safe launch target. Recover its
     // source path before indexing, and never treat it as an authored project.
     if !os.is_directory(a.root) { return fmt.aprintf("Folder not found: %s",a.root) }
     if !e.path_is_within(a.local_root,a.root) { a.explore_only=true }
     p:e.Project; err:string
-    if !a.explore_only { p,err=e.load_project(a.root) }
+    if !a.explore_only { p,err=load_authored_project(a.local_root,a.root) }
     if err=="" && p.exploration_source!="" {
         a.workspace_root=a.root; a.root=source_for_project_folder(a.local_root,a.workspace_root,&p); a.explore_only=true
     }
