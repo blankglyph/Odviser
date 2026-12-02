@@ -9,7 +9,7 @@ import gfx "../desktop"
 import e "../engine"
 import ui "../ui"
 
-Memory_Group :: enum { List, Package, File, Kind }
+Memory_Group :: enum { List, Package, File, Kind, Backing, Invalidation, Use }
 Memory_Level :: enum { All, Confirmed, Possible, Information }
 // Whether a finding's evidence path reaches a definite end (a release, a
 // reset or an inferred drop) or stops early (a limit, an opaque call, shared
@@ -26,6 +26,7 @@ Memory_List_Place :: struct { pkg,file,search:string }
 // A row can stand for several findings at one site, such as loop visits.
 // item is the first; members lists all of them.
 Memory_List_Row :: struct {
+    borrow_groups:^[3]string,
     item:int, title,detail,search,kind:string, places:[]Memory_List_Place, level:Memory_Level, intentional:bool,
     members:[dynamic]int, rank:int, trace:Memory_Trace_Filter, stop:e.Memory_Evidence_Stop, // trace .All: not computed
 }
@@ -171,6 +172,23 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
             }
             add(list,i,memory_allocator_title(x),detail,places[:])
         }
+    case .Borrows:
+        for b,i in o.borrows {
+            group:=new([3]string)
+            site_key :: proc(a:^Editor,site:e.Cleanup_Site)->string {
+                p:=memory_list_place(a,site.entry)
+                return fmt.aprintf("%s · %s · %s:%d:%d",site.text,a.catalog.entries[site.entry].name,p.file,site.source.line,site.source.column)
+            }
+            group[0]=site_key(a,b.owner) if b.owner.source.file!="" else "Backing unresolved"
+            group[1]="Search stopped early" if b.limited else "Invalidation unresolved" if b.state==.Unknown else "No invalidation traced"
+            if step,ok:=e.borrow_invalidator(b); ok { group[1]=site_key(a,step.site) }
+            group[2]=site_key(a,b.use)
+            conditional:=b.possible && b.state!=.Map_Slot && b.state!=.May_Move
+            title:=fmt.tprintf("%s · %s%s",b.use.label,e.memory_borrow_label(b.state)," (conditional)" if conditional else "")
+            add(list,i,title,memory_site_place(a,b.use),[]Memory_List_Place{memory_list_place(a,b.use.entry)},
+                more=fmt.tprintf("%s %s %s",group[0],group[1],group[2]))
+            list.rows[len(list.rows)-1].borrow_groups=group
+        }
     case .Types:
         for record,i in idx.type_memory.records {
             entry:=&a.catalog.entries[record.entry]; place:=memory_list_place(a,record.entry)
@@ -221,7 +239,11 @@ memory_list_project :: proc(list:^Memory_List) {
         }
         if !matched { continue }
         list.count+=1
-        if !grouped { append(&list.hits,Memory_List_Hit{i,r.kind if f.group==.Kind else ""}) }
+        if !grouped {
+            key:=r.kind if f.group==.Kind else ""
+            if r.borrow_groups!=nil && f.group>=.Backing { key=r.borrow_groups[int(f.group)-int(Memory_Group.Backing)] }
+            append(&list.hits,Memory_List_Hit{i,key})
+        }
         else if len(r.places)==0 { append(&list.hits,Memory_List_Hit{i,"No indexed site"}) }
     }
     if f.group==.Kind {
@@ -244,6 +266,7 @@ memory_list_choose :: proc(v:^Cleanup_Review_View,r:Memory_List_Row,group:string
     #partial switch v.overview_section {
     case .Warnings,.Notes: v.site=v.overview.warnings[r.item].site; v.has_site=true; v.path_choice={true,{.Warning,r.item,0}}
     case .Allocators: x:=v.overview.allocators[r.item]; v.site=x.site; v.has_site=x.has_site
+    case .Borrows: v.site=v.overview.borrows[r.item].use; v.has_site=true; v.path_choice={true,{.Borrow,r.item,0}}
     case .Types:
         index:=v.index.type_memory.records[r.item].entry; entry:=&v.catalog.entries[index]
         v.site={entry=index,source=entry.source,label=entry.name,text=entry.signature}; v.has_site=true
@@ -276,7 +299,13 @@ Memory_Filter_Menu :: struct {
     opened,seen:ui.Frame_Index,
     keyboard:bool,
 }
-memory_group_names := [Memory_Group]string{.List="None",.Package="Package",.File="File",.Kind="Finding kind"}
+memory_group_names := [Memory_Group]string{.List="None",.Package="Package",.File="File",.Kind="Finding kind",.Backing="Backing allocation",.Invalidation="Invalidating event",.Use="Use site"}
+borrow_group_modes := [?]Memory_Group{.List,.Backing,.Invalidation,.Use}
+memory_group_choice :: proc(section:Overview_Section,group:Memory_Group)->int {
+    if section!=.Borrows { return int(group) }
+    for mode,i in borrow_group_modes { if mode==group { return i } }
+    return 0
+}
 
 memory_hazard_names := [?]string{"All hazards","Confirmed","Possible"}
 memory_trace_names := [Memory_Trace_Filter]string{.All="Any trace",.Complete="Reaches its end",.Incomplete="Trace incomplete"}
@@ -293,7 +322,12 @@ memory_filter_labels :: proc(a:^Editor,section:Overview_Section,choice:Memory_Fi
     if choice==.Hazards { return memory_hazard_names[:] }
     if choice==.Evidence { return slice.enumerated_array(&memory_trace_names) }
     labels:=slice.enumerated_array(&memory_group_names)
-    return labels if section==.Warnings || section==.Notes else labels[:int(Memory_Group.Kind)]
+    if section==.Borrows {
+        names:=make([]string,len(borrow_group_modes),context.temp_allocator)
+        for mode,i in borrow_group_modes { names[i]=memory_group_names[mode] }
+        return names
+    }
+    return labels[:int(Memory_Group.Backing)] if section==.Warnings || section==.Notes else labels[:int(Memory_Group.Kind)]
 }
 
 measure_memory_filter_segments :: proc(ctx:^ui.Context,labels:[]string) -> (widths:[max(len(Memory_Group),len(Memory_Level),len(Cleanup_Section))]i32,total,longest:i32) {
@@ -406,7 +440,7 @@ memory_filter_choice_menu :: proc(a:^Editor,w,h:i32) {
     f:=&v.lists[m.section].filter
     selected:int
     switch m.choice {
-    case .Grouping: selected=int(f.group)
+    case .Grouping: selected=memory_group_choice(m.section,f.group)
     case .Hazards: selected=int(f.level)
     case .Evidence: selected=int(f.trace)
     case .Reset_Results: selected=int(v.section)
@@ -424,7 +458,7 @@ memory_filter_choice_menu :: proc(a:^Editor,w,h:i32) {
     ui.end_window(ctx)
     if chosen>=0 {
         switch m.choice {
-        case .Grouping: f.group=Memory_Group(chosen)
+        case .Grouping: f.group=borrow_group_modes[chosen] if m.section==.Borrows else Memory_Group(chosen)
         case .Hazards: f.level=Memory_Level(chosen)
         case .Evidence: f.trace=Memory_Trace_Filter(chosen)
         case .Reset_Results: set_cleanup_section(v,Cleanup_Section(chosen))
@@ -438,7 +472,7 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
     memory_list_prepare(a,section)
     list:=&v.lists[section]; f:=&list.filter
     ui.push_id(ctx,int(section)); defer ui.pop_id(ctx)
-    hints:=[Overview_Section]string{.Warnings="Search warnings",.Notes="Search notes",.Allocators="Search allocators",.Owners="Search owners",.Procedures="Search procedures",.Borrows="",.Types="Search types or fields"}
+    hints:=[Overview_Section]string{.Warnings="Search warnings",.Notes="Search notes",.Allocators="Search allocators",.Owners="Search owners",.Procedures="Search procedures",.Borrows="Search backing, event or use site",.Types="Search types or fields"}
     width:=ui.get_layout(ctx).body.w
     count_width:=min(i32(110),max(48,width/4))
     clearable:=f.length>0
@@ -450,7 +484,8 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
     if clearable && button(ctx,"Clear") { f.length=0 }
     count_rect:=ui.layout_next(ctx)
     findings:=section==.Warnings || section==.Notes
-    f.group=Memory_Group(memory_filter_choice(a,section,.Grouping,int(f.group)))
+    choice:=memory_filter_choice(a,section,.Grouping,memory_group_choice(section,f.group))
+    f.group=borrow_group_modes[choice] if section==.Borrows else Memory_Group(choice)
     if section==.Warnings {
         // Confidence only helps when some findings are confirmed.
         if list.confirmed || f.level!=.All { f.level=Memory_Level(memory_filter_choice(a,section,.Hazards,int(f.level))) }

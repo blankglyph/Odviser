@@ -129,6 +129,9 @@ Cleanup_Path :: struct { parent, fork, arm:int, iteration:int, test:Cleanup_Pred
 Cleanup_Edge_Kind :: enum u8 { Flow, Contains, Extract, Record_Member, Contains_Key, Extract_Key, Backing, Contents }
 Cleanup_Edge :: struct { to, call, path:int, kind:Cleanup_Edge_Kind, evidence:int } // positive call enters a callee; negative returns from it
 Cleanup_Index :: struct {
+    invalidation_snapshots:map[[2]int][]Invalidation_Binding,
+    reference_accesses:[dynamic]Invalidation_Access,
+    independent_clones:[dynamic]Invalidation_Clone,
     handoffs:[dynamic]Handoff_Route,
     stop:^bool `memory_cache:"transient"`, // optional cancellation flag for an unpublished background build
     type_memory:Memory_Type_Index,
@@ -267,6 +270,7 @@ Cleanup_Proc :: struct { params,results,outs:[dynamic]int, defaults:[dynamic]str
 Cleanup_Descriptor_Call :: struct { before,after:int, outputs:[dynamic]int }
 Cleanup_Descriptor_Growth :: struct { before:int, allocation:Cleanup_Allocation }
 Cleanup_Builder :: struct {
+    allocated_values:map[int]bool,
     channel_sites:map[Source_Location]Handoff_Operation,
     container_states:map[int]Container_State,
     container_inputs:map[int]Memory_Stored_Input,
@@ -499,7 +503,14 @@ cleanup_lvalue :: proc(r:^Cleanup_Reader,x:^ast.Expr,receiver:^Cleanup_Value=nil
             slot=binding
             value.id=cleanup_field_node(r,base.id,owner,n.field.name,false)
             cleanup_measure_selector(r,n,value.id,false)
-            if value.thread_handle || value.dynamic_array || value.is_map || value.pointer && r.values[slot].value.backing_borrow!=0 { value.id=cleanup_callable_field(r,base,n.field.name,value.id) }
+            stored:=r.values[slot].value
+            if value.thread_handle || value.dynamic_array || value.is_map || stored.backing_borrow!=0 || stored.id in r.b.allocated_values {
+                reached:=cleanup_callable_field(r,base,n.field.name,value.id)
+                if reached!=0 && reached==stored.id {
+                    value.backing_borrow=stored.backing_borrow; value.backing=stored.backing; value.binding=stored.binding
+                }
+                if value.thread_handle || value.dynamic_array || value.is_map || value.pointer && stored.backing_borrow!=0 { value.id=reached }
+            }
             ownership_read(r,base.id,owner,n.field.name,&value,n)
             if base.range_visit!=0 { r.b.index.range_values[value.id]=base.range_visit }
             if value.is_map { value.empty=r.values[slot].value.empty }
@@ -861,7 +872,7 @@ cleanup_expr :: proc(r:^Cleanup_Reader,x:^ast.Expr,hint:="",read:=true,expected_
         }
         if v.descriptor_slot!=0 { return r.values[v.descriptor_slot].value }
         if v.container_slot!=0 { return r.values[v.container_slot].value }
-        if v.backing!=0 || v.backing_borrow!=0 || v.id in r.b.index.borrow_calls || r.b.index.borrow_formals[v.id] { cleanup_backing_access(r,x,v) }
+        if v.backing!=0 || v.backing_borrow!=0 || v.id in r.b.index.borrow_calls || r.b.index.borrow_formals[v.id] || v.id in r.b.allocated_values { cleanup_backing_access(r,x,v) }
         if v.alias_slot!=0 { return r.values[v.alias_slot].value }
         if cell:=v.container_address; cell!=nil {
             current:=r.values[cell.slot].value
@@ -1714,6 +1725,7 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         key:=r.ambient; label:="context.allocator"
         if len(args)>0 { key=first.id; label=source_slice(file,memory_argument(n.args[0])) }
         site:=cleanup_site(r,n,strings.trim_prefix(label,"&"))
+        invalidation_snapshot(r,site)
         append(&idx.resets,Cleanup_Reset{site=site,arena=key,bindings=cleanup_snapshot(r),shared=first.shared,allocator_cleanup=bulk}); return {}
     }
     if begin {
@@ -1726,6 +1738,7 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
     if end {
         if mark,ok:=idx.temps[first.id]; ok {
             site:=cleanup_site(r,n,mark.label)
+            invalidation_snapshot(r,site)
             append(&idx.resets,Cleanup_Reset{site=site,arena=mark.arena,bindings=cleanup_snapshot(r),scoped=true,since=mark.order,default_temp_only=mark.default_temp_only})
         }
         return {}
@@ -1757,6 +1770,9 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
             if p:=cleanup_argument_index(n.args,"len",1); p>=0 { value.extent=args[p].integer }
         }
         append(&idx.allocations,Cleanup_Allocation{site,arena,id,owns,false})
+        if r.b.allocated_values==nil { r.b.allocated_values=make(map[int]bool,r.b.work) }
+        r.b.allocated_values[id]=true
+        invalidation_record_clone(r,n,name,args,id,site)
         if name=="new_clone" && !first.pointer && r.b.owns[first.members] {
             cleanup_record_members(r,id,first.members,first.id); value.members=first.members; value.pointer=true
         } else if name=="new" && len(n.args)>0 {
@@ -1812,6 +1828,7 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
             value:=args[i].id
             if name=="delete" && (args[i].dynamic_array || args[i].is_map) && !args[i].pointer { value=container_backing(idx,value) }
             append(&idx.releases,Cleanup_Release{site=site,argument=i,value=value,slot=cleanup_inventory_slot(idx,slot),allocator=arena,guard=loop_element_release(idx,site,args[i].id,r.b.scratch)})
+            invalidation_snapshot(r,site)
             ownership_release(r,len(idx.releases)-1)
             break
         }
@@ -1920,6 +1937,7 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         record:=Cleanup_Indirect{mode=.Call,call=call,callee=callee.id,context_values=r.context_values,thread_temp=r.b.procs[r.entry].thread_temp,argument_reads=argument_reads,signature=callee.signature}
         if callee.inactive_source!=0 { record.reason=.Inactive_Source }
         idx.call_bindings[call]=cleanup_snapshot(r)
+        invalidation_snapshot(r,idx.call_sites[call])
         for arg,i in n.args {
             name:=""
             if field,named:=arg.derived.(^ast.Field_Value); named { name=name_of(field.field) }
@@ -1956,7 +1974,10 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         call:=cleanup_id(idx)
         idx.call_sites[call]=cleanup_site(r,n,source_slice(file,n.expr)); cleanup_call_target(idx,call,target,true)
         if hint!="" { idx.call_result_names[call]=hint }
-        if proc_info.has_cleanup { idx.call_bindings[call]=cleanup_snapshot(r) }
+        if proc_info.has_cleanup {
+            idx.call_bindings[call]=cleanup_snapshot(r)
+            invalidation_snapshot(r,idx.call_sites[call])
+        }
         cleanup_link(idx,r.ambient,proc_info.ambient,call)
         cleanup_link(idx,r.temp,proc_info.temp,call)
         cleanup_link(idx,r.b.procs[r.entry].thread_temp,proc_info.thread_temp,call)
@@ -2585,6 +2606,7 @@ cleanup_run_defer :: proc(r:^Cleanup_Reader,action:Cleanup_Defer) {
     }
     site:=action.mark
     r.order^+=1; site.order=r.order^; site.deferred=true; site.guard=r.guard
+    invalidation_snapshot(r,site)
     append(&r.b.index.resets,Cleanup_Reset{site=site,arena=action.arena,bindings=cleanup_snapshot(r),scoped=true,since=action.mark.order,default_temp_only=true,implicit_guard=true,conditional_guard=action.conditional_guard})
 }
 

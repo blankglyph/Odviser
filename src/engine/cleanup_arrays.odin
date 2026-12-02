@@ -15,13 +15,18 @@ cleanup_backing_access :: proc(r:^Cleanup_Reader,x:^ast.Expr,v:Cleanup_Value) {
         append(&idx.backing_borrows,Borrow_Link{storage=v.id})
         borrow=len(idx.backing_borrows)
     }
+    access:=v.binding if v.binding!=0 else -v.id
+    observe:=access!=0 && (borrow!=0 || v.id in r.b.allocated_values)
+    site:Cleanup_Site
     if id!=0 {
-        cleanup_record_read(r,x,Cleanup_Value{id=id},0,false,.Backing)
-        if borrow!=0 { append(&idx.borrow_uses,Borrow_Observation{borrow,idx.reads[len(idx.reads)-1].site}) }
-    } else if borrow!=0 {
-        site:=cleanup_site(r,x,source_slice(r.b.catalog.entries[r.entry].file,x))
-        append(&idx.borrow_uses,Borrow_Observation{borrow,site})
+        cleanup_record_read(r,x,Cleanup_Value{id=id,binding=v.binding},0,false,.Backing)
+        site=idx.reads[len(idx.reads)-1].site
+    } else if borrow!=0 || observe {
+        site=cleanup_site(r,x,source_slice(r.b.catalog.entries[r.entry].file,x))
+        site.binding=v.binding
     }
+    if borrow!=0 { append(&idx.borrow_uses,Borrow_Observation{borrow,site}) }
+    if observe { append(&idx.reference_accesses,Invalidation_Access{access,site}) }
 }
 
 cleanup_descriptor_input :: proc(b:^Cleanup_Builder,param:int) -> int {

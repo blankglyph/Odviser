@@ -53,6 +53,7 @@ Cleanup_Review_View :: struct {
     compare_paths:bool, compare_peer:int,
     handoff_route,handoff_row:int,
     handoff_stage:e.Handoff_Stage, choosing_channel:bool, channel_filter:Text_Buffer,
+    invalidation:Memory_Invalidation_View,
     map_model:Memory_Map, // built in index_arena for the current generation
     map_pick:Memory_Map_Pick,
     outcome_table_all:bool, // the outcome table lists every caller
@@ -104,7 +105,7 @@ memory_overview_available :: proc(a:^Editor) -> bool {
     return a.catalog!=nil || a.workspace_to_restore==nil && a.index_job!=nil && !e.job_done(a.index_job)
 }
 
-Memory_Page :: enum { Overview, Resets, Map, Handoffs }
+Memory_Page :: enum { Overview, Resets, Map, Handoffs, Invalidation }
 Overview_Section :: enum { Warnings, Allocators, Owners, Procedures, Notes, Borrows, Types }
 cleanup_tab_active :: proc(a:^Editor) -> bool {
     return a.tabs.active>=0 && a.tabs.active<len(a.tabs.items) && a.tabs.items[a.tabs.active].map_kind==.MemoryOverview
@@ -127,6 +128,7 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
         mem.dynamic_arena_destroy(&v.index_arena)
     }
     tracking_discard(v.tracking.overlay)
+    if v.invalidation.selected { mem.dynamic_arena_destroy(&v.invalidation.arena) }
     if v.ready {
         delete(v.evidence.confirmed); delete(v.evidence.possible)
         mem.dynamic_arena_destroy(&v.result_arena); mem.dynamic_arena_destroy(&v.index_arena)
@@ -250,6 +252,7 @@ cleanup_result_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     reset:=v.index.resets[v.reset]
     procedure:=&a.catalog.entries[reset.site.entry]
     row(ctx,24); ui.label(ctx,fmt.tprintf("%s   /   %s.%s",reset.site.label,procedure.package_name,procedure.name))
+    memory_invalidation_button(a,reset.site)
     if reset.arena==0 { row(ctx); ui.text(ctx,"The arena expression could not be resolved."); return }
     if reset.site.guard!=e.GUARD_TRUE { row(ctx); ui.text(ctx,"This reset depends on a condition.") }
     if v.only>=0 {
@@ -272,6 +275,7 @@ memory_site_evidence :: proc(a:^Editor,site:e.Cleanup_Site) {
     }
     visual_label:="Open type graph" if entry.kind==.Type else "Open procedure in Visual Code"
     memory_site_buttons(a,site,"Open source",visual_label)
+    memory_invalidation_button(a,site)
 }
 cleanup_evidence_inspector :: proc(a:^Editor,w,h:f32) {
     ctx:=&a.ui; v:=&a.cleanup_review
@@ -279,6 +283,7 @@ cleanup_evidence_inspector :: proc(a:^Editor,w,h:f32) {
     row(ctx); ui.heading(ctx,"Source evidence")
     if !catalog_syntax_ready(a) { row(ctx); ui.text(ctx,"Waiting for the project index…"); return }
     if v.page==.Handoffs { memory_handoff_inspector(a); return }
+    if v.page==.Invalidation { memory_invalidation_inspector(a); return }
     if v.page!=.Resets {
         if v.tracking.panel {
             o:=v.tracking.overlay
@@ -329,8 +334,8 @@ cleanup_evidence_inspector :: proc(a:^Editor,w,h:f32) {
 
 memory_page_tabs :: proc(a:^Editor) {
     ctx:=&a.ui; v:=&a.cleanup_review
-    pages:=[4]Memory_Page{.Map,.Overview,.Handoffs,.Resets}
-    labels:=[4]string{"Map","Overview","Handoffs",fmt.tprintf("Arena resets (%d)",len(v.index.resets))}
+    pages:=[5]Memory_Page{.Map,.Overview,.Handoffs,.Resets,.Invalidation}
+    labels:=[5]string{"Map","Overview","Handoffs",fmt.tprintf("Arena resets (%d)",len(v.index.resets)),"Invalidation"}
     active,_:=slice.linear_search(pages[:],v.page)
     choice:=bordered_tab_strip(ctx,"Memory pages",labels[:],active,32)
     if choice<0 || pages[choice]==v.page { return }
@@ -346,17 +351,9 @@ memory_site_place :: proc(a:^Editor,site:e.Cleanup_Site) -> string {
     if visit!="" { return fmt.tprintf("%s   ·   %s",place,visit) }
     return place
 }
-memory_overview_row :: proc(a:^Editor,title,detail:string,id:int,selected:bool,borrow:^e.Memory_Borrow=nil) -> bool {
+memory_overview_row :: proc(a:^Editor,title,detail:string,id:int,selected:bool) -> bool {
     ctx:=&a.ui; row(ctx,40); r:=ui.layout_next(ctx)
     if ui.intersection(ui.clip(ctx),r).h<=0 { return false }
-    title,detail:=title,detail
-    if borrow!=nil {
-        state:=e.memory_borrow_label(borrow.state)
-        conditional:=borrow.possible && borrow.state!=.Map_Slot && borrow.state!=.May_Move
-        title=fmt.tprintf("%s · %s%s",borrow.use.label,state," (conditional)" if conditional else "")
-        place:=memory_site_place(a,borrow.use)
-        detail=fmt.tprintf("%s · %s",borrow.owner.label,place) if borrow.owner.label!="" else place
-    }
     return memory_overview_row_at(ctx,r,title,detail,id,selected)
 }
 memory_overview_row_at :: proc(ctx:^ui.Context,r:ui.Rect,title,detail:string,id:int,selected:bool) -> bool {
@@ -511,7 +508,7 @@ memory_overview_select :: proc(v:^Cleanup_Review_View,item:int) {
     v.type_field=0; v.type_write=0; v.item=item; v.has_site=false; v.site_reset= -1; v.item_scroll=true; v.subject={}
 }
 memory_overview_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
-    ctx:=&a.ui; v:=&a.cleanup_review; o:=&v.overview
+    ctx:=&a.ui; v:=&a.cleanup_review
     if !panel(ctx,"Memory overview",rect) { return }; defer ui.end_window(ctx)
     memory_page_tabs(a)
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }
@@ -538,21 +535,7 @@ memory_overview_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if tracking_overview(a) { return }
     if memory_report_controls(a) { return }
     memory_list_limits(a)
-    if v.overview_section!=.Borrows {
-        memory_filter_panel(a,counts[v.overview_section])
-        return
-    }
-    row(ctx,-1); ui.begin_panel(ctx,"Overview rows"); defer ui.end_panel(ctx)
-    if counts[v.overview_section]==0 {
-        row(ctx,44)
-        ui.text(ctx,"No borrowed storage accesses were traced.")
-        return
-    }
-    for &b,i in o.borrows {
-        if memory_overview_row(a,"","",i,v.item==i,&b) {
-            memory_overview_select(v,i); v.site=b.use; v.has_site=true; v.path_choice={true,{.Borrow,i,0}}
-        }
-    }
+    memory_filter_panel(a,counts[v.overview_section])
 }
 // One group of sites in the details list. resets, when given, holds the
 // reset index of each site so the inspector can open it on the Resets page.
@@ -583,6 +566,7 @@ memory_detail_group :: proc(a:^Editor,heading:string,sites:[]e.Cleanup_Site,id_b
 memory_borrow_group :: proc(a:^Editor,i:int) {
     b:=a.cleanup_review.overview.borrows[i]
     if detail:=e.memory_borrow_detail(b); detail!="" { row(&a.ui,42); ui.text(&a.ui,detail) }
+    if step,ok:=e.borrow_invalidator(b); ok { memory_invalidation_button(a,step.site) }
     sites:=make([]e.Cleanup_Site,len(b.steps),context.temp_allocator)
     titles:=make([]string,len(b.steps),context.temp_allocator)
     choices:=make([]Memory_Path_Choice,len(b.steps),context.temp_allocator)
@@ -986,7 +970,10 @@ cleanup_review_ui :: proc(a:^Editor,w,h:f32) {
         memory_overview_progress(a,upper)
         return
     }
-    if a.cleanup_review.page==.Handoffs {
+    if a.cleanup_review.page==.Invalidation {
+        memory_invalidation_panel(a,upper)
+        memory_invalidation_details(a,lower)
+    } else if a.cleanup_review.page==.Handoffs {
         memory_handoff_panel(a,upper)
         memory_handoff_details(a,lower)
     } else if a.cleanup_review.page==.Map {

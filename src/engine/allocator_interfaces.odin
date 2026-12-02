@@ -102,6 +102,7 @@ allocator_resize :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,name:string,args:[]C
     ev.in_place=old_size>=0 && args[size].integer.known && args[size].integer==args[old_size].integer &&
                 alignment>=0 && args[alignment].integer==Loop_Integer{1,true}
     ev.success=cleanup_decision(&idx.conditions,cleanup_id(idx),GUARD_FALSE,GUARD_TRUE)
+    if !ev.fresh && !ev.in_place { invalidation_snapshot(r,site) }
     if len(extra)>0 { err:=cleanup_id(idx); extra[0]={id=err}; idx.resize_errors[err]=ev.success }
     value:=old
     if ev.zero {

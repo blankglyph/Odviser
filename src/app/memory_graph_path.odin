@@ -232,6 +232,7 @@ memory_path_controls :: proc(a:^Editor) {
         row(ctx); ui.heading(ctx,fmt.tprintf("%d of %d · %s",link.step+1,len(path.steps),memory_step_name(s.kind)))
         row(ctx); ui.label(ctx,memory_site_place(a,s.site))
         row(ctx); ui.text(ctx,short_text(s.site.text,140))
+        memory_invalidation_button(a,s.site)
         expected:=a.tabs.items[a.tabs.active].path_node
         if a.view_mode==.Source || expected!=0 && (a.body_source!=a.catalog.entries[s.site.entry].source || a.selected!=expected) {
             row(ctx); if button(ctx,"Show this step") { request_memory_path_step(a,link) }
