@@ -166,6 +166,53 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
 
 
 @test
+workspace_reopens_arena_resets_with_selected_site :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    home:=odviser_home()
+    root:=e.join_path(home,"build","workspace-state-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
+    source,workspace:=e.join_path(root,"source"),e.join_path(root,"workspace")
+    if !testing.expect(t,os.make_directory_all(source)==nil) { return }
+    fixture :: `package fixture
+import "core:mem"
+run :: proc() {
+    pool:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&pool)
+    _=new(int,mem.dynamic_arena_allocator(&pool))
+    mem.dynamic_arena_free_all(&pool)
+}
+`
+    if !testing.expect(t,os.write_entire_file(e.join_path(source,"main.odin"),fixture)==nil) { return }
+
+    for cache_hit in ([2]bool{false,true}) {
+        a:=path_test_editor(source,ready=false)
+        a.local_root=home; a.workspace_root=workspace; a.explore_only=true
+        a.selection=make(map[e.Id]bool)
+        mem.dynamic_arena_init(&a.session_arena)
+        defer { path_test_close(a); mem.dynamic_arena_destroy(&a.session_arena) }
+
+        if !cache_hit {
+            a.cleanup_review.page=.Resets
+            if !testing.expect_value(t,save_editor_workspace(a),"") { return }
+        }
+        load_editor_workspace(a)
+        if !testing.expect(t,restore_editor_workspace(a) && cleanup_tab_active(a)) { return }
+        await_memory_review(a)
+        v:=&a.cleanup_review
+        if !testing.expect(t,v.ready && v.cache_hit==cache_hit && v.page==.Resets && len(v.index.resets)>0) { return }
+        testing.expectf(t,v.reset==0,"The first reset is selected on reopen (cache hit: %v)",cache_hit)
+
+        ui.begin(&a.ui); reset_test_panel(a); ui.end(&a.ui)
+        site:=v.index.resets[0].site
+        entry:=a.catalog.entries[site.entry]
+        heading:=fmt.tprintf("%s   /   %s.%s",site.label,entry.package_name,entry.name)
+        testing.expectf(t,reset_test_texts(a)[heading],"The selected reset details are shown on reopen (cache hit: %v)",cache_hit)
+    }
+}
+
+
+@test
 window_placement_save_and_load :: proc(t:^testing.T) {
     context.allocator=context.temp_allocator
     home:=e.join_path(odviser_home(),"build","window-placement-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
