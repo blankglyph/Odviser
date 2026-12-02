@@ -277,16 +277,34 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             list:=by_allocation[alloc]; list.allocator=persistent; append(&list,i); by_allocation[alloc]=list
         }
     }
+    // Build a shared summary only after repeated store searches have done
+    // enough work to pay for it. Small overviews keep the direct traversal.
+    remaining:=0
+    for owner in o.owners { remaining+=len(owner.stores) }
+    summary_arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&summary_arena,runtime.heap_allocator(),runtime.heap_allocator())
+    defer mem.dynamic_arena_destroy(&summary_arena)
+    store_work:=0
+    summaries:Cleanup_Store_Summaries
+    attempted:=false
     query.allocator=temp
-    for &owner in o.owners {
+    for &owner,oi in o.owners {
         if cleanup_stopping(idx) { return }
         context_effects:bit_set[Memory_Release_Effect]
         slice.sort(owner.stores[:])
-        for si in owner.stores {
+        for si,j in owner.stores {
             mem.dynamic_arena_reset(&work)
             payload:[dynamic]int
             memory_value_seeds(&payload,idx.stores[si].value)
+            if !attempted && store_work>=CLEANUP_STORE_PREPARE_LIMIT && remaining>=8 {
+                attempted=true
+                cleanup_index_store_frames(s,o.owners[oi:],j,options,&summaries,mem.dynamic_arena_allocator(&summary_arena))
+                if cleanup_stopping(idx) { return }
+                if summaries.ready { query.store_frames=&summaries }
+            }
+            remaining-=1
             _=cleanup_flow(s,idx.backward,payload[:],options)
+            if !attempted { store_work=min(store_work+query.visited,CLEANUP_STORE_PREPARE_LIMIT) }
             missing_store:=false
             for &g in groups {
                 if g.mode==.Bulk_Only || !slice.contains(g.allocator.stores[:],si) { continue }

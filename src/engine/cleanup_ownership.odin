@@ -263,6 +263,7 @@ Ownership_Alternative :: struct { value,flag:Ownership_Part, path:[]Cleanup_Edge
 Ownership_Search :: struct {
     b:^Cleanup_Builder, query:Ownership_Query, call:int,
     frames:[dynamic]Ownership_Frame, intern:map[[2]int]int,
+    guards:map[[2]int]Cleanup_Predicate,
     path:[dynamic]Cleanup_Edge, seen:map[Ownership_Visit]bool,
     alternatives:[dynamic]Ownership_Alternative, out:mem.Allocator,
     root_frame,first_row:int,
@@ -277,12 +278,17 @@ ownership_frame :: proc(s:^Ownership_Search,call,outer:int) -> int {
     return id
 }
 ownership_guard :: proc(s:^Ownership_Search,p:Cleanup_Predicate,frame:int) -> Cleanup_Predicate {
-    p:=p
-    for f:=frame;f!=0 && abs(p)>1;f=s.frames[f].outer {
-        memo:=make(map[Cleanup_Predicate]Cleanup_Predicate)
-        p=cleanup_substitute_guard(s.b,p,s.frames[f].call,&memo)
-    }
-    return p
+    if frame==0 || abs(p)<=1 { return p }
+    key:=[2]int{frame,int(p)}
+    if guard,ok:=s.guards[key]; ok { return guard }
+    // This invocation always binds the same actuals. Nested paths can
+    // share the rest of the substitution through their common outer frame.
+    caller:=s.frames[frame]
+    memo:map[Cleanup_Predicate]Cleanup_Predicate
+    bound:=cleanup_substitute_guard(s.b,p,caller.call,&memo)
+    guard:=ownership_guard(s,bound,caller.outer)
+    s.guards[key]=guard
+    return guard
 }
 ownership_step :: proc(steps:^[dynamic]Memory_Evidence_Step,step:Memory_Evidence_Step) {
     if step.site.source.file=="" { return }
