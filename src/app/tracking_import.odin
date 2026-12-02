@@ -225,7 +225,7 @@ tracking_restore :: proc(a:^Editor) {
     context.allocator=context.temp_allocator
     path,err:=tracking_path(a)
     if err!="" || !os.exists(path) { state.loaded=true; return }
-    if !v.ready || v.catalog!=a.catalog || v.tests!=a.include_tests {
+    if !v.ready || v.check_on_use || v.catalog!=a.catalog || v.tests!=a.include_tests {
         prepare_cleanup_review(a)
         if !v.ready || v.catalog!=a.catalog || v.tests!=a.include_tests { state.waiting_for_syntax=true; return }
     }

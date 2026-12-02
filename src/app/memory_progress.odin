@@ -13,8 +13,22 @@ memory_progress_label :: proc(stage:e.Memory_Stage) -> string {
         .Allocators="Tracing allocators…", .Resolving_Releases="Resolving releases…",
         .Allocations="Analyzing allocation lifetimes…", .Hazards="Checking ownership and lifetime hazards…",
         .Summarizing="Preparing Memory overview results…", .Saving="Saving the Memory overview…",
+        .Preparing_Map="Preparing the memory map…",
     }
     return labels[stage]
+}
+
+project_loading_progress :: proc(a:^Editor) -> (label:string,completed,total:int) {
+    if job:=a.cleanup_review.pending; job!=nil && catalog_syntax_ready(a) {
+        if sync.atomic_load(&job.stop) { return "Stopping memory analysis…",0,0 }
+        p:=e.memory_progress_snapshot(&job.progress)
+        return memory_progress_label(p.stage),p.completed,p.total
+    }
+    p:=e.job_index_progress(a.index_job)
+    if p.stage!=.Idle && p.stage!=.Ready {
+        return index_progress_label(p),p.completed,p.total
+    }
+    return "",0,0
 }
 
 memory_overview_progress :: proc(a:^Editor,rect:gfx.Rectangle) {
@@ -23,19 +37,7 @@ memory_overview_progress :: proc(a:^Editor,rect:gfx.Rectangle) {
     row(ctx,34)
     bounds:=ui.layout_next(ctx)
     bounds.w=min(bounds.w,520)
-    if job:=a.cleanup_review.pending; job!=nil && catalog_syntax_ready(a) {
-        if sync.atomic_load(&job.stop) {
-            draw_job_progress(ctx,bounds,"Restarting memory analysis…",0,0)
-        } else {
-            p:=e.memory_progress_snapshot(&job.progress)
-            draw_job_progress(ctx,bounds,memory_progress_label(p.stage),p.completed,p.total)
-        }
-        return
-    }
-    p:=e.job_index_progress(a.index_job)
-    if p.stage!=.Idle && p.stage!=.Ready {
-        draw_job_progress(ctx,bounds,index_progress_label(p),p.completed,p.total)
-        return
-    }
-    ui.label(ctx,"Waiting for the project index…")
+    label,completed,total:=project_loading_progress(a)
+    if label=="" { label="Waiting for the project index…" }
+    draw_job_progress(ctx,bounds,label,completed,total)
 }

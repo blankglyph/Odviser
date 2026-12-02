@@ -222,6 +222,8 @@ In the parcel depot example, **Send failed** reveals the sender’s call to `ret
 
 ![The Dock.ready handoff with the failed-send path selected and both cleanup statements visible in Source evidence.](docs/screenshots/channel-handoff.png)
 
+Memory overview loads in the background when you open a project. The top bar shows the current stage and its progress. To load the overview on demand, clear **Edit → Settings → Load Memory overview when a project opens**. This setting applies across projects.
+
 The [Memory overview baseline](docs/memory-baseline.md) explains how to run and compare the checked-in analyzer fixtures.
 
 Right-click a file or directory in **Source Explorer** and choose **Exclude from analysis** to remove it from the project index and Memory overview. Grey rows can be restored with **Include in analysis**. To exclude recognized tests across the project, use **Source Explorer → Filters → Exclude test files from analysis**.

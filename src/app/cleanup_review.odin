@@ -17,6 +17,7 @@ Cleanup_Review_View :: struct {
     pending:^Cleanup_Review_Build,
     index_arena, result_arena:mem.Dynamic_Arena,
     ready, tests,cache_hit:bool,
+    check_on_use:bool, // A retained preload may predate edits made before the first visit.
     index:e.Cleanup_Index,
     result:e.Cleanup_Findings,
     reset, finding, only:int,
@@ -64,38 +65,43 @@ Cleanup_Review_Build :: struct {
     tests,stop:bool,
     progress:e.Memory_Progress,
     cache_path:string,
-    cache_hit,stale:bool,
+    cache_hit,stale,verify_only:bool,
     arena:^mem.Dynamic_Arena,
     worker:^thread.Thread,
     index:e.Cleanup_Index,
     overview:e.Memory_Overview,
+    map_model:Memory_Map,
 }
 cleanup_review_worker :: proc(t:^thread.Thread) {
     job:=(^Cleanup_Review_Build)(t.data)
-    context.allocator=mem.dynamic_arena_allocator(job.arena)
+    context.allocator=context.temp_allocator if job.verify_only else mem.dynamic_arena_allocator(job.arena)
     key:u64
     if job.cache_path!="" {
         c:=job.catalog
         job.stale=e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
                                           imported_directories=c.imported_directories[:],stop=&job.stop)>0
+        if job.verify_only { return }
         mem.dynamic_arena_free_all(job.arena)
         if job.stale || sync.atomic_load(&job.stop) { return }
         key=e.memory_cache_key(job.catalog,job.tests)
         e.memory_progress_begin(&job.progress,.Loading)
-        if e.load_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop) {
-            job.cache_hit=true; return
-        }
-        mem.dynamic_arena_free_all(job.arena)
-        if sync.atomic_load(&job.stop) { return }
+        job.cache_hit=e.load_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
+        if !job.cache_hit { mem.dynamic_arena_free_all(job.arena) }
     }
-    job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress)
     if sync.atomic_load(&job.stop) { return }
-    job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress)
-    job.index.stop=nil
-    if job.cache_path!="" && !sync.atomic_load(&job.stop) {
-        e.memory_progress_begin(&job.progress,.Saving)
-        e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
+    if !job.cache_hit {
+        job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress)
+        if sync.atomic_load(&job.stop) { return }
+        job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress)
+        job.index.stop=nil
+        if job.cache_path!="" && !sync.atomic_load(&job.stop) {
+            e.memory_progress_begin(&job.progress,.Saving)
+            e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
+        }
     }
+    if sync.atomic_load(&job.stop) { return }
+    e.memory_progress_begin(&job.progress,.Preparing_Map)
+    job.map_model=build_memory_map(&job.index,&job.overview)
 }
 cleanup_review_loading_text :: proc(v:^Cleanup_Review_View)->string {
     if v.pending==nil { return "Waiting for the project index…" }
@@ -120,16 +126,17 @@ reap_cleanup_review :: proc(v:^Cleanup_Review_View) {
     if job:=v.pending; job!=nil && sync.atomic_load(&job.stop) && thread.is_done(job.worker) { clear_cleanup_review(v) }
 }
 clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
+    has_results:=v.ready
     if job:=v.pending; job!=nil {
         sync.atomic_store(&job.stop,true)
         thread.destroy(job.worker)
+        if job.verify_only { has_results=true } else { mem.dynamic_arena_destroy(&v.index_arena) }
         delete(job.cache_path,runtime.heap_allocator())
         free(job,runtime.heap_allocator())
-        mem.dynamic_arena_destroy(&v.index_arena)
     }
     tracking_discard(v.tracking.overlay)
     if v.invalidation.selected { mem.dynamic_arena_destroy(&v.invalidation.arena) }
-    if v.ready {
+    if has_results {
         delete(v.evidence.confirmed); delete(v.evidence.possible)
         mem.dynamic_arena_destroy(&v.result_arena); mem.dynamic_arena_destroy(&v.index_arena)
     }
@@ -155,11 +162,12 @@ cleanup_section :: proc(kind:e.Cleanup_Kind) -> Cleanup_Section {
     }
     return .All
 }
-prepare_cleanup_review :: proc(a:^Editor) {
+prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     // Cached catalogs receive their procedure bodies in place after publication.
     if !request_project_syntax(a) { return }
     v:=&a.cleanup_review
-    if v.ready && v.catalog==a.catalog && v.tests==a.include_tests { return }
+    retained:=v.ready && v.catalog==a.catalog && v.tests==a.include_tests
+    if retained && (preload || !v.check_on_use) { return }
     heap:=runtime.heap_allocator()
     job:=v.pending
     if job!=nil && (job.catalog!=a.catalog || job.tests!=a.include_tests) { sync.atomic_store(&job.stop,true) }
@@ -168,22 +176,35 @@ prepare_cleanup_review :: proc(a:^Editor) {
         clear_cleanup_review(v); job=nil
     }
     if job==nil {
-        clear_cleanup_review(v)
-        mem.dynamic_arena_init(&v.index_arena,heap,heap)
+        context.allocator=context.temp_allocator
+        cache:=editor_memory_cache_path(a)
+        if retained {
+            v.check_on_use=false
+            if cache=="" { return }
+            v.ready=false
+        } else {
+            clear_cleanup_review(v)
+            mem.dynamic_arena_init(&v.index_arena,heap,heap)
+            v.check_on_use=preload && cache!=""
+        }
         job=new(Cleanup_Review_Build,heap); v.pending=job
-        job.catalog=a.catalog; job.tests=a.include_tests; job.arena=&v.index_arena
-        job.cache_path=strings.clone(editor_memory_cache_path(a),heap)
+        job.catalog=a.catalog; job.tests=a.include_tests; job.arena=&v.index_arena; job.verify_only=retained
+        job.cache_path=strings.clone(cache,heap)
         context.allocator=heap
         job.worker=thread.create(cleanup_review_worker,name="Memory overview")
         job.worker.data=job; thread.start(job.worker)
         return
     }
+    if !preload { v.check_on_use=false }
     if !thread.is_done(job.worker) { return }
     if job.stale { refresh_index(a,restart=true); return }
     thread.destroy(job.worker)
-    v.index=job.index; v.overview=job.overview; v.cache_hit=job.cache_hit
+    v.pending=nil
+    defer free(job,heap)
     delete(job.cache_path,heap)
-    v.pending=nil; free(job,heap)
+    if job.verify_only { v.ready=true; return }
+    v.index=job.index; v.overview=job.overview; v.cache_hit=job.cache_hit
+    v.map_model=job.map_model
     mem.dynamic_arena_init(&v.result_arena,heap,heap)
     v.ready=true; v.tests=a.include_tests; v.catalog=a.catalog
     context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
@@ -196,7 +217,7 @@ prepare_cleanup_review :: proc(a:^Editor) {
     v.item= -1; v.site_reset= -1
     v.reset= -1
     restore_workspace_memory(a)
-    if v.page==.Resets && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
+    if cleanup_tab_active(a) && v.page==.Resets && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
 }
 cleanup_kind_title :: proc(kind:e.Cleanup_Kind) -> string {
     switch kind {
@@ -983,6 +1004,8 @@ cleanup_review_ui :: proc(a:^Editor,w,h:f32) {
         if a.catalog!=nil { memory_details_panel(a,lower) }
         memory_overview_panel(a,upper)
     } else {
+        v:=&a.cleanup_review
+        if v.reset<0 && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
         if a.catalog!=nil { cleanup_reset_list(a,lower) }
         cleanup_result_panel(a,upper)
     }

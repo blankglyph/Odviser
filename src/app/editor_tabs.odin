@@ -298,16 +298,12 @@ close_editor_tab :: proc(a:^Editor,index:int) {
         if len(a.tabs.items)==1 { new_editor_tab(a); active=false }
         else { park_editor_tab(a) }
     }
-    // Graph paths borrow the overview index even if its own tab is closed.
-    if a.tabs.items[index].map_kind==.MemoryOverview {
-        a.workspace_memory_to_restore=nil
-        in_use:=a.cleanup_review.tracking.overlay!=nil
-        for tab in a.tabs.items { if memory_path_current(a,tab.path) { in_use=true; break } }
-        if !in_use { dismiss_cleanup_review(&a.cleanup_review) }
-    }
+    closing_overview:=a.tabs.items[index].map_kind==.MemoryOverview
+    if closing_overview { a.workspace_memory_to_restore=nil }
     free_editor_tab(a.tabs.items[index]); ordered_remove(&a.tabs.items,index)
     if active { activate_editor_tab(a,min(index,len(a.tabs.items)-1)) }
     else if index<a.tabs.active { a.tabs.active-=1 }
+    if closing_overview { release_unused_memory_review(a) }
     a.tabs.reveal=true
 }
 

@@ -983,6 +983,8 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
             checkpoint(a); id:=e.create_graph(&a.project,own_text(&a.edit_name),own_text(&a.package_dir),own_text(&a.package_name)); g:=e.graph_by_id(&a.project,id); g.params=params; g.results=results; e.sync_signature(&a.project,id); open_graph(a,id); a.popup=.None; frame_graph(a,false)
         }
     case .Settings:
+        preload:=!a.memory_preload_disabled
+        row(ctx); if .CHANGE in ui.checkbox(ctx,"Load Memory overview when a project opens",&preload) { set_memory_preload(a,preload) }
         memory_investigation_setting(a)
         row(ctx,18); ui.label(ctx,"Source directory"); row(ctx,40); ui.text(ctx,a.root)
         if a.explore_only {
@@ -1123,6 +1125,7 @@ ui_frame :: proc(a:^Editor) {
     graph_sidebar_input(a)
     if !a.framed { frame_graph(a,false); a.framed=true }
     service_index_job(a)
+    service_memory_preload(a)
     service_pending_catalog_save(a)
     service_source_scan(a,gfx.focused())
     if a.process_job!=nil && !a.process_reported && e.job_done(a.process_job) { a.process_reported=true; set_status(a,"Process finished with exit status %d",a.process_job.exit_code); if len(a.process_job.diagnostics)>0 { a.source_tab=1 } }

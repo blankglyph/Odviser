@@ -163,7 +163,6 @@ memory_lifecycle_compares_release_store_and_drop_for_one_caller :: proc(t:^testi
     context.allocator=mem.dynamic_arena_allocator(&arena)
     a:=path_test_editor("tests/fixtures/memory_lifecycle_branches"); defer path_test_close(a)
     v:=&a.cleanup_review; v.page=.Map
-    memory_map_build(a)
     checked,summary:=0,false
     for allocation,ai in v.overview.allocations {
         for x,oi in allocation.outcomes {
@@ -238,7 +237,7 @@ memory_lifecycle_compares_existing_api_outcomes :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     a:=path_test_editor("tests/fixtures/memory_boundaries/project"); defer path_test_close(a)
-    v:=&a.cleanup_review; v.page=.Map; memory_map_build(a)
+    v:=&a.cleanup_review; v.page=.Map
     for allocation,ai in v.overview.allocations {
         site:=v.index.allocations[ai].site
         if a.catalog.entries[site.entry].name!="font_owned_input" || site.label!="stream" { continue }

@@ -2,6 +2,9 @@ package engine
 
 import "base:runtime"
 import "core:mem"
+import "core:os"
+import "core:sync"
+import "core:thread"
 import "core:slice"
 
 // Each search starts at one allocation in one synchronous invocation. When
@@ -13,16 +16,20 @@ MEMORY_ORDER_WORK_LIMIT :: 131_072
 Memory_Order_Observation :: struct { site:Cleanup_Site, release:int, backing:bool }
 Memory_Order_Hit :: struct { using observation:Memory_Order_Observation, node,frame:int, guard:Cleanup_Predicate }
 Memory_Order_Parent :: struct { node,previous:int }
-Memory_Order_Search :: struct {
+Memory_Order_Graph :: struct {
     edges,local_edges:map[int][dynamic]Cleanup_Arc,
     return_edges:map[[2]int][dynamic]Cleanup_Arc,
     arguments:map[int][dynamic][2]int, // actual value and argument annotation
     open_calls:map[int]bool,
     local_uses:map[[2]int][dynamic]int,
-    outward:map[int]bool,
     callers:map[int][dynamic]int,
+}
+Memory_Order_Search :: struct {
+    using graph:Memory_Order_Graph,
+    outward:map[int]bool,
     selected,requested:map[[3]int]bool, // leaf pair needing the caller's Boolean binding
     specialize:map[int]bool,
+    warnings:^[dynamic]Memory_Warning,
     coarse:bool,
     coarse_ids:map[Evidence_Key]int,
     // The preliminary search only needs identity and predecessor indices.
@@ -142,12 +149,12 @@ memory_order_witness :: proc(q:^Evidence_Search,ai,origin:int,a,b:Memory_Order_H
     if !insert(q,&points,&seen,{{.Allocation,idx.allocations[ai].site,q.frames[origin].call},origin}) { return nil }
     for hit in ([2]Memory_Order_Hit{a,b}) {
         route:=[dynamic]int{}
-        for i:=hit.node;i>=0;i=q.nodes[i].parent { if q.nodes[i].edge.site.source.file!="" { append(&route,i) } }
+        for i:=hit.node;i>=0;i=q.nodes[i].parent { if evidence_has_site(q.nodes[i].edge) { append(&route,i) } }
         for i:=len(route)-1;i>= -1;i-=1 {
             frame:=hit.frame
             step:=Memory_Evidence_Step{.Release if hit.release>=0 else .Use,hit.site,q.frames[frame].call}
             if i>=0 {
-                n:=q.nodes[route[i]]; step=n.edge; frame=n.frame
+                n:=q.nodes[route[i]]; step=evidence_link_step(n.edge); frame=n.frame
                 if step.kind==.Argument {
                     frame=q.frames[frame].outer
                     if object,field:=idx.order_field_inputs[cleanup_fact_value(n.fact)]; field {
@@ -366,7 +373,7 @@ memory_order_report :: proc(q:^Evidence_Search,ai,origin:int,a,b:Memory_Order_Hi
         }
         delete(steps,out); steps=prefix
     }
-    append(&o.warnings,Memory_Warning{kind=kind,possible=possible,site=b.site,related=a.site,has_related=true,
+    append(q.ordered.warnings,Memory_Warning{kind=kind,possible=possible,site=b.site,related=a.site,has_related=true,
         owner= -1,allocator=allocator,allocation=ai,earlier_release=a.release,second_release=b.release,
         backing_access=b.backing,ordered_steps=steps,ordered_call=call,ordered_fate=fate})
     return true
@@ -509,17 +516,68 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
             append(&list,i); known[key]=list
         }
     }
+    job:=Memory_Order_Job{
+        lookup=&lookup,observations=observations,known=known,budget=budget,
+        graph={edges=edges,local_edges=local_edges,return_edges=return_edges,arguments=arguments,
+               open_calls=open_calls,local_uses=local_uses,callers=memory_callers(idx)},
+    }
+    for eligible,ai in can_release { if eligible { append(&job.allocations,ai) } }
+    job.results=make([]Memory_Order_Result,len(job.allocations))
+    // A single allocation owns its work budget and evidence search. Keep
+    // short batches on this thread and publish results in allocation order.
+    count:=1
+    when ODIN_OS!=.JS {
+        if len(job.allocations)>=128 { count=clamp(os.get_processor_core_count()-1,1,3) }
+    }
+    workers:=make([]Memory_Order_Worker,count)
+    for &w in workers {
+        w.job=&job
+        mem.dynamic_arena_init(&w.output,runtime.heap_allocator(),runtime.heap_allocator())
+    }
+    threads:[dynamic]^thread.Thread
+    for &w in workers[1:] {
+        t:=thread.create(proc(t:^thread.Thread) { memory_order_worker((^Memory_Order_Worker)(t.data)) })
+        if t==nil { break }
+        t.data=&w; append(&threads,t); thread.start(t)
+    }
+    memory_order_worker(&workers[0])
+    for t in threads { thread.join(t); thread.destroy(t) }
+    for r,i in job.results {
+        if r.limited {
+            o.order_limited+=1; o.allocations[job.allocations[i]].order_limited=true
+        }
+        for w in r.warnings {
+            w:=w; w.ordered_steps=slice.clone(w.ordered_steps,out)
+            append(&o.warnings,w)
+        }
+    }
+    for &w in workers { mem.dynamic_arena_destroy(&w.output) }
+}
+
+Memory_Order_Result :: struct { warnings:[dynamic]Memory_Warning, limited:bool }
+Memory_Order_Job :: struct {
+    lookup:^Memory_Evidence_Index, graph:Memory_Order_Graph,
+    observations:map[int][dynamic]Memory_Order_Observation, known:map[[3]int][dynamic]int,
+    allocations:[dynamic]int, results:[]Memory_Order_Result, next,budget:int,
+}
+Memory_Order_Worker :: struct { job:^Memory_Order_Job, output:mem.Dynamic_Arena }
+
+memory_order_worker :: proc(w:^Memory_Order_Worker) {
+    job:=w.job
+    idx:=job.lookup.index
+    out:=mem.dynamic_arena_allocator(&w.output)
     scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
     defer mem.dynamic_arena_destroy(&scratch)
-    callers:=memory_callers(idx)
     context.allocator=mem.dynamic_arena_allocator(&scratch)
-    for allocation,ai in idx.allocations {
-        if cleanup_stopping(idx) { return }
-        if !can_release[ai] { continue }
+    for !cleanup_stopping(idx) {
+        i:=sync.atomic_add(&job.next,1)
+        if i>=len(job.allocations) { break }
+        ai:=job.allocations[i]; allocation:=idx.allocations[ai]
         mem.dynamic_arena_reset(&scratch)
-        search:=Memory_Order_Search{edges=edges,local_edges=local_edges,return_edges=return_edges,arguments=arguments,open_calls=open_calls,local_uses=local_uses,callers=callers}
+        search:=Memory_Order_Search{graph=job.graph,warnings=&job.results[i].warnings}
+        search.warnings.allocator=out
         result:Memory_Evidence
-        q:=Evidence_Search{e=&lookup,result=&result,ordered=&search,closed=true,budget=budget}
+        q:=Evidence_Search{e=job.lookup,result=&result,ordered=&search,closed=true,budget=job.budget}
         q.conditions.work=&result.work; q.conditions.work_limit=q.budget
         append(&q.frames,Evidence_Frame{})
         Origin :: struct { frame:int, selected:map[[3]int]bool }
@@ -527,8 +585,8 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
         for visit:=0;visit<len(origins) && !q.limited;visit+=1 {
             origin:=origins[visit].frame; search.selected=origins[visit].selected; search.requested=nil
             clear(&search.specialize); clear(&search.outward)
-            if memory_order_candidate(&q,origin,allocation,observations) && !q.limited {
-                memory_order_check(&q,ai,origin,observations,out,known)
+            if memory_order_candidate(&q,origin,allocation,job.observations) && !q.limited {
+                memory_order_check(&q,ai,origin,job.observations,out,job.known)
             }
             spine:=[dynamic]int{}
             for f:=origin;f!=0;f=q.frames[f].outer { append(&spine,q.frames[f].call) }
@@ -540,8 +598,6 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
                 if frame>=0 { append(&origins,Origin{frame,search.requested if search.specialize[call] else nil}) }
             }
         }
-        if q.limited || q.conditions.limited {
-            o.order_limited+=1; o.allocations[ai].order_limited=true
-        }
+        job.results[i].limited=q.limited || q.conditions.limited
     }
 }

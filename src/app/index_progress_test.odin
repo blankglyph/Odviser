@@ -4,6 +4,40 @@ import "core:testing"
 import e "../engine"
 import ui "../ui"
 
+@test
+toolbar_reports_project_and_memory_work_without_an_open_overview :: proc(t:^testing.T) {
+    a:=new(Editor); defer free(a)
+    ctx:=&a.ui; ui.init(ctx,nil,nil); defer ui.destroy(ctx)
+    ctx.text_width=proc(_:ui.Font,s:string)->i32 { return i32(len(s))*7 }
+    ctx.text_height=proc(_:ui.Font)->i32 { return 16 }
+    a.root="Current project"; a.explore_only=true
+    index:=e.Job{kind=.Index,index_progress={stage=.Source_Files,completed=1,total=4}}
+    a.index_job=&index
+    for width in ([2]f32{1200,400}) {
+        draw :: proc(a:^Editor,width:f32) { ui.begin(&a.ui); toolbar(a,width); ui.end(&a.ui) }
+        index.finished=false; a.cleanup_review.pending=nil
+        draw(a,width)
+        testing.expect(t,map_test_text(a,"Indexing files") && map_test_text(a,"1/4"))
+        index.finished=true; a.catalog=&index.catalog
+        job:Cleanup_Review_Build; a.cleanup_review.pending=&job
+        e.memory_progress_begin(&job.progress,.Allocations,4)
+        e.memory_progress_advance(&job.progress); e.memory_progress_advance(&job.progress)
+        draw(a,width)
+        testing.expect(t,map_test_text(a,"Analyzing allocation lifetimes…") && map_test_text(a,"2/4"))
+        track,fill:ui.Rect
+        for cmd in ctx.commands {
+            if r,ok:=cmd.variant.(ui.Command_Rect); ok && r.rect.h==4 {
+                if r.color==ctx.style.colors[.BORDER] { track=r.rect }
+                if r.color==ctx.style.colors[.ACCENT] { fill=r.rect }
+            }
+        }
+        testing.expect(t,track.w>0 && fill.x==track.x && fill.w==track.w/2)
+        a.cleanup_review.pending=nil
+        draw(a,width)
+        testing.expect(t,map_test_text(a,a.root) && !map_test_text(a,"2/4"))
+    }
+}
+
 @(test)
 source_explorer_paints_measured_and_indeterminate_progress :: proc(t:^testing.T) {
     a:=new(Editor); defer free(a)

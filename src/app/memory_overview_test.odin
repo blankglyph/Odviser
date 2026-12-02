@@ -24,6 +24,7 @@ memory_overview_build_publishes_only_the_requested_review :: proc(t:^testing.T) 
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     a:=path_test_editor("tests/fixtures/memory_selectors",ready=false); defer path_test_close(a)
+    a.memory_preload_disabled=true
     v:=&a.cleanup_review
     ui.begin(&a.ui); cleanup_review_ui(a,1440,920); ui.end(&a.ui)
     if !testing.expect(t,v.pending!=nil && !v.ready && len(v.overview.allocations)==0) { return }

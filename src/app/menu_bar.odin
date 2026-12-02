@@ -136,7 +136,6 @@ toolbar :: proc(a:^Editor,w:f32) {
     if !panel(ctx,"Toolbar",{0,0,w,height},background=.CHROME) { return }; defer ui.end_window(ctx)
     ui.draw_rect(ctx,{0,height-1,i32(w),1},ctx.style.colors[.BORDER])
     layout:=ui.get_layout(ctx)
-    layout.next_row+=3
     body:=layout.body
     memory_label :: "Memory overview"
     memory_width:=ctx.text_width(ctx.style.font,memory_label)+2*ctx.style.padding+12
@@ -148,11 +147,17 @@ toolbar :: proc(a:^Editor,w:f32) {
     for width in widths[:len(widths)-1] { fixed_width+=width }
     compact_memory:=fixed_width+memory_width>body.w
     if compact_memory { memory_width=min(32,body.w) }
-    memory_rect:=ui.Rect{body.x+body.w-memory_width,body.y+layout.next_row,memory_width,28}
+    // At narrow widths the project caption and progress share a second line.
+    stacked:=body.w-fixed_width-memory_width-ctx.style.spacing<240
+    control_height:=i32(28)
+    layout.next_row+=3
+    if stacked { control_height=22; layout.next_row=1-body.y }
+    memory_rect:=ui.Rect{body.x+body.w-memory_width,body.y+layout.next_row,memory_width,control_height}
     left:=body
     left.w=max(0,body.w-memory_width-ctx.style.spacing)
+    if stacked { left.y=0; left.h=24 }
     ui.push_clip_rect(ctx,left)
-    ui.layout_row(ctx,widths[:],28)
+    ui.layout_row(ctx,widths[:],control_height)
     toolbar_brand(ctx)
     if gfx.key_pressed(.F10) && a.popup==.None { open_main_menu(a,.File,true) }
     m:=&a.main_menu
@@ -182,8 +187,12 @@ toolbar :: proc(a:^Editor,w:f32) {
         ui.draw_surface(ctx,{badge.x+1,badge.y+1,badge.w-2,badge.h-2},ctx.style.colors[.ACCENT],2)
         ui.draw_control_text(ctx,read_only_label,badge,.ON_ACCENT,{.ALIGN_CENTER})
     }
-    ui.caption(ctx,a.root)
+    caption:=ui.intersection(ui.layout_next(ctx),left)
     ui.pop_clip_rect(ctx)
+    if stacked { caption={body.x,23,body.w,height-23} }
+    stage,completed,total:=project_loading_progress(a)
+    if stage!="" { draw_job_progress(ctx,caption,stage,completed,total) }
+    else { ui.draw_control_text(ctx,a.root,caption,.SECONDARY_TEXT) }
 
     ui.layout_set_next(ctx,memory_rect,false)
     memory_options:=ui.Options{.ALIGN_CENTER}

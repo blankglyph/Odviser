@@ -127,7 +127,20 @@ memory_evidence_index :: proc(idx:^Cleanup_Index,o:^Memory_Overview) -> Memory_E
 // unindexed outer context. A selected call spine is closed at its outer end.
 Evidence_Frame :: struct { call,outer,depth:int }
 Evidence_Key :: struct { fact,frame,entry,order:int, guard:Cleanup_Predicate }
-Evidence_Node :: struct { using key:Evidence_Key, parent,outer_call,binding_call:int, edge:Memory_Evidence_Step }
+// Search nodes borrow immutable source sites from the index. Only a step
+// selected for a witness needs its own copy of the location and source text.
+Evidence_Link :: struct { kind:Memory_Evidence_Kind, site:^Cleanup_Site, call:int }
+evidence_link_site :: proc(link:Evidence_Link) -> Cleanup_Site {
+    if link.site!=nil { return link.site^ }
+    return {}
+}
+evidence_link_step :: proc(link:Evidence_Link) -> Memory_Evidence_Step {
+    return {link.kind,evidence_link_site(link),link.call}
+}
+evidence_has_site :: proc(link:Evidence_Link) -> bool {
+    return link.site!=nil && link.site.source.file!=""
+}
+Evidence_Node :: struct { using key:Evidence_Key, parent,outer_call,binding_call:int, edge:Evidence_Link }
 Evidence_Search :: struct {
     e:^Memory_Evidence_Index, result:^Memory_Evidence,
     budget:int, limited:bool, closed:bool, async_stop:int,
@@ -194,7 +207,7 @@ evidence_guard :: proc(q:^Evidence_Search,guard:Cleanup_Predicate,frame:int,dept
 evidence_site_guard :: proc(q:^Evidence_Search,guard:Cleanup_Predicate,site:Cleanup_Site,frame:int) -> Cleanup_Predicate {
     return cleanup_and(&q.conditions,guard,evidence_guard(q,site.guard,frame))
 }
-evidence_enqueue :: proc(q:^Evidence_Search,key:Evidence_Key,parent:int,edge:=Memory_Evidence_Step{},outer_call:=0,binding_call:=0) {
+evidence_enqueue :: proc(q:^Evidence_Search,key:Evidence_Key,parent:int,edge:=Evidence_Link{},outer_call:=0,binding_call:=0) {
     key:=key
     if batch:=q.ordered; batch!=nil && !q.identity_only {
         identity:=key; identity.order=0; identity.guard=GUARD_TRUE
@@ -260,10 +273,10 @@ evidence_route :: proc(q:^Evidence_Search,at:int,backward:bool) {
     for i:=at;i>=0;i=q.nodes[i].parent {
         n:=q.nodes[i]
         if n.parent<0 { break }
-        if n.edge.site.source.file!="" { append(&path,i) }
+        if evidence_has_site(n.edge) { append(&path,i) }
     }
-    if backward { for i in path { n:=&q.nodes[i]; evidence_emit(q,n.edge,n.binding_call) } }
-    else { for i:=len(path)-1;i>=0;i-=1 { n:=&q.nodes[path[i]]; evidence_emit(q,n.edge,n.binding_call) } }
+    if backward { for i in path { n:=&q.nodes[i]; evidence_emit(q,evidence_link_step(n.edge),n.binding_call) } }
+    else { for i:=len(path)-1;i>=0;i-=1 { n:=&q.nodes[path[i]]; evidence_emit(q,evidence_link_step(n.edge),n.binding_call) } }
 }
 
 evidence_in_entry :: proc(q:^Evidence_Search,n:Evidence_Key,entry:int) -> bool {
@@ -296,7 +309,7 @@ evidence_expand_key :: proc(q:^Evidence_Search,at:int,backward:bool,n:Evidence_K
         if !evidence_charge(q) { break }
         if q.identity_only && (edge.kind!=.Flow || q.e.modes[abs(edge.call)]!=.Call ||
            edge.evidence!=0 && idx.evidence[edge.evidence-1].kind==.Callback) { continue }
-        key:=n; step:=Memory_Evidence_Step{}; direction:=edge.call
+        key:=n; step:=Evidence_Link{}; direction:=edge.call
         if q.ordered!=nil && !q.ordered.coarse {
             pair:=[2]int{edge.to,value} if backward else [2]int{value,edge.to}
             if receiver,ok:=idx.receiver_edges[pair]; ok {
@@ -317,7 +330,8 @@ evidence_expand_key :: proc(q:^Evidence_Search,at:int,backward:bool,n:Evidence_K
             }
         }
         if edge.evidence!=0 {
-            step=idx.evidence[edge.evidence-1]
+            stored:=&idx.evidence[edge.evidence-1]
+            step={stored.kind,&stored.site,stored.call}
             if step.kind==.Callback { direction= -step.call if backward else step.call }
         }
         if direction!=0 {
@@ -333,7 +347,7 @@ evidence_expand_key :: proc(q:^Evidence_Search,at:int,backward:bool,n:Evidence_K
                 if kind==.Argument {
                     switch q.e.modes[call] { case .Thread: kind=.Thread; case .Callback: kind=.Callback; case .Call: }
                 }
-                step={kind,site,call}
+                step={kind,&idx.call_sites[call],call}
             }
             if direction>0 {
                 // In reverse, entering a callee follows a returned value.
@@ -361,9 +375,9 @@ evidence_expand_key :: proc(q:^Evidence_Search,at:int,backward:bool,n:Evidence_K
             key.fact=cleanup_fact(edge.to,layer); evidence_enqueue(q,key,at,step,outer_call,binding_call)
         } else {
             if edge.evidence!=0 {
-                if !evidence_in_entry(q,key,step.site.entry) || !evidence_in_order(key,step.site,backward) { continue }
+                if !evidence_in_entry(q,key,step.site.entry) || !evidence_in_order(key,step.site^,backward) { continue }
                 key.entry=step.site.entry; key.order=step.site.order
-                key.guard=evidence_site_guard(q,key.guard,step.site,key.frame)
+                key.guard=evidence_site_guard(q,key.guard,step.site^,key.frame)
                 step.call=q.frames[key.frame].call
             }
             layers,count:=cleanup_layers_after(edge.kind,layer,backward)
@@ -436,7 +450,7 @@ evidence_origin :: proc(q:^Evidence_Search,allocator:bool) -> (Evidence_Hit,bool
         if idx.fallback[value] || !allocator && idx.shared[value] {
             closest=head; reason=.Shared_Storage; continue
         }
-        if reason!=.Shared_Storage && n.edge.site.source.file!="" { closest=head }
+        if reason!=.Shared_Storage && evidence_has_site(n.edge) { closest=head }
         evidence_expand(q,head,true)
     }
     return {node=closest,stop=reason},false
@@ -472,7 +486,7 @@ evidence_outcome :: proc(q:^Evidence_Search,x:Memory_Outcome,receiver_frame:int,
             }
             if last_order<0 { last.node=head }
         }
-        if last_order<0 && last.stop!=.Shared_Storage && n.edge.site.source.file!="" &&
+        if last_order<0 && last.stop!=.Shared_Storage && evidence_has_site(n.edge) &&
            (!reached_receiver || x.call==0 || receiver) { last.node=head }
         if x.fate==.Released && idx.uncertain_receiver[value] {
             shared=head; last={node=head,stop=.Shared_Storage}; continue
@@ -644,7 +658,7 @@ evidence_release_reasons :: proc(q:^Evidence_Search,hit:Evidence_Hit,origin:Clea
                 branch={condition,arm.arm!=1}; opposite=other; first_order=condition.order
             }
         }
-        site=n.edge.site; frame=n.frame
+        site=evidence_link_site(n.edge); frame=n.frame
         if n.parent>=0 && q.frames[q.nodes[n.parent].frame].depth<q.frames[frame].depth { frame=q.nodes[n.parent].frame }
     }
     if branch.site.source.file!="" { r.release_reasons+={.Conditional}; r.release_condition=branch }

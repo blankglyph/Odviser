@@ -44,13 +44,13 @@ The drawer uses the project overview’s allocation sites, call outcomes, releas
 
 ## See where a project's memory lives
 
-Click **Memory overview** in the top toolbar to open or return to that tab.
+Opening a project starts loading **Memory overview** in the background. The top toolbar shows indexing, cache loading, and allocation analysis as they run. Click **Memory overview** at any time to open or return to the tab. To load it on demand, clear **Edit → Settings → Load Memory overview when a project opens**.
 
 To choose which sources Odviser analyzes, right-click a file or folder in **Source Explorer** and choose **Exclude from analysis**. The row turns grey and shows **(excluded)**. An excluded folder represents its whole subtree. Choose **Include in analysis** on that row to restore it. Exclusions you previously set on individual files still apply when you restore their parent folder.
 
 For scattered test files, enable **Source Explorer → Filters → Exclude test files from analysis**. Odviser recognizes Odin’s `#+test` file tag and test filenames such as `foo_test.odin` and `foo_test_windows.odin`. It also treats project packages under `test`, `tests`, or `fixtures` as test code unless an active production file imports them, directly or transitively. An imported package's own test files still follow the test setting. The **Test files** display checkbox lets you see the grey test rows. Change scope to rebuild the catalog and recalculate an open Memory overview. The same scope applies to declaration search, relationship and procedure graphs, and the read-only `--index` command for that workspace. Odin compiler builds still use the project's normal sources.
 
-The first open saves the static findings and their evidence graph in the background. Reopening the tab or restarting Odviser reuses them after checking the indexed sources and build configuration. Editing, adding, or removing an indexed Odin file triggers a fresh analysis. Changing the target or defines does too. The **Include tests** setting has its own snapshot for each choice.
+The first analysis saves the static findings and their evidence graph in the background. Reopening the tab or restarting Odviser reuses them after checking the indexed sources and build configuration. Editing, adding, or removing an indexed Odin file triggers a fresh analysis. Changing the target or defines does too. The **Include tests** setting has its own snapshot for each choice.
 
 Detached workspaces keep the snapshot in `.odviser/cache`. For an external project opened in place, Odviser keeps it under its own `build/memory-cache` directory. A missing or damaged snapshot is rebuilt on the next open.
 

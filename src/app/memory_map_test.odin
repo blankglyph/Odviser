@@ -22,7 +22,7 @@ map_test_text :: proc(a:^Editor,needle:string,exact:=true) -> bool {
 // indexes, including memberships that occur under more than one allocator.
 map_test_reconcile :: proc(t:^testing.T,a:^Editor) {
     v:=&a.cleanup_review; o:=&v.overview; v.page=.Map
-    memory_map_build(a); m:=&v.map_model
+    m:=&v.map_model
     source_of:=make(map[int]int)
     for s,i in m.sources {
         if s.unresolved { source_of[-1]=i }
@@ -193,7 +193,7 @@ memory_map_counts_every_outcome_once :: proc(t:^testing.T) {
     context.allocator=mem.dynamic_arena_allocator(&arena)
     a:=path_test_editor("tests/fixtures/memory_call_fates"); defer path_test_close(a)
     v:=&a.cleanup_review; o:=&v.overview
-    memory_map_build(a); m:=&v.map_model
+    m:=&v.map_model
     outcomes:=0; by_fate:[e.Memory_Fate]int
     for allocation in o.allocations { for x in allocation.outcomes { outcomes+=1; by_fate[x.fate]+=1 } }
     testing.expect_value(t,m.total,outcomes)
@@ -298,7 +298,7 @@ memory_map_keeps_unresolved_allocators_separate :: proc(t:^testing.T) {
     // Both grouped allocators reach one hidden owner's store. A different
     // allocator is the only origin for the other hidden owner's store.
     for i in MAP_SOURCE_LIMIT..<len(v.overview.allocators) { append(&v.overview.allocators[i].stores,MAP_OWNER_LIMIT) }
-    memory_map_build(a)
+    v.map_model=build_memory_map(&v.index,&v.overview)
 
     model:=&v.map_model
     if !testing.expect_value(t,len(model.sources),MAP_SOURCE_LIMIT+2) { return }
