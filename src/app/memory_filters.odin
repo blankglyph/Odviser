@@ -47,6 +47,7 @@ Memory_List :: struct {
     rows:[dynamic]Memory_List_Row, hits:[dynamic]Memory_List_Hit,
     open:map[struct {mode:Memory_Group,name:string}]bool,
     ready,filtered,restore_scroll,selected_hidden,reveal:bool, count,last_item:int, scroll:i32,
+    matched:int, // findings on the matching rows; a row can hold several
     confirmed,traced:bool, // any confirmed row; evidence traces computed
 }
 memory_switch_list :: proc(v:^Cleanup_Review_View,section:Overview_Section) {
@@ -407,7 +408,7 @@ memory_list_matches :: proc(search,location:string,words:[]string)->bool {
 memory_list_project :: proc(list:^Memory_List) {
     f:=&list.filter
     if list.filtered && list.applied==f^ { return }
-    clear(&list.hits); list.count=0; list.filtered=true; list.applied=f^
+    clear(&list.hits); list.count=0; list.matched=0; list.filtered=true; list.applied=f^
     text:=strings.to_lower(string(f.bytes[:f.length]),context.temp_allocator)
     words:=strings.fields(text,context.temp_allocator)
     seen:=make(map[string]bool,context.temp_allocator)
@@ -427,7 +428,7 @@ memory_list_project :: proc(list:^Memory_List) {
             if !seen[key] { append(&list.hits,Memory_List_Hit{i,key}); seen[key]=true }
         }
         if !matched { continue }
-        list.count+=1
+        list.count+=1; list.matched+=max(1,len(r.members))
         if !grouped {
             key:=r.kind if f.group==.Kind else ""
             if r.borrow_groups!=nil && f.group>=.Backing { key=r.borrow_groups[int(f.group)-int(Memory_Group.Backing)] }
@@ -656,14 +657,25 @@ memory_filter_choice_menu :: proc(a:^Editor,w,h:i32) {
     }
 }
 
+// The counter uses the tab's unit. Findings sections count findings, and a
+// row can hold several of them, so it also says how many rows show them.
+memory_list_counter :: proc(list:^Memory_List,findings:bool,total,matched,rows:int)->string {
+    merged:=false
+    if findings { for r in list.rows { if len(r.members)>1 { merged=true; break } } }
+    if !merged { return fmt.tprintf("%d / %d",rows,total) }
+    return fmt.tprintf("%d / %d findings · %s",matched,total,memory_count(rows,"row","rows"))
+}
 memory_filter_panel :: proc(a:^Editor,total:int) {
     ctx:=&a.ui; v:=&a.cleanup_review; section:=v.overview_section
     memory_list_prepare(a,section)
     list:=&v.lists[section]; f:=&list.filter
+    findings:=section==.Warnings || section==.Notes
     ui.push_id(ctx,int(section)); defer ui.pop_id(ctx)
     hints:=[Overview_Section]string{.Warnings="Search warnings",.Notes="Search notes",.Allocators="Search allocators",.Owners="Search owners",.Procedures="Search procedures",.Borrows="Search backing, event or use site",.Types="Search types or fields"}
     width:=ui.get_layout(ctx).body.w
-    count_width:=min(i32(110),max(48,width/4))
+    // Wide enough for the unfiltered text, which has the most digits.
+    widest:=memory_list_counter(list,findings,total,total,len(list.rows))
+    count_width:=clamp(ctx.text_width(ctx.style.font,widest)+2*ctx.style.padding,48,max(48,width/3))
     clearable:=f.length>0
     clear_width:=i32(54)+ctx.style.spacing if clearable else 0
     widths:=[3]i32{max(24,width-count_width-clear_width-ctx.style.spacing),-1,0}
@@ -672,7 +684,6 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
     _=ui.textbox_raw(ctx,f.bytes[:],&f.length,ui.get_id(ctx,"Search memory rows"),ui.layout_next(ctx),hints[section],leading_icon=.SEARCH)
     if clearable && button(ctx,"Clear") { f.length=0 }
     count_rect:=ui.layout_next(ctx)
-    findings:=section==.Warnings || section==.Notes
     choice:=memory_filter_choice(a,section,.Grouping,memory_group_choice(section,f.group))
     f.group=borrow_group_modes[choice] if section==.Borrows else Memory_Group(choice)
     if section==.Warnings {
@@ -687,7 +698,8 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
     }
     changed:=!list.filtered || f^!=list.applied
     memory_list_project(list)
-    ui.draw_control_text(ctx,fmt.tprintf("%d / %d",list.count,total),count_rect,.SECONDARY_TEXT,{.ALIGN_CENTER})
+    counter:=memory_list_counter(list,findings,total,list.matched,list.count)
+    ui.draw_control_text(ctx,fit_text(counter,f32(count_rect.w),ui_font_size(ctx.style.font)),count_rect,.SECONDARY_TEXT,{.ALIGN_CENTER})
     if changed && !list.restore_scroll { list.scroll=0; list.restore_scroll=true; list.reveal=true }
     container:=ui.get_container(ctx,"Filtered memory rows")
     if changed || list.last_item!=v.item || list.reveal {

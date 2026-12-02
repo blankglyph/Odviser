@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:testing"
@@ -97,6 +98,34 @@ memory_warning_list_offers_each_path_to_one_statement :: proc(t:^testing.T) {
     path_test_click(t,a,path_test_details,last.title,true)
     testing.expect_value(t,v.item,last.item)
     testing.expect(t,v.path_choice.valid && v.path_choice.selection.index==last.item)
+}
+
+// The counter uses the tab's unit. Unfiltered it reads every finding, even
+// when rows merge several, and it names how many rows show them.
+@test
+memory_warning_list_counter_uses_the_tab_unit :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/memory_warning_paths"); defer path_test_close(a)
+    v:=&a.cleanup_review; v.overview_section=.Warnings
+    list:=&v.lists[.Warnings]
+    counter :: proc(a:^Editor) -> string {
+        ui.begin(&a.ui); path_test_overview(a); ui.end(&a.ui)
+        for command in a.ui.commands {
+            if label,ok:=command.variant.(ui.Command_Text); ok && strings.contains(label.str," findings · ") { return label.str }
+        }
+        return ""
+    }
+    total:=v.section_counts[.Warnings]
+    testing.expect(t,total>len(list.rows) || len(list.rows)==0)
+    text:=counter(a)
+    testing.expect_value(t,list.matched,total)
+    testing.expect_value(t,text,fmt.tprintf("%d / %d findings · %d rows",total,total,len(list.rows)))
+    search:="record.label"; copy(list.filter.bytes[:],search); list.filter.length=len(search)
+    text=counter(a)
+    testing.expect_value(t,list.count,1)
+    testing.expect_value(t,text,fmt.tprintf("%d / %d findings · 1 row",list.matched,total))
+    testing.expect(t,list.matched>1 && list.matched<total)
 }
 
 @test
