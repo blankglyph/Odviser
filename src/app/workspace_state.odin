@@ -203,7 +203,13 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
         case .Overview: tab.map_kind=.Overview; tab.symbol=ui.Icon.BRAND
         case .Packages: tab.map_kind=.Packages; tab.symbol=Catalog_Tree_Kind.Directory
         case .MemoryOverview: tab.map_kind=.MemoryOverview; tab.symbol=ui.Icon.MEMORY
-        case: if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
+        case:
+            // File jumps can retain a declaration for navigation while the tab represents the full file.
+            outline_tab:=saved.outline_symbol!="" && saved.source_target>0
+            file_tab:=saved.mode==.Source && saved.source_whole_file && !outline_tab
+            if !file_tab {
+                if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
+            }
         }
         append(&a.tabs.items,tab)
     }

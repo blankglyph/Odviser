@@ -63,7 +63,8 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
 
     new_editor_tab(a)
     a.preferred_view_mode=.Source
-    select_catalog_container(a,.File,file)
+    // A full-file source jump can keep the procedure as its navigation context.
+    select_catalog_container(a,.File,file,main)
     a.definition_links_enabled=false
     a.source_side_tab=.Inspector
     a.source_view_target_line=4
@@ -109,6 +110,11 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     service_index_job(b)
     b.index_job=nil
     if !testing.expect(t,len(b.tabs.items)==5 && b.tabs.active==4 && relation_view(b)) { return }
+    file_tab:=b.tabs.items[2]
+    testing.expect(t,file_tab.workspace_tab!=nil && file_tab.workspace_tab.selection.entry_key==main.key,
+                   "The inactive file tab retains its owning declaration in the saved workspace")
+    symbol,is_file:=file_tab.symbol.(Catalog_Tree_Kind)
+    testing.expect(t,is_file && symbol==.File,"A whole-file Source tab displays its file icon before activation")
     testing.expect(t,b.relation_focus==main.key && active_relationship_filters(b)=={} && !b.group_by_file && b.relation_depth==1)
     testing.expect(t,b.view.pan=={-25,69} && b.view.zoom==.69)
     testing.expect(t,text_get(&b.query)=="main" && text_get(&b.filter_package)=="main" && text_get(&b.filter_tag)=="review")
@@ -135,6 +141,10 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
                      warning_filter.level==.Confirmed && warning_filter.intentional_only)
     switch_editor_tab(b,2)
     testing.expect(t,b.view_mode==.Source && b.source_view_content.whole_file && same_path(b.source_view_content.file,file))
+    title,active_symbol:=editor_tab_caption(b)
+    active_icon,active_is_file:=active_symbol.(Catalog_Tree_Kind)
+    testing.expect(t,title=="main.odin" && active_is_file && active_icon==.File,
+                   "Activating the Source tab keeps the same file icon")
     testing.expect(t,b.source_view_target_line==4 && !b.definition_links_enabled && b.source_side_tab==.Inspector)
     testing.expect(t,ui.get_container(&b.ui,"Source view").scroll=={120,22})
     switch_editor_tab(b,1)
