@@ -983,11 +983,28 @@ memory_detail_sites :: proc(a:^Editor) {
     }
     memory_subject_resets(a,subject,allocator)
 }
+// The Memory overview has its own divider position on each page. Lists put
+// findings and lifecycles in the details pane, which needs more room than
+// the console under a graph, so those pages start at half the tab's height.
+// The map is read above the divider and keeps most of the height.
+MEMORY_DETAILS_SHARE :: [Memory_Page]f32{.Overview=0.5,.Resets=0.5,.Map=0.3,.Handoffs=0.5,.Invalidation=0.5}
+memory_details_height :: proc(a:^Editor,h:f32) -> f32 {
+    page:=a.cleanup_review.page
+    share:=a.memory_details_share[page]
+    if share<=0 { defaults:=MEMORY_DETAILS_SHARE; share=defaults[page] }
+    return clamp(memory_tab_height(h)*share,BOTTOM_PANEL_MIN,max(BOTTOM_PANEL_MIN,h-BOTTOM_PANEL_TOP_RESERVE))
+}
+memory_tab_height :: proc(h:f32) -> f32 { return max(1,h-24-f32(44+EDITOR_TAB_BAR_HEIGHT)) }
+// Where the bottom divider sits for the active tab.
+bottom_panel_height :: proc(a:^Editor,h:f32) -> f32 {
+    return memory_details_height(a,h) if cleanup_tab_active(a) else a.bottom_height
+}
 cleanup_review_ui :: proc(a:^Editor,w,h:f32) {
     prepare_cleanup_review(a)
     x:=a.graph_workspace.x; width:=a.graph_workspace.width; y:=f32(44+EDITOR_TAB_BAR_HEIGHT)
-    bottom:=h-a.bottom_height-24
-    lower:=gfx.Rectangle{x,bottom+ui.SPLITTER_WIDTH,width,max(1,a.bottom_height-ui.SPLITTER_WIDTH)}
+    height:=memory_details_height(a,h)
+    bottom:=h-height-24
+    lower:=gfx.Rectangle{x,bottom+ui.SPLITTER_WIDTH,width,max(1,height-ui.SPLITTER_WIDTH)}
     upper:=gfx.Rectangle{x,y,width,max(1,bottom-y)}
     if !a.cleanup_review.ready {
         memory_overview_progress(a,upper)

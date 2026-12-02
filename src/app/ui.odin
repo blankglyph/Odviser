@@ -1062,8 +1062,11 @@ inspector_panel_rect :: proc(a:^Editor,w,h:f32) -> gfx.Rectangle {
 
 Panel_Divider :: enum { None, Explorer, Inspector, Bottom }
 
+BOTTOM_PANEL_MIN :: 120
+BOTTOM_PANEL_TOP_RESERVE :: 300 // the bottom panel leaves this much of the window above it
+
 panel_dividers :: proc(a:^Editor,w,h:f32) -> [Panel_Divider]ui.Splitter {
-    left,right,bottom:=i32(a.left_width),i32(w-a.right_width),i32(h-a.bottom_height-24)
+    left,right,bottom:=i32(a.left_width),i32(w-a.right_width),i32(h-bottom_panel_height(a,h)-24)
     size :: ui.SPLITTER_WIDTH
     height:=max(0,i32(h)-68)
     return {
@@ -1109,10 +1112,14 @@ splitters :: proc(a:^Editor,w,h:f32) {
         press:=gfx.press_position(.LEFT)
         if ui.scrollbar_at(&a.ui,{i32(press.x),i32(press.y)}) { return }
         a.splitter=panel_splitter_at(a,press,w,h)
+        // Double-clicking the Memory overview's divider restores its default split.
+        if a.splitter==.Bottom && cleanup_tab_active(a) && gfx.mouse_click_count(.LEFT)==2 {
+            a.memory_details_share[a.cleanup_review.page]=0; a.splitter=.None; return
+        }
         switch a.splitter {
         case .Explorer: a.splitter_offset=a.left_width-press.x
         case .Inspector: a.splitter_offset=a.right_width-(w-press.x)
-        case .Bottom: a.splitter_offset=a.bottom_height-(h-24-press.y)
+        case .Bottom: a.splitter_offset=bottom_panel_height(a,h)-(h-24-press.y)
         case .None:
         }
     }
@@ -1121,7 +1128,10 @@ splitters :: proc(a:^Editor,w,h:f32) {
     switch a.splitter {
     case .Explorer: a.left_width=clamp(mouse.x+a.splitter_offset,220,max(220,w-a.right_width-GRAPH_SIDEBAR_MIN_CANVAS))
     case .Inspector: a.right_width=clamp(w-mouse.x+a.splitter_offset,250,max(250,w-a.left_width-GRAPH_SIDEBAR_MIN_CANVAS))
-    case .Bottom: a.bottom_height=clamp(h-24-mouse.y+a.splitter_offset,120,max(120,h-300))
+    case .Bottom:
+        height:=clamp(h-24-mouse.y+a.splitter_offset,BOTTOM_PANEL_MIN,max(BOTTOM_PANEL_MIN,h-BOTTOM_PANEL_TOP_RESERVE))
+        // The Memory overview keeps a share, so the split survives a window resize.
+        if cleanup_tab_active(a) { a.memory_details_share[a.cleanup_review.page]=height/memory_tab_height(h) } else { a.bottom_height=height }
     case .None:
     }
     if gfx.mouse_released(.LEFT) { a.splitter=.None }

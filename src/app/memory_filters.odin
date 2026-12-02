@@ -48,6 +48,7 @@ Memory_List :: struct {
     open:map[struct {mode:Memory_Group,name:string}]bool,
     ready,filtered,restore_scroll,selected_hidden,reveal:bool, count,last_item:int, scroll:i32,
     matched:int, // findings on the matching rows; a row can hold several
+    view_height:i32, // visible list height last frame
     confirmed,traced:bool, // any confirmed row; evidence traces computed
 }
 memory_switch_list :: proc(v:^Cleanup_Review_View,section:Overview_Section) {
@@ -702,6 +703,11 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
     ui.draw_control_text(ctx,fit_text(counter,f32(count_rect.w),ui_font_size(ctx.style.font)),count_rect,.SECONDARY_TEXT,{.ALIGN_CENTER})
     if changed && !list.restore_scroll { list.scroll=0; list.restore_scroll=true; list.reveal=true }
     container:=ui.get_container(ctx,"Filtered memory rows")
+    // Moving the divider keeps the selected row in view.
+    if container.body.h!=list.view_height {
+        if list.view_height>0 && v.item>=0 { list.reveal=true; list.restore_scroll=true }
+        list.view_height=container.body.h
+    }
     if changed || list.last_item!=v.item || list.reveal {
         selected:=-1
         for h,i in list.hits {
