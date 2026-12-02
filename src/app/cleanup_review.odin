@@ -194,6 +194,7 @@ prepare_cleanup_review :: proc(a:^Editor) {
     v.item= -1; v.site_reset= -1
     v.reset= -1
     restore_workspace_memory(a)
+    if v.page==.Resets && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
 }
 cleanup_kind_title :: proc(kind:e.Cleanup_Kind) -> string {
     switch kind {
