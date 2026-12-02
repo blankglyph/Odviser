@@ -136,6 +136,6 @@ branch_inspector :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
     }
     if g.read_only {
         row(ctx,44); ui.text(ctx,"Source branch options are read-only.")
-        if n.source.file!="" { source_location_preview(a,n.source); row(ctx,26); if button(ctx,"Show source file") { open_source(a,n.source) } }
+        _=source_file_button(a,n.source)
     }
 }

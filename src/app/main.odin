@@ -289,23 +289,44 @@ save_editor_on_leave :: proc(a:^Editor) -> string {
     return save_editor_workspace(a)
 }
 open_graph :: proc(a:^Editor,id:e.Id,keep_navigation:=false) { store_view(a); forget_view_selection(a); a.explorer_selected_path=""; a.view_mode=.VisualCode; a.visual_code_selection_unavailable=false; if !keep_navigation { clear(&a.navigation) }; a.viewing=false; a.entry_key=""; a.body_entry_key=""; a.catalog_selected_index=-1; a.source_location={}; a.relation_overview=false; a.relation_focus=""; a.active_graph=id; g:=current_graph(a); if g!=nil { a.scope=g.root_scope }; a.selected=0; clear(&a.selection); a.inspect_id=0 }
-open_source :: proc(a:^Editor,location:e.Source_Location) {
+open_source :: proc(a:^Editor,location:e.Source_Location,show_in_source:=false) {
     started:=profile_navigation_work_start(a)
     defer profile_navigation_work_end(a,.Source_Open,started)
     buffer:=source_buffer_new()
     data,err:=os.read_entire_file(location.file,source_buffer_allocator(buffer)); if err!=nil {
         source_buffer_release(&buffer)
-        if a.view_mode==.Source { set_source_view_content(a,{}) }
+        if a.view_mode==.Source && !show_in_source { set_source_view_content(a,{}) }
         a.status="Cannot read source file"; return
     }
+    location:=location; location.file=strings.clone(location.file)
+    if show_in_source && a.view_mode!=.Source {
+        selection:=own_view_selection(a,current_view_selection(a))
+        remember_mode_view(a); store_view(a); clear_mode_interaction(a)
+        a.view_mode=.Source; a.source_view_selection=selection
+        set_catalog_selected_entry(a,view_selection_entry(a,selection))
+    }
     source_buffer_release(&a.source_text_buffer); a.source_text_buffer=buffer
-    a.source_text=string(data); a.source_location=location; a.source_location.file=strings.clone(location.file); a.source_scroll=max(0,location.line-1); a.source_tab=0
-    if a.view_mode==.Source {
-        if a.visual_code_selection_unavailable && selected_catalog_entry(a)==nil {
-            a.source_view_selection=own_view_selection(a,View_Selection{kind=.Container,path=location.file,container_kind=.File})
+    a.source_text=string(data); a.source_location=location; a.source_scroll=max(0,location.line-1); a.source_tab=0
+    if a.view_mode!=.Source { return }
+    if !show_in_source && a.visual_code_selection_unavailable && selected_catalog_entry(a)==nil {
+        a.source_view_selection=own_view_selection(a,View_Selection{kind=.Container,path=location.file,container_kind=.File})
+    }
+    set_source_view_content(a,source_content_for_location(location.file,a.source_text,location,true))
+    a.source_view_start_line=max(0,location.line-1)
+    if show_in_source {
+        // A recorded token offset applies only while the indexed bytes still match the file.
+        exact:=false
+        if location.column>0 && a.catalog!=nil {
+            for file in a.catalog.files {
+                if file!=nil && same_path(file.fullpath,location.file) {
+                    exact=file.src==a.source_text
+                    break
+                }
+            }
         }
-        set_source_view_content(a,source_content_for_location(location.file,a.source_text,location,true))
-        a.source_view_start_line=max(0,location.line-1)
+        source_reveal_location(a,location,exact)
+        a.source_outline.selected=0
+        set_status(a,"Showing %s:%d",a.source_view_content.title,a.source_view_target_line)
     }
 }
 select_diagnostic :: proc(a:^Editor,d:e.Diagnostic) {

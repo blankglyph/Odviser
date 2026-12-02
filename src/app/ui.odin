@@ -522,6 +522,14 @@ source_location_preview :: proc(a:^Editor,source:e.Source_Location) {
     if marker>=0 { row(ctx,20); ui.label(ctx,fit_text(relative[:marker+1],a.right_width-24,16)); relative=relative[marker+1:] }
     row(ctx,20); ui.label(ctx,fit_text(fmt.tprintf("%s:%d",relative,source.line),a.right_width-24,16))
 }
+source_file_button :: proc(a:^Editor,source:e.Source_Location) -> bool {
+    if source.file=="" { return false }
+    source_location_preview(a,source)
+    row(&a.ui)
+    clicked:=button(&a.ui,"Show source file")
+    if clicked { open_source(a,source,show_in_source=true) }
+    return clicked
+}
 add_catalog_call :: proc(a:^Editor,key:string,pos:e.Vec2) {
     if a.catalog==nil { return }; entry:=e.catalog_entry(a.catalog,key); g:=current_graph(a); if entry==nil || g==nil || g.read_only || !entry.callable { a.status="Select a concrete callable procedure"; return }
     import_path,alias:="",""
@@ -574,7 +582,7 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
     } else if entry.signature!="" { row(ctx,80); ui.text(ctx,short_text(entry.signature,500)) }
     if entry.documentation!="" { row(ctx,65); ui.text(ctx,short_text(entry.documentation,350)) }
     if entry.members!="" { row(ctx,65); ui.text(ctx,fmt.tprintf("Members: %s",short_text(entry.members,350))) }
-    if entry.source.file!="" { source_location_preview(a,entry.source); row(ctx); if button(ctx,"Show source file") { open_source(a,entry.source) } }
+    if source_file_button(a,entry.source) { return }
     if entry.restrictions!="" { row(ctx,35); ui.text(ctx,entry.restrictions) }
     if a.view_mode==.VisualCode && (entry.body!=nil || entry.kind==.Procedure && entry.file in a.catalog.pending_syntax) { row(ctx); if button(ctx,"Open procedure body") { open_declaration(a,entry); return } }
     if a.view_mode==.Relationships && entry.kind!=.Package {
@@ -723,7 +731,7 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
             row(ctx,22); ui.heading(ctx,"Socket types")
             for socket in n.inputs { if socket.kind==.Value { row(ctx,20); ui.label(ctx,fit_text(fmt.tprintf("in %s: %s",socket.name,socket.type_name),a.right_width-24,16)) } }
             for socket in n.outputs { if socket.kind==.Value { row(ctx,20); ui.label(ctx,fit_text(fmt.tprintf("out %s: %s",socket.name,socket.type_name),a.right_width-24,16)) } }
-            if n.source.file!="" { source_location_preview(a,n.source); row(ctx); if button(ctx,"Show source file") { open_source(a,n.source) } }
+            if source_file_button(a,n.source) { return }
             if n.body_scope!=0 {
                 if n.when_condition_scope!=0 {
                     row(ctx); if button(ctx,"Inspect compile-time condition") { enter_body_scope(a,g,n.when_condition_scope); return }

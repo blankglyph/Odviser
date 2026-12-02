@@ -16,6 +16,7 @@ Source_View_Smoke :: struct {
     autoscroll_origin:gfx.Vector2,
     paused_scroll:ui.Vec2,
     call_site_scroll,definition_scroll:ui.Vec2,
+    shown_source:e.Source_Location,
     find_tab:int,
     selected,scope:e.Id,
     authored:e.Id,
@@ -379,7 +380,28 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
     case 558: smoke_key(.F3,false); new_editor_tab(a)
     case 559: switch_editor_tab(a,s.find_tab)
     case 560: select_catalog_container(a,.File,e.join_path(a.root,"other.odin"))
-    case 561: s.done=true
+    case 561:
+        a.source_find.open=false
+        a.preferred_view_mode=.VisualCode
+        for &entry in a.catalog.entries {
+            if entry.kind!=.Procedure || entry.name!="main" || !same_path(entry.source.file,e.join_path(a.root,"main.odin")) { continue }
+            _=begin_catalog_selection(a,.VisualCode,&entry,true)
+            open_procedure_root(a,&entry); s.shown_source=entry.source
+            break
+        }
+        smoke_expect(procedure_root_view(a) && s.shown_source.line>0,"The procedure's Inspector is available before opening its file")
+    case 562,568: source_link_smoke_hover(a,"Show source file",false); smoke_button(.LEFT,true)
+    case 563,565,569: smoke_button(.LEFT,false)
+    case 564: smoke_hover_view_radio(a,.VisualCode); smoke_button(.LEFT,true)
+    case 566:
+        open_body(a,selected_catalog_entry(a))
+        g:=current_graph(a)
+        for &node in g.nodes {
+            if node.kind!=.Call || node.source.line==0 { continue }
+            s.shown_source=node.source; s.selected=node.id; focus_flow_node(a,node.id)
+            break
+        }
+    case 570: s.done=true
     }
 }
 
@@ -654,8 +676,23 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 559: smoke_expect(a.source_find.open && a.source_find.current==11,"Returning to a tab restores its search")
     case 560:
         smoke_expect(a.source_find.current==0 && len(a.source_find.matches)==0 && source_link_smoke_text(a,"0 matches"),"Changing files refreshes matches")
-    case 561:
-        fmt.println("Source view smoke passed, including find-in-file and reopening projects and read-only workspaces.")
+    case 563,569:
+        content:=a.source_view_content
+        smoke_expect(a.view_mode==.Source && content.whole_file && same_path(content.file,s.shown_source.file) &&
+                     a.source_view_target_line==s.shown_source.line,"Show source file opens the full file in Source and highlights the Inspector's line")
+        source_view_smoke_gutter(a,s.shown_source.line)
+        selection:=current_view_selection(a)
+        if frame==563 {
+            smoke_expect(selection.kind==.Declaration && selection.entry_source==s.shown_source && visual_code_view_available(a),"The declaration stays selected when its file opens")
+            smoke_expect(capture_editor(a,e.join_path(a.root,"show-source-file.png")),"Capture the file opened from the Inspector")
+        } else {
+            smoke_expect(selection.kind==.Node && selection.node==s.selected && visual_code_view_available(a),"The source jump keeps the inspected flow node selected")
+        }
+    case 565:
+        smoke_expect(procedure_root_view(a) && selected_catalog_entry(a)!=nil && selected_catalog_entry(a).source==s.shown_source,
+                     "Switching back to Visual Code returns to the inspected procedure")
+    case 570:
+        fmt.println("Source view smoke passed, including Show source file, find-in-file, and reopening workspaces.")
         return true
     }
     return false
