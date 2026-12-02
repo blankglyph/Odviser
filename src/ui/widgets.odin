@@ -108,7 +108,7 @@ text :: proc(c:^Context,s:string) {
     }
     l:=get_layout(c)
     l.next_row=max(l.next_row,y-l.body.y)
-    l.extent.y=max(l.extent.y,l.next_row-c.style.spacing)
+    l.extent.y=max(l.extent.y,y-l.body.y-c.style.spacing)
 }
 button_pressed :: proc(c:^Context,id:Id,r:Rect) -> bool {
     pressed:=pressed_over(c,r)

@@ -42,7 +42,7 @@ Container :: struct {
 }
 Layout :: struct {
     body: Rect,
-    next_row, row_y, x, height: i32,
+    next_row, row_y, x, intrinsic_x, height: i32,
     widths: [16]i32,
     column, columns: int,
     extent: Vec2,
