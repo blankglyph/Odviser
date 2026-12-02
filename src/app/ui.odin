@@ -278,8 +278,12 @@ graph_header :: proc(a:^Editor) {
             current:=source_history_at_current(a)
             back:=ui.action_button(ctx,"Back",current && history.index>0)
             forward:=ui.action_button(ctx,"Forward",current && history.index+1<len(history.entries))
-            if ui.action_button(ctx,"Find",content.available,a.source_find.open) {
-                a.source_find.open=true; a.source_find.focus=true
+            find_options:=ui.Options{.ALIGN_CENTER}
+            if !content.available { find_options+={.NO_INTERACT} }
+            if a.source_find.open { find_options+={.PRIMARY} }
+            if .SUBMIT in ui.button(ctx,"Find",opt=find_options) {
+                a.source_find.open=!a.source_find.open
+                a.source_find.focus=a.source_find.open
             }
             if content.available {
                 relative,ok:=e.relative_path(a.root,content.file,context.temp_allocator); if !ok { relative=content.file }

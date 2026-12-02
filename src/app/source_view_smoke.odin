@@ -46,6 +46,15 @@ source_find_smoke_hover :: proc(a:^Editor,icon:ui.Icon) {
     smoke_expect(false,fmt.tprintf("Find control %v is visible",icon))
 }
 
+source_find_smoke_highlighted :: proc(a:^Editor) -> bool {
+    for command in a.ui.commands {
+        if label,ok:=command.variant.(ui.Command_Text); ok && label.str=="Find" {
+            return label.color==a.ui.style.colors[.ON_ACCENT]
+        }
+    }
+    return false
+}
+
 source_link_smoke_text :: proc(a:^Editor,label:string) -> bool {
     for command in a.ui.commands {
         if text,ok:=command.variant.(ui.Command_Text); ok && text.str==label { return true }
@@ -359,15 +368,18 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
     case 544: smoke_key(.LSHIFT,true); smoke_key(.RETURN,true)
     case 545: smoke_key(.RETURN,false); smoke_key(.LSHIFT,false)
     case 546: source_find_smoke_hover(a,.ARROW_UP); smoke_button(.LEFT,true)
-    case 547,549,551: smoke_button(.LEFT,false)
+    case 547,549: smoke_button(.LEFT,false)
     case 548: source_find_smoke_hover(a,.CLOSE); smoke_button(.LEFT,true)
-    case 550: source_link_smoke_hover(a,"Find",false); smoke_button(.LEFT,true)
-    case 552: smoke_key(.ESCAPE,true)
-    case 553: smoke_key(.ESCAPE,false); smoke_key(.F3,true)
-    case 554: smoke_key(.F3,false); new_editor_tab(a)
-    case 555: switch_editor_tab(a,s.find_tab)
-    case 556: select_catalog_container(a,.File,e.join_path(a.root,"other.odin"))
-    case 557: s.done=true
+    case 550,552,554: source_link_smoke_hover(a,"Find",false); smoke_button(.LEFT,true)
+    case 551,553,555:
+        smoke_button(.LEFT,false)
+        smoke_mouse({a.graph_workspace.x+8,a.graph_workspace.y+110})
+    case 556: smoke_key(.ESCAPE,true)
+    case 557: smoke_key(.ESCAPE,false); smoke_key(.F3,true)
+    case 558: smoke_key(.F3,false); new_editor_tab(a)
+    case 559: switch_editor_tab(a,s.find_tab)
+    case 560: select_catalog_container(a,.File,e.join_path(a.root,"other.odin"))
+    case 561: s.done=true
     }
 }
 
@@ -629,14 +641,20 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 544: smoke_expect(a.source_find.current==11 && a.ui.focus_id!=0,"Shift+Enter cycles backward")
     case 546: smoke_expect(a.source_find.current==10,"The previous-match arrow cycles backward")
     case 548: smoke_expect(!a.source_find.open,"The close button hides Find")
-    case 551: smoke_expect(a.source_find.open && a.ui.focus_id!=0,"The header Find button opens and focuses the field")
-    case 552: smoke_expect(!a.source_find.open && a.ui.focus_id==0,"Escape closes Find and releases keyboard focus")
-    case 553: smoke_expect(a.source_find.open && a.source_find.current==11,"F3 resumes the previous search")
-    case 554: smoke_expect(!a.source_find.open && a.source_find.query.length==0,"A new tab has its own Find state")
-    case 555: smoke_expect(a.source_find.open && a.source_find.current==11,"Returning to a tab restores its search")
-    case 556:
+    case 551,555:
+        smoke_expect(a.source_find.open && a.ui.focus_id!=0,"The header Find button opens and focuses the field")
+        smoke_expect(source_find_smoke_highlighted(a) && source_link_smoke_text(a,"10 / 11"),"Find stays highlighted and keeps the search when open")
+    case 553:
+        cnt:=ui.get_container(&a.ui,"Source view")
+        smoke_expect(!a.source_find.open && !source_find_smoke_highlighted(a) && a.ui.focus_id==0 &&
+                     cnt.rect.y==i32(a.graph_workspace.y),"Clicking Find again clears the highlight and retracts the bar")
+    case 556: smoke_expect(!a.source_find.open && a.ui.focus_id==0,"Escape closes Find and releases keyboard focus")
+    case 557: smoke_expect(a.source_find.open && a.source_find.current==11,"F3 resumes the previous search")
+    case 558: smoke_expect(!a.source_find.open && a.source_find.query.length==0,"A new tab has its own Find state")
+    case 559: smoke_expect(a.source_find.open && a.source_find.current==11,"Returning to a tab restores its search")
+    case 560:
         smoke_expect(a.source_find.current==0 && len(a.source_find.matches)==0 && source_link_smoke_text(a,"0 matches"),"Changing files refreshes matches")
-    case 557:
+    case 561:
         fmt.println("Source view smoke passed, including find-in-file and reopening projects and read-only workspaces.")
         return true
     }
