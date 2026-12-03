@@ -21,7 +21,7 @@ Source_Outline :: struct {
     symbols:[dynamic]Source_Outline_Symbol,
     error:string,
     selected:int, // One-based row identity; zero means no jump yet.
-    reset_scroll,excluded:bool,
+    reset_scroll,excluded,file_caption:bool,
 }
 
 // Parse the displayed file, independently of Explorer filters and the catalog's
@@ -73,7 +73,7 @@ destroy_source_outline :: proc(outline:^Source_Outline) {
 source_outline_rebuild :: proc(a:^Editor) {
     outline:=&a.source_outline
     if outline.initialized { mem.dynamic_arena_free_all(&outline.arena) }
-    outline.symbols=nil; outline.error=""; outline.selected=0; outline.reset_scroll=true
+    outline.symbols=nil; outline.error=""; outline.selected=0; outline.reset_scroll=true; outline.file_caption=false
     outline.excluded=editor_source_exclusion(a,a.source_view_content.file)!=.None
     if outline.excluded { outline.error="This file is excluded from analysis."; return }
     if !a.source_view_content.available || !a.source_view_content.whole_file { return }
@@ -101,6 +101,7 @@ source_outline_jump :: proc(a:^Editor,index:int) {
     // Retain the full file and its selection identity. This is navigation
     // within Source, so selecting a symbol must not open a declaration fragment.
     a.source_outline.selected=index+1
+    a.source_outline.file_caption=false
     source_memory_focus(a,symbol.source.offset)
     a.source_view_target_line=source_line_at_offset(a.source_view_content.text,symbol.source.offset)
     a.source_view_start_line=max(0,a.source_view_target_line-a.source_view_content.first_line-3)
@@ -108,7 +109,7 @@ source_outline_jump :: proc(a:^Editor,index:int) {
     set_status(a,"Source: %s / line %d",symbol.name,a.source_view_target_line)
 }
 
-source_outline_find :: proc(symbols:[]Source_Outline_Symbol,name:string) -> int {
-    for symbol,index in symbols { if symbol.name==name { return index } }
+source_outline_find :: proc(symbols:[]Source_Outline_Symbol,name:string,line:=0) -> int {
+    for symbol,index in symbols { if symbol.name==name && (line<=0 || symbol.source.line==line) { return index } }
     return -1
 }

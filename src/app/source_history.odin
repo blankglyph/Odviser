@@ -18,6 +18,7 @@ Source_Position :: struct {
     selection:View_Selection,
     scroll:ui.Vec2,
     target_line,outline_symbol:int,
+    outline_file_caption:bool,
     source_location:e.Source_Location,
     source_text:string,
     visual_code_unavailable:bool,
@@ -58,6 +59,7 @@ source_history_record :: proc(a:^Editor,scroll:ui.Vec2) {
     position:=Source_Position{
         document=a.source_document,selection=a.source_view_selection,scroll=scroll,
         target_line=a.source_view_target_line,outline_symbol=a.source_outline.selected,
+        outline_file_caption=a.source_outline.file_caption,
         source_location=a.source_location,source_text=a.source_text,
         visual_code_unavailable=a.visual_code_selection_unavailable,
         document_buffer=source_buffer_retain(a.source_document_buffer),
@@ -105,6 +107,7 @@ source_history_move :: proc(a:^Editor,step:int) {
     source_buffer_assign(&a.source_text_buffer,p.text_buffer)
     a.source_scroll=max(0,p.source_location.line-1)
     a.source_outline.selected=p.outline_symbol
+    a.source_outline.file_caption=p.outline_file_caption
     a.source_view_target_line=p.target_line
     a.source_view_reset_scroll=false; a.source_view_reveal_offset=0
     if a.ui.autoscroll.target==cnt { a.ui.autoscroll={} }

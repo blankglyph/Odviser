@@ -65,6 +65,7 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     a.preferred_view_mode=.Source
     // A full-file source jump can keep the procedure as its navigation context.
     select_catalog_container(a,.File,file,main)
+    source_follow_definition(a,source_entry_definition(main,a.catalog))
     a.definition_links_enabled=false
     a.source_side_tab=.Inspector
     a.source_view_target_line=4
@@ -146,6 +147,8 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     testing.expect(t,title=="main.odin" && active_is_file && active_icon==.File,
                    "Activating the Source tab keeps the same file icon")
     testing.expect(t,b.source_view_target_line==4 && !b.definition_links_enabled && b.source_side_tab==.Inspector)
+    testing.expect(t,b.source_outline.file_caption && b.source_outline.selected>0,
+                   "The reopened definition jump keeps its outline selection and file caption")
     testing.expect(t,ui.get_container(&b.ui,"Source view").scroll=={120,22})
     switch_editor_tab(b,1)
     testing.expect(t,relation_view(b) && b.relation_focus==main.key && active_relationship_filters(b)==first_filters && b.group_by_file && b.relation_depth==3)
@@ -234,4 +237,33 @@ window_placement_save_and_load :: proc(t:^testing.T) {
         actual,ok:=load_window_placement(home).?
         testing.expect(t,ok && actual==expected)
     }
+}
+
+@test
+workspace_restores_legacy_definition_tab_icon :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/memory_call_fates",ready=false); defer path_test_close(a)
+    defer { release_source_state(a); destroy_source_outline(&a.source_outline); mem.dynamic_arena_destroy(&a.session_arena) }
+    mem.dynamic_arena_init(&a.session_arena)
+    entry:=e.unique_active_catalog_entry(a.catalog,e.cat(a.catalog.root,"::two_callers"))
+    if !testing.expect(t,entry!=nil) { return }
+
+    source:=entry.source
+    saved:=[2]Workspace_Tab_State{
+        {title=entry.name,mode=.Source,source_file=source.file,source_whole_file=true,
+            source_target=source.line,source_location=source,outline_symbol=entry.name,
+            selection={kind=.Container,container_kind=.File,path=source.file}},
+        {title="Memory overview",mode=.Source,map_kind=.MemoryOverview},
+    }
+    state:=Workspace_State{version=WORKSPACE_STATE_VERSION,active_tab=1,tabs=saved[:]}
+    a.workspace_to_restore=&state
+    if !testing.expect(t,restore_editor_workspace(a)) { return }
+    actual,is_declaration:=a.tabs.items[0].symbol.(e.Catalog_Kind)
+    testing.expect(t,is_declaration && actual==.Procedure,"The legacy procedure icon appears before opening its tab")
+    switch_editor_tab(a,0)
+    title,symbol:=editor_tab_caption(a)
+    active,active_is_declaration:=symbol.(e.Catalog_Kind)
+    testing.expect(t,a.source_view_content.whole_file && title==entry.name && active_is_declaration && active==.Procedure)
 }
