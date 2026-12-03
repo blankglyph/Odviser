@@ -7,6 +7,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:slice"
 import "core:strings"
+import gfx "../desktop"
 import e "../engine"
 import ui "../ui"
 
@@ -109,8 +110,19 @@ choose_project_directory :: proc(a:^Editor) {
         a.ui.mouse_down_bits={}; a.ui.key_down_bits={}; ui.set_focus(&a.ui,0)
         if err!="" { a.status=err; return }
         if path!="" { _=open_project_directory(a,path) }
+    } else when ODIN_OS==.Linux {
+        if err:=gfx.start_folder_picker(a.root,"Open project"); err!="" { set_status(a,"Cannot open the folder picker: %s",err) }
     } else {
         browse_project_folder(a,a.root); a.popup=.ProjectFolder
+    }
+}
+
+when ODIN_OS==.Linux {
+    service_project_folder_picker :: proc(a:^Editor) {
+        path,err,ready:=gfx.take_folder_picker_result()
+        if !ready { return }
+        if err!="" { set_status(a,"Cannot open the folder picker: %s",err); return }
+        if path!="" { _=open_project_directory(a,path) }
     }
 }
 

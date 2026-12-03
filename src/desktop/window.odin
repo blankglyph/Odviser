@@ -91,6 +91,7 @@ open_window :: proc(width,height:i32,title:cstring,capture_frames:bool,remembere
     return true
 }
 close_window :: proc() {
+    when ODIN_OS==.Linux { close_folder_picker() }
     destroy_fonts()
     for cursor in state.cursor { if cursor!=nil { sdl.DestroyCursor(cursor) } }
     strings.builder_destroy(&state.typed)

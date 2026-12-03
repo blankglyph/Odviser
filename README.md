@@ -54,7 +54,7 @@ Linux and macOS need a display and the SDL3 and SDL3_ttf libraries matching the 
 
 On Linux x64, `sh build.sh --package --test` creates `build/Odviser-linux-x64.tar.gz` with the shared SDL3 and SDL3_ttf libraries used by the build. Extract it to a writable folder and run `./Odviser` from the extracted folder. The bundled demo opens without an Odin installation.
 
-Choose **File → Open source…** or press **Ctrl+O** to browse an existing source tree. Windows uses the native folder dialog. Linux and macOS use an in-app folder browser with parent and home navigation. You can also pass a directory on the command line.
+Choose **File → Open project…** or press **Ctrl+O** to browse an existing source tree. Windows uses the native folder dialog. On Linux, SDL uses the desktop's XDG file chooser portal or Zenity. macOS uses an in-app folder browser with parent and home navigation. You can also pass a directory on the command line.
 
 ## Authoring reference
 

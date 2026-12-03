@@ -704,6 +704,7 @@ main :: proc() {
         if profile_end(a) { break }
         if a.interaction_smoke { smoke_verify_project_open_input(a,frames-1) }
         if recent,ok:=a.pending_recent.?; ok { a.pending_recent=nil; _=open_project_directory(a,recent.root,&recent) }
+        when ODIN_OS==.Linux { service_project_folder_picker(a) }
         if a.open_project_requested { a.open_project_requested=false; choose_project_directory(a) }
         if a.interaction_smoke && smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
         if a.operator_smoke && operator_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
