@@ -445,7 +445,7 @@ generate_project :: proc(a:^Editor,write:bool) -> bool {
     mem.dynamic_arena_free_all(&a.generated_arena); previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.generated_arena)
     a.files,a.diagnostics=e.generate(&a.project,a.root); context.allocator=previous
     if len(a.diagnostics)>0 { a.status="Graph validation failed; select a diagnostic below"; a.source_tab=1; return false }
-    if write { store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}; err:=e.write_generated(a.root,&a.project,a.files[:]); if err!="" { a.status=err; return false }; a.dirty=false }
+    if write { store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}; err:=e.write_generated(a.root,&a.project,a.files[:],local_root=a.local_root); if err!="" { a.status=err; return false }; a.dirty=false }
     a.status="Generated ordinary Odin and source mappings"; a.source_tab=0; return true
 }
 start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
@@ -458,10 +458,10 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
 }
 inspect_project_catalog :: proc(local,folder:string) -> (catalog:e.Catalog,err:string) {
     if !os.is_directory(folder) { return {},fmt.aprintf("Folder not found: %s",folder) }
-    p,load_err:=e.load_project(folder); if load_err!="" { p=e.new_project() }
+    workspace:=exploration_workspace_for_source(local,folder)
+    p,load_err:=e.load_project(workspace); if load_err!="" { p=e.new_project() }
     root:=source_for_project_folder(local,folder,&p)
     if !os.is_directory(root) { return {},fmt.aprintf("Folder not found: %s",root) }
-    workspace:=folder
     e.set_default_odin_root(&p.config)
     // Inspection is read-only, including when the cache is missing or stale.
     p.config.exclusions,err=read_analysis_scope(local,analysis_scope_path(local,root,workspace),p.config.exclusions)
@@ -474,31 +474,31 @@ cli :: proc(args:[]string) -> bool {
     if len(args)<2 { return false }
     command:=args[1]
     if command=="--help" {
-        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE [--workspace LOCAL_DIR]  Save exploration layouts and source catalogs in SOURCE/.odviser by default\n  --demo DIR       Create an example project (never replaces an existing project)\n  --variable-declarations-demo DIR  Create nodes and generated source for the Variable Declarations demo\n  --literals-demo DIR  Create nodes and generated source for the Literals demo\n  --generate DIR   Validate and write authored graphs as Odin\n  --check DIR      Generate and check with the configured compiler\n  --run DIR        Generate, build and run\n  --index DIR      Print the source catalog as tab-separated text\nExternal project folders automatically open read-only. Authoring output stays inside Odviser.")
+        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE [--workspace LOCAL_DIR]  Browse source in read-only mode\n  --demo DIR       Create an editable example project in a writable folder\n  --variable-declarations-demo DIR  Create nodes and generated source for the Variable Declarations demo\n  --literals-demo DIR  Create nodes and generated source for the Literals demo\n  --generate DIR   Validate and write authored graphs as Odin\n  --check DIR      Generate and check with the configured compiler\n  --run DIR        Generate, build and run\n  --index DIR      Print the source catalog as tab-separated text\nBundled examples, demos, and external project folders open read-only. Bundled exploration data is saved under build.")
         return true
     }
     if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index") { return false }
     if len(args)<3 { fmt.eprintln("Project directory required"); os.exit(2) }
-    root:=e.absolute_path(args[2])
+    root:=e.absolute_path(args[2]); local_root:=odviser_home()
     if command=="--index" {
-        catalog,err:=inspect_project_catalog(odviser_home(),root)
+        catalog,err:=inspect_project_catalog(local_root,root)
         if err!="" { fmt.eprintln(err); os.exit(1) }
         for entry in catalog.entries { fmt.printf("%v\t%s\t%s\n",entry.kind,entry.package_name,entry.name) }
         fmt.printf("%d declarations, %d files, %d relationships\n",len(catalog.entries),catalog.file_count,len(catalog.relations))
         return true
     }
-    if err:=e.validate_local_output(odviser_home(),root); err!="" { fmt.eprintln(err); os.exit(2) }
+    if err:=e.validate_local_output(local_root,root); err!="" { fmt.eprintln(err); os.exit(2) }
     p:=e.new_project()
     if command=="--demo" { err:=e.create_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created example project:",root); return true }
     if command=="--variable-declarations-demo" { err:=e.create_variable_declaration_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created Variable Declarations demo:",root); return true }
     if command=="--literals-demo" { err:=e.create_literals_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created Literals demo:",root); return true }
-    loaded,err:=load_authored_project(odviser_home(),root); if err!="" { fmt.eprintln(err); os.exit(1) }; p=loaded
+    loaded,err:=e.load_project(root); if err!="" { fmt.eprintln(err); os.exit(1) }; p=loaded
     if p.exploration_source!="" { fmt.eprintln("Read-only exploration workspace: generation, check, build, and run are disabled"); os.exit(2) }
     e.set_default_odin_root(&p.config)
-    if command!="--generate" { if err:=validate_compiler_workspace(odviser_home(),root,p.config); err!="" { fmt.eprintln(err); os.exit(2) } }
+    if command!="--generate" { if err:=validate_compiler_workspace(local_root,root,p.config); err!="" { fmt.eprintln(err); os.exit(2) } }
     files,diagnostics:=e.generate(&p,root)
     if len(diagnostics)>0 { for d in diagnostics { fmt.eprintln(d.message) }; os.exit(1) }
-    if write_error:=e.write_generated(root,&p,files[:]); write_error!="" { fmt.eprintln(write_error); os.exit(1) }
+    if write_error:=e.write_generated(root,&p,files[:],local_root=local_root); write_error!="" { fmt.eprintln(write_error); os.exit(1) }
     if command=="--generate" { fmt.println("Generated",len(files),"file(s)"); return true }
     maps:[dynamic]e.Source_Map; for file in files { append(&maps,..file.mappings[:]) }; kind:=e.Job_Kind.Check; if command=="--run" { kind=.Build }
     job:=e.start_job(kind,root,p.config,maps[:],command=="--run"); thread.join(job.worker); fmt.print(strings.to_string(job.output)); code:=job.exit_code; e.destroy_job(job)

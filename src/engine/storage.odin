@@ -22,6 +22,10 @@ path_is_within :: proc(root,path:string) -> bool {
     when ODIN_OS==.Windows { a=strings.to_lower(a,context.temp_allocator); b=strings.to_lower(b,context.temp_allocator) }
     return a==b || strings.has_prefix(b,cat(strings.trim_right(a,"/"),"/"))
 }
+is_bundled_source :: proc(local_root, path: string) -> bool {
+    return path_is_within(join_path(local_root, "examples"), path) ||
+           path_is_within(join_path(local_root, "demos"), path)
+}
 validate_plain_path :: proc(path:string) -> string {
     current:=absolute_path(path)
     for {
@@ -34,10 +38,14 @@ validate_plain_path :: proc(path:string) -> string {
 }
 validate_local_output :: proc(local_root,path:string) -> string {
     if !path_is_within(local_root,path) { return "Saved files must stay inside Odviser" }
+    if is_bundled_source(local_root, path) { return "Bundled examples and demos are read-only" }
     return validate_plain_path(path)
 }
 validate_exploration_workspace :: proc(local_root,source_root,workspace_root:string) -> string {
     if err:=validate_plain_path(source_root); err!="" { return err }
+    if is_bundled_source(local_root, workspace_root) {
+        return "Choose a detached workspace under Odviser/build for bundled examples and demos"
+    }
     if !same_path(source_root,workspace_root) {
         if !path_is_within(join_path(local_root,"build"),workspace_root) { return "Choose a detached workspace under Odviser/build" }
         if path_is_within(source_root,workspace_root) || path_is_within(workspace_root,source_root) { return "A detached workspace must be separate from the source tree" }
@@ -136,12 +144,18 @@ load_project_file :: proc(path:string) -> (p:Project,err:string) {
     restore_literal_bytes(&p)
     if !normalize_project(&p) { return p,"Unsupported project version; source and project were left intact" }; return
 }
-write_generated :: proc(root:string,p:^Project,files:[]Generated_File) -> string {
+write_generated :: proc(root:string,p:^Project,files:[]Generated_File,local_root:="") -> string {
     if p.exploration_source!="" { return "Generation is disabled for read-only exploration workspaces" }
+    if local_root != "" {
+        if err := validate_local_output(local_root, project_path(root)); err != "" { return err }
+    }
     // Preflight every output before writing any file.
     for file in files {
         relative,inside:=relative_path(root,file.path); if !inside || relative==".." || strings.has_prefix(relative,"../") { return "Generated output must stay inside the project directory" }
-        for path in ([]string{file.path,cat(file.path,".tmp"),cat(file.path,".map.json")}) { if err:=validate_plain_path(path); err!="" { return err } }
+        for path in ([]string{file.path,cat(file.path,".tmp"),cat(file.path,".map.json")}) {
+            err := validate_local_output(local_root, path) if local_root != "" else validate_plain_path(path)
+            if err != "" { return err }
+        }
         if os.exists(file.path) {
             data,e:=os.read_entire_file(file.path,context.allocator); if e!=nil { return "Cannot read existing generated file" }
             known,tracked:=false,false; for record in p.generated { if record.path==file.path || record.path==relative { tracked=true; known=hash.fnv64a(data)==record.content_hash; break } }

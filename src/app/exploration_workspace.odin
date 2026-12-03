@@ -29,6 +29,18 @@ hashed_workspace :: proc(base,source:string) -> string {
     when ODIN_OS==.Windows { key=strings.to_lower(key,context.temp_allocator) }
     return e.join_path(base,fmt.aprintf("%s-%x",filepath.base(source),hash.fnv64a(transmute([]u8)key)))
 }
+
+requires_exploration :: proc(local_root, source: string) -> bool {
+    return !e.path_is_within(local_root, source) || e.is_bundled_source(local_root, source)
+}
+
+exploration_workspace_for_source :: proc(local_root, source: string, requested := "") -> string {
+    if requested != "" && !same_path(source, requested) { return requested }
+    if e.is_bundled_source(local_root, source) {
+        return hashed_workspace(e.join_path(local_root, "build", "bundled-exploration"), source)
+    }
+    return source
+}
 // A detached layout under Odviser/build serves as a shortcut to its saved
 // owner. A source folder can carry its own or a copied exploration layout.
 source_for_project_folder :: proc(local_root,folder:string,p:^e.Project) -> string {
@@ -110,41 +122,18 @@ validate_screenshot :: proc(a:^Editor) -> string {
     if err:=os.make_directory_all(filepath.dir(path)); err!=nil && !os.is_directory(filepath.dir(path)) { return fmt.aprintf("Cannot create screenshot directory: %v",err) }
     return ""
 }
-load_authored_project :: proc(local_root,root:string) -> (e.Project,string) {
-    if !same_path(root,e.join_path(local_root,"examples","demo")) || !os.is_directory(root) {
-        return e.load_project(root)
-    }
-    if _,err:=os.lstat(e.project_path(root),context.temp_allocator); err!=.Not_Exist { return e.load_project(root) }
-
-    p:=e.demo_project()
-    // The bundled source is already generated. Only recognize the demo's
-    // expected output so manual source edits still trigger a conflict.
-    files,_:=e.generate(&p,root)
-    for file in files {
-        relative,inside:=e.relative_path(root,file.path)
-        if !inside { continue }
-        content_hash:=hash.fnv64a(transmute([]u8)file.content)
-        if current,err:=os.read_entire_file(file.path,context.temp_allocator); err==nil {
-            normalized,_:=strings.replace_all(string(current),"\r\n","\n",context.temp_allocator)
-            if normalized==file.content { content_hash=hash.fnv64a(current) }
-        }
-        append(&p.generated,e.Generated_Record{relative,content_hash})
-    }
-    return p,""
-}
-
 prepare_editor_project :: proc(a:^Editor) -> string {
     // A saved exploration workspace is also a safe launch target. Recover its
     // source path before indexing, and never treat it as an authored project.
     if !os.is_directory(a.root) { return fmt.aprintf("Folder not found: %s",a.root) }
-    if !e.path_is_within(a.local_root,a.root) { a.explore_only=true }
+    if requires_exploration(a.local_root, a.root) { a.explore_only=true }
     p:e.Project; err:string
-    if !a.explore_only { p,err=load_authored_project(a.local_root,a.root) }
+    if !a.explore_only { p,err=e.load_project(a.root) }
     if err=="" && p.exploration_source!="" {
         a.workspace_root=a.root; a.root=source_for_project_folder(a.local_root,a.workspace_root,&p); a.explore_only=true
     }
     if a.explore_only {
-        if a.workspace_root=="" { a.workspace_root=a.root }
+        a.workspace_root=exploration_workspace_for_source(a.local_root, a.root, a.workspace_root)
         p,err=load_exploration_workspace(a,a.root,a.workspace_root)
         if err!="" { return err }
         a.project=p; a.status=fmt.aprintf("Exploring source. Metadata folder: %s",e.metadata_dir(a.workspace_root))
