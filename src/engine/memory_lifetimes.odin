@@ -634,7 +634,7 @@ memory_lane_catalog :: proc(root:string,files:[]^ast.File,base:^Catalog=nil,proj
     c:=new(Catalog); c.root=canonical_path(root)
     config:=Config{}
     if project_config!=nil { config=project_config^ }
-    if config.odin_root=="" { config.odin_root=ODIN_ROOT }
+    if config.odin_root=="" { config.odin_root=default_odin_root(config.compiler) }
     c.build_target=config.target; c.build_defines=config.defines[:]
     state:=Index_State{catalog=c,config=&config}
     packages:=make(map[string]Catalog_Package_Files)

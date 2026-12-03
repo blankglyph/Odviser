@@ -93,7 +93,7 @@ open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Pr
     a.explorer_selected_path=""; a.explorer_context_path=""; a.explorer_reveal_path=""; a.explorer_error=""
     text_set(&a.query,""); text_set(&a.filter_package,""); text_set(&a.filter_tag,"")
     a.hidden_catalog_kinds={}; a.favorite_only=false; a.show_inactive=false
-    if !os.is_directory(a.project.config.odin_root) { a.project.config.odin_root=ODIN_ROOT }
+    e.set_default_odin_root(&a.project.config)
     if p.workspace.left_width>0 {
         a.left_width=p.workspace.left_width; a.right_width=p.workspace.right_width; a.bottom_height=p.workspace.bottom_height
     }
