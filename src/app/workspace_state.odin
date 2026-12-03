@@ -27,6 +27,8 @@ Workspace_Tab_State :: struct {
     source_location:e.Source_Location,
     source_target,source_pane,source_line:int,
     outline_symbol:string,
+    outline_symbol_kind:Maybe(e.Catalog_Kind),
+    outline_file_caption:bool,
     source_side:Source_Side_Tab,
     source_scroll,outline_scroll:ui.Vec2,
 }
@@ -124,8 +126,10 @@ save_editor_workspace :: proc(a:^Editor) -> string {
             if tab.has_graph { graph=tab.location }
         }
         outline_symbol:=""
+        outline_kind:Maybe(e.Catalog_Kind)
         if selected:=page.source_outline.selected; selected>0 && selected<=len(page.source_outline.symbols) {
-            outline_symbol=page.source_outline.symbols[selected-1].name
+            symbol:=&page.source_outline.symbols[selected-1]
+            outline_symbol=symbol.name; outline_kind=symbol.catalog_kind
         }
         state.tabs[i]={
             title=title,mode=page.view_mode,preferred_mode=page.preferred_view_mode,map_kind=tab.map_kind,
@@ -134,6 +138,7 @@ save_editor_workspace :: proc(a:^Editor) -> string {
             visual_code_unavailable=page.visual_code_selection_unavailable,definition_links=page.definition_links_enabled,
             source_file=page.source_view_content.file,source_whole_file=page.source_view_content.whole_file,
             source_location=page.source_location,source_target=page.source_view_target_line,outline_symbol=outline_symbol,
+            outline_symbol_kind=outline_kind,outline_file_caption=page.source_outline.file_caption,
             source_pane=page.source_tab,source_line=page.source_scroll,source_side=page.source_side_tab,
             source_scroll=scroll,outline_scroll=outline,
         }
@@ -204,12 +209,9 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
         case .Packages: tab.map_kind=.Packages; tab.symbol=Catalog_Tree_Kind.Directory
         case .MemoryOverview: tab.map_kind=.MemoryOverview; tab.symbol=ui.Icon.MEMORY
         case:
-            // File jumps can retain a declaration for navigation while the tab represents the full file.
-            outline_tab:=saved.outline_symbol!="" && saved.source_target>0
-            file_tab:=saved.mode==.Source && saved.source_whole_file && !outline_tab
-            if !file_tab {
-                if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
-            }
+            if saved.mode==.Source && saved.source_whole_file {
+                if kind,ok:=workspace_outline_icon(a,&saved).?; ok { tab.symbol=kind }
+            } else if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
         }
         append(&a.tabs.items,tab)
     }
@@ -240,6 +242,25 @@ parked_workspace_selection :: proc(a:^Editor,page:^Editor_Tab_Content) -> View_S
 workspace_tab_entry :: proc(a:^Editor,selection:View_Selection) -> ^e.Catalog_Entry {
     if entry:=view_selection_entry(a,selection); entry!=nil { return entry }
     if a.catalog!=nil && selection.entry_key!="" { return e.unique_active_catalog_entry(a.catalog,selection.entry_key) }
+    return nil
+}
+
+workspace_outline_icon :: proc(a:^Editor,saved:^Workspace_Tab_State) -> Maybe(e.Catalog_Kind) {
+    if saved.outline_file_caption || saved.outline_symbol=="" || saved.source_target<=0 { return nil }
+    if saved.outline_symbol_kind!=nil { return saved.outline_symbol_kind }
+
+    // An older workspace stores the symbol's name and line, even when the
+    // Explorer selection is just its file. Resolve that bookmark directly.
+    if a.catalog!=nil {
+        for entry in a.catalog.entries {
+            if entry.name==saved.outline_symbol && entry.source.line==saved.source_target &&
+               same_path(entry.source.file,saved.source_file) { return entry.kind }
+        }
+    }
+    // Older member bookmarks do not necessarily have their own catalog entry.
+    content:=source_content_for_file(saved.source_file)
+    symbols,_:=source_outline_symbols(content,context.temp_allocator)
+    if at:=source_outline_find(symbols[:],saved.outline_symbol,saved.source_target); at>=0 { return symbols[at].catalog_kind }
     return nil
 }
 
@@ -282,13 +303,10 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
                 open_source(a,location)
             }
             a.source_view_target_line=clamp(saved.source_target,0,a.source_view_content.last_line)
-            if saved.outline_symbol!="" {
-                for symbol,i in a.source_outline.symbols {
-                    if symbol.name!=saved.outline_symbol || symbol.source.line!=a.source_view_target_line { continue }
-                    a.source_outline.selected=i+1
-                    break
-                }
+            if saved.outline_symbol!="" && a.source_view_target_line>0 {
+                a.source_outline.selected=source_outline_find(a.source_outline.symbols[:],saved.outline_symbol,a.source_view_target_line)+1
             }
+            a.source_outline.file_caption=saved.outline_file_caption
             a.source_view_reset_scroll=false
             a.source_outline.reset_scroll=false
         }

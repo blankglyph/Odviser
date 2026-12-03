@@ -125,7 +125,7 @@ editor_tab_caption :: proc(a:^Editor) -> (string,Editor_Tab_Symbol) {
     if cleanup_tab_active(a) { return "Memory overview",ui.Icon.MEMORY }
     if a.view_mode==.Source {
         content:=&a.source_view_content
-        if a.source_outline.selected>0 && a.source_outline.selected<=len(a.source_outline.symbols) && a.source_view_target_line>0 {
+        if !a.source_outline.file_caption && a.source_outline.selected>0 && a.source_outline.selected<=len(a.source_outline.symbols) && a.source_view_target_line>0 {
             symbol:=&a.source_outline.symbols[a.source_outline.selected-1]
             return symbol.name,symbol.catalog_kind
         }

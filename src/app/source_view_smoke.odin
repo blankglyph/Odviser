@@ -633,6 +633,9 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 431,435:
         content:=a.source_view_content
         smoke_expect(content.whole_file && same_path(content.file,e.join_path(a.root,"defs","provider.odin")) && a.source_view_target_line==4,"Following the link opens the original file and highlights the definition")
+        title,symbol:=editor_tab_caption(a)
+        file,is_file:=symbol.(Catalog_Tree_Kind)
+        smoke_expect(title=="provider.odin" && is_file && file==.File,"A definition link uses a file tab caption and icon")
         if frame==431 { smoke_expect(a.definition_links_enabled,"Definition links stays enabled across files"); break }
         smoke_expect(!a.definition_links_enabled,"Unchecking Definition links retains the navigation destination")
     case 440,449:
@@ -646,7 +649,8 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 461,470:
         smoke_expect(a.source_view_target_line==4 && a.source_location.column>1,"A same-file parameter link has its own history position")
     case 465:
-        smoke_expect(a.source_view_target_line==2 && a.source_outline.selected>0,"Back from a same-file parameter restores the field highlight")
+        smoke_expect(a.source_view_target_line==2 && a.source_outline.selected>0 && a.source_outline.file_caption,
+                     "Back restores the field highlight and its file workspace caption")
     case 474:
         smoke_expect(!a.show_inactive && !a.source_links.hovered && a.source_view_content.title=="browse_capture","A hidden Linux-only symbol stays inert in the open Windows-target source")
         smoke_expect(source_link_smoke_text(a,"Filters") && !source_link_smoke_text(a,"All kinds") && source_link_smoke_text(a,"Search name or package"),"Explorer starts with Filters collapsed and search visible")

@@ -25,13 +25,13 @@ editor_tab_smoke_input :: proc(a:^Editor,phase:int) {
         found:=false
         glyph:=ui.Rect{}
         for cmd in a.ui.commands {
-            if icon,ok:=cmd.variant.(ui.Command_Icon); ok && icon.id==.PROCEDURE && ui.contains(bar.rect,{icon.rect.x,icon.rect.y}) { glyph=icon.rect }
-            if label,ok:=cmd.variant.(ui.Command_Text); ok && label.str=="lookup" && ui.contains(bar.rect,label.pos) {
+            if icon,ok:=cmd.variant.(ui.Command_Icon); ok && icon.id==.FILE && ui.contains(bar.rect,{icon.rect.x,icon.rect.y}) { glyph=icon.rect }
+            if label,ok:=cmd.variant.(ui.Command_Text); ok && label.str=="provider.odin" && ui.contains(bar.rect,label.pos) {
                 found=glyph.w>0 && label.pos.x>=glyph.x+glyph.w && label.pos.x-glyph.x<32
                 smoke_mouse({f32(glyph.x+glyph.w/2),f32(glyph.y+glyph.h/2)}); break
             }
         }
-        smoke_expect(found,"The definition tab keeps its clickable procedure symbol while inactive")
+        smoke_expect(found,"The definition tab keeps its clickable file icon while inactive")
     case 11: smoke_button(.LEFT,true)
     case 12:
         smoke_button(.LEFT,false)
@@ -138,6 +138,9 @@ editor_tab_smoke_verify :: proc(a:^Editor,phase:int) {
     switch phase {
     case 6,12:
         smoke_expect(len(a.tabs.items)==2 && a.tabs.active==1 && a.source_view_content.whole_file && strings.has_suffix(a.source_view_content.file,"provider.odin") && a.source_view_target_line==4,"Ctrl+click opens the definition at its line in an independent tab")
+        title,symbol:=editor_tab_caption(a)
+        file,is_file:=symbol.(Catalog_Tree_Kind)
+        smoke_expect(title=="provider.odin" && is_file && file==.File,"Ctrl+click uses the destination file's tab caption and icon")
         smoke_expect(len(a.source_history.entries)==1,"The definition has its own source history")
         smoke_expect(!a.definition_links_enabled,"The definition tab retains its unchecked setting")
         if phase==12 {
