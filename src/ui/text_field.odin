@@ -180,16 +180,22 @@ textbox_raw :: proc(c:^Context,bytes:[]u8,length:^int,id:Id,bounds:Rect,placehol
         else { draw_control_text(c,string(bytes[:length^]),r,.TEXT) }
         return
     }
-    buffer:=strings.builder_from_bytes(bytes)
+    buffer:=&c.text_edit_builder
+    buffer^=strings.builder_from_bytes(bytes)
     non_zero_resize(&buffer.buf,length^)
     state:=&c.editor
+    // The builder belongs to the context and borrows the caller's bytes for this call.
+    defer {
+        state.builder=nil
+        buffer^={}
+    }
     if state.id!=u64(id) {
-        edit.begin(state,u64(id),&buffer)
+        edit.begin(state,u64(id),buffer)
         state.translate_by_grapheme=true
         state.last_edit_time={}
         c.caret_blink_start=c.frame_time
     }
-    state.builder=&buffer; defer state.builder=nil
+    state.builder=buffer
     edit.update_time(state)
     for &pos in state.selection { pos=clamp(pos,0,length^); for pos>0 && pos<length^ && bytes[pos]&0xc0==0x80 { pos-=1 } }
     before:=state.selection

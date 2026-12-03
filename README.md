@@ -22,7 +22,11 @@ New to the codebase? The [developer guide](docs/README.md) follows a runnable ex
 
 Odviser draws its own Odin widgets and node canvas through SDL3. SDL_ttf measures and renders text. The node canvas, catalog, validation, generation, and persistence are implemented here. There is no interpreter, language server, database, or web runtime.
 
-Building Odviser requires [Odin `dev-2026-10`](https://github.com/odin-lang/Odin/releases/tag/dev-2026-10) with the matching `core`, `base`, and `vendor` collections. Put that release's `odin` on `PATH` and run `odin version` to verify it before building. The compiler's normal platform prerequisites must also be installed. The Windows build copies SDL3 and SDL3_ttf from that installation into `build` alongside the executable.
+**The minimum compiler version for building Odviser is Odin `dev-2026-10`.** Support for this version will be removed in a future Odviser release. The build scripts warn when they detect it. [Odin `dev-2026-10`](https://github.com/odin-lang/Odin/releases/tag/dev-2026-10)
+
+Odviser has also been tested with [Odin `dev-2026-11`](https://github.com/odin-lang/Odin/releases/tag/dev-2026-11), [Odin `dev-2026-11a`](https://github.com/odin-lang/Odin/releases/tag/dev-2026-11a), and [Odin `dev-2026-12`](https://github.com/odin-lang/Odin/releases/tag/dev-2026-12).
+
+Use the matching `core`, `base`, and `vendor` collections. Put the chosen release's `odin` on `PATH` and run `odin version` to verify it before building. The compiler's normal platform prerequisites must also be installed. The Windows build copies SDL3 and SDL3_ttf from that installation into `build` alongside the executable.
 
 Windows, from PowerShell:
 

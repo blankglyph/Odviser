@@ -40,7 +40,7 @@ Start with the demo below. It follows one value from a wire on the canvas to a l
 
 ## Run a program and follow it through the code
 
-Start at the repository root with `odin` on your PATH and the platform tools it needs to compile a program. The Windows build copies SDL3 and SDL_ttf from the Odin installation. On Linux the desktop app needs those shared libraries and a display. [Build scripts and platform setup](../README.md#build-and-launch)
+The minimum compiler version for building Odviser is Odin `dev-2026-10`. Support for this version will be removed in a future Odviser release. Start at the repository root with a supported `odin` on your PATH and the platform tools it needs to compile a program. The Windows build copies SDL3 and SDL_ttf from the Odin installation. On Linux the desktop app needs those shared libraries and a display. [Build scripts and platform setup](../README.md#build-and-launch)
 
 On Windows, use a fresh folder under `build` for the walkthrough. The first command builds the editor. The next two create and run an Odin program *with* the editor.
 

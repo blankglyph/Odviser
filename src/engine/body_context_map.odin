@@ -20,7 +20,8 @@ body_selector_member :: proc(b:^Body_Projection,n:^ast.Selector_Expr,base_type:s
         if implicit || declared==nil {
             field:=reflect.struct_field_by_name(runtime.Context,n.field.name)
             if field.type==nil { return "?" }
-            if named,ok:=field.type.variant.(runtime.Type_Info_Named); ok && named.pkg!="" {
+            Named :: ^runtime.Type_Info_Named when RTTI_POINTER_VARIANTS else runtime.Type_Info_Named
+            if named,ok:=field.type.variant.(Named); ok && named.pkg!="" {
                 return cat(named.pkg,".",named.name)
             }
             return fmt.aprintf("%v",field.type.id)

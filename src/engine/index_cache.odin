@@ -28,8 +28,8 @@ import ast "core:odin/ast"
 //   answers differ in the new symbol table, because another file added, removed,
 //   or changed a declaration, the file is parsed again and its references re-walked.
 // - The header carries a signature of everything else indexing depends on: the
-//   cache format version, the target platform, the project root, and the indexing
-//   configuration. Any difference discards the whole cache.
+//   cache format version, the Odin parser build, the target platform, the project
+//   root, and the indexing configuration. Any difference discards the whole cache.
 // - Import relations, diagnostics, package entries, and source classification are
 //   always recomputed from the records, so a newly created dependency folder or a
 //   moved project root is never served stale.
@@ -96,7 +96,8 @@ index_key_signature :: proc(s:^Index_State,key:string) -> Index_Key_Signature {
 
 index_cache_signature :: proc(root:string,config:^Config) -> u64 {
     b:strings.Builder; strings.builder_init(&b,context.temp_allocator)
-    fmt.sbprintf(&b,"%d\x00%v\x00%v\x00%s\x00%s\x00%s\x00",INDEX_CACHE_VERSION,ODIN_OS,ODIN_ARCH,root,config.target,config.odin_root)
+    fmt.sbprintf(&b,"%d\x00%s\x00%s\x00%v\x00%v\x00%s\x00%s\x00%s\x00",
+        INDEX_CACHE_VERSION,ODIN_VERSION,ODIN_VERSION_HASH,ODIN_OS,ODIN_ARCH,root,config.target,config.odin_root)
     for path in config.library_roots { fmt.sbprintf(&b,"L%s\x00",path) }
     for path in config.loaded_packages { fmt.sbprintf(&b,"P%s\x00",path) }
     for collection in config.collections { fmt.sbprintf(&b,"C%s=%s\x00",collection.name,collection.path) }
