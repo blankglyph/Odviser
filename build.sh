@@ -16,13 +16,14 @@ if [ "$task_mode" = debug ] && [ "$task_explicit_release" = true ]; then
     printf 'Choose either release or debug\n' >&2
     exit 2
 fi
-if task_odin_version=$(odin version 2>/dev/null); then
-    case "$task_odin_version" in
-        *' version dev-2026-10'|*' version dev-2026-10:'*|*' version dev-2026-10-'*)
-            printf '%s\n' 'Warning: Odin dev-2026-10 is the minimum supported version. Support for it will be removed in a future Odviser release.' >&2
-            ;;
-    esac
-fi
+task_odin_version=$(odin version)
+printf 'Using %s\n' "$task_odin_version"
+case "$task_odin_version" in
+    *' version dev-2026-10'|*' version dev-2026-10:'*|*' version dev-2026-10-'*)
+        printf '%s\n' 'Warning: Odin dev-2026-10 is the minimum supported version. Support for it will be removed in a future Odviser release.' >&2
+        ;;
+esac
+printf '%s\n' 'Preparing build files...'
 mkdir -p build/temp build/licenses
 export TMPDIR="$PWD/build/temp"
 cp src/desktop/fonts/OFL.txt build/licenses/NotoSans.txt
@@ -32,11 +33,17 @@ if [ "$task_mode" = debug ]; then
     task_output=build/Odviser-debug
     task_flags=-debug
 fi
+printf 'Compiling and linking %s (%s)...\n' "$task_output" "$task_mode"
 odin build src/app "-out:$task_output" "-define:ODVISER_HOME=$PWD" "$task_flags"
 printf 'Built %s\n' "$task_output"
 if [ "$task_test" = true ]; then
+    printf '%s\n' 'Running acceptance tests...'
     odin test tests -out:build/acceptance-tests
+    printf '%s\n' 'Running app tests...'
     odin test src/app -out:build/app-tests
+    printf '%s\n' 'Running ui tests...'
     odin test src/ui -out:build/ui-tests
+    printf '%s\n' 'Running desktop tests...'
     odin test src/desktop -out:build/desktop-tests
+    printf '%s\n' 'All test suites passed.'
 fi

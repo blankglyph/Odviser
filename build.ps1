@@ -2,6 +2,8 @@ param([switch]$Release, [switch]$Debug, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 if ($Release -and $Debug) { throw 'Choose either -Release or -Debug' }
 $odinVersion = & odin version
+if ($LASTEXITCODE -ne 0) { throw 'Could not determine the Odin version' }
+Write-Host "Using $odinVersion"
 if ($odinVersion -match ' version dev-2026-10(?:[:-]|$)') {
     Write-Warning 'Odin dev-2026-10 is the minimum supported version. Support for it will be removed in a future Odviser release.'
 }
@@ -9,6 +11,7 @@ Push-Location $PSScriptRoot
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 try {
+    Write-Host 'Preparing build files and SDL libraries...'
     $buildTemp = New-Item -ItemType Directory -Path build/temp -Force
     $env:TEMP = $buildTemp.FullName
     $env:TMP = $buildTemp.FullName
@@ -28,25 +31,32 @@ try {
     # Keep unoptimized troubleshooting builds separate from that executable.
     $taskFlags = @('-o:speed')
     $taskOutput = 'build/Odviser.exe'
+    $taskMode = 'optimized'
     if ($Debug) {
         $taskFlags = @('-debug')
         $taskOutput = 'build/Odviser-debug.exe'
+        $taskMode = 'debug'
     }
     # Odin places its compiled .res beside the .rc file.
     $iconResource = Join-Path $buildTemp.FullName 'Odviser.rc'
     Set-Content -LiteralPath $iconResource -Encoding ascii -Value '101 ICON "src/desktop/icons/Odviser.ico"'
+    Write-Host "Compiling and linking $taskOutput ($taskMode)..."
     & odin build src/app "-out:$taskOutput" "-resource:$iconResource" "-define:ODVISER_HOME=$PSScriptRoot" @taskFlags
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     Write-Host "Built $taskOutput"
     if ($Test) {
+        Write-Host 'Running acceptance tests...'
         & odin test tests '-out:build/acceptance.exe'
         if ($LASTEXITCODE -ne 0) { throw 'Acceptance tests failed' }
+        Write-Host 'Running app tests...'
         & odin test src/app '-out:build/app-tests.exe'
         if ($LASTEXITCODE -ne 0) { throw 'App tests failed' }
         foreach ($package in 'ui','desktop') {
+            Write-Host "Running $package tests..."
             & odin test "src/$package" "-out:build/$package-tests.exe"
             if ($LASTEXITCODE -ne 0) { throw "$package tests failed" }
         }
+        Write-Host 'All test suites passed.'
     }
 } finally {
     $env:TEMP = $previousTemp
