@@ -3,12 +3,14 @@ set -eu
 cd "$(dirname "$0")"
 task_mode=release
 task_test=false
+task_verbose=false
 task_explicit_release=false
 for task_argument in "$@"; do
     case "$task_argument" in
         debug|--debug) task_mode=debug ;;
         release|--release) task_explicit_release=true ;;
         test|--test) task_test=true ;;
+        verbose|--verbose) task_verbose=true ;;
         *) printf 'Unknown build option: %s\n' "$task_argument" >&2; exit 2 ;;
     esac
 done
@@ -33,8 +35,12 @@ if [ "$task_mode" = debug ]; then
     task_output=build/Odviser-debug
     task_flags=-debug
 fi
+set -- "$task_flags"
+if [ "$task_verbose" = true ]; then
+    set -- "$@" -show-debug-messages
+fi
 printf 'Compiling and linking %s (%s)...\n' "$task_output" "$task_mode"
-odin build src/app "-out:$task_output" "-define:ODVISER_HOME=$PWD" "$task_flags"
+odin build src/app "-out:$task_output" "-define:ODVISER_HOME=$PWD" "$@"
 printf 'Built %s\n' "$task_output"
 if [ "$task_test" = true ]; then
     printf '%s\n' 'Running acceptance tests...'

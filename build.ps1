@@ -1,4 +1,4 @@
-param([switch]$Release, [switch]$Debug, [switch]$Test)
+param([switch]$Release, [switch]$Debug, [switch]$Test, [switch]$Verbose)
 $ErrorActionPreference = 'Stop'
 if ($Release -and $Debug) { throw 'Choose either -Release or -Debug' }
 $odinVersion = & odin version
@@ -36,6 +36,9 @@ try {
         $taskFlags = @('-debug')
         $taskOutput = 'build/Odviser-debug.exe'
         $taskMode = 'debug'
+    }
+    if ($Verbose) {
+        $taskFlags += '-show-debug-messages'
     }
     # Odin places its compiled .res beside the .rc file.
     $iconResource = Join-Path $buildTemp.FullName 'Odviser.rc'
