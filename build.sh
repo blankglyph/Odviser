@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 task_mode=release
 task_test=false
 task_verbose=false
+task_package=false
 task_explicit_release=false
 for task_argument in "$@"; do
     case "$task_argument" in
@@ -11,12 +12,23 @@ for task_argument in "$@"; do
         release|--release) task_explicit_release=true ;;
         test|--test) task_test=true ;;
         verbose|--verbose) task_verbose=true ;;
+        package|--package) task_package=true ;;
         *) printf 'Unknown build option: %s\n' "$task_argument" >&2; exit 2 ;;
     esac
 done
 if [ "$task_mode" = debug ] && [ "$task_explicit_release" = true ]; then
     printf 'Choose either release or debug\n' >&2
     exit 2
+fi
+if [ "$task_package" = true ]; then
+    if [ "$task_mode" = debug ]; then
+        printf '%s\n' 'Use --package without --debug to build the optimized distribution' >&2
+        exit 2
+    fi
+    if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
+        printf '%s\n' 'The Linux package must be built on Linux x64' >&2
+        exit 2
+    fi
 fi
 task_odin_version=$(odin version)
 printf 'Using %s\n' "$task_odin_version"
@@ -39,17 +51,81 @@ set -- "$task_flags"
 if [ "$task_verbose" = true ]; then
     set -- "$@" -show-debug-messages
 fi
+if [ "$task_package" = true ]; then
+    task_package_work=$(mktemp -d "$TMPDIR/package.XXXXXX")
+    trap 'rm -rf -- "$task_package_work"' 0
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    task_package_name=Odviser-linux-x64
+    task_package_dir="$task_package_work/$task_package_name"
+    mkdir -p "$task_package_dir"
+    task_output="$task_package_dir/Odviser"
+    task_mode='portable Linux x64'
+    set -- "$@" -target:linux_amd64 -define:ODVISER_PORTABLE=true '-extra-linker-flags:-Wl,-rpath,$ORIGIN/lib'
+else
+    set -- "$@" "-define:ODVISER_HOME=$PWD"
+fi
 printf 'Compiling and linking %s (%s)...\n' "$task_output" "$task_mode"
-odin build src/app "-out:$task_output" "-define:ODVISER_HOME=$PWD" "$@"
+odin build src/app "-out:$task_output" "$@"
 printf 'Built %s\n' "$task_output"
 if [ "$task_test" = true ]; then
     printf '%s\n' 'Running acceptance tests...'
+    # The test workers share this parent when creating their own fixtures.
+    mkdir -p build/acceptance
     odin test tests -out:build/acceptance-tests
     printf '%s\n' 'Running app tests...'
+    mkdir -p build/index-cache-editor-tests build/memory-cache-tests build/memory-report-tests \
+        build/startup-project-tests build/workspace-state-tests
     odin test src/app -out:build/app-tests
     printf '%s\n' 'Running ui tests...'
     odin test src/ui -out:build/ui-tests
     printf '%s\n' 'Running desktop tests...'
     odin test src/desktop -out:build/desktop-tests
     printf '%s\n' 'All test suites passed.'
+fi
+if [ "$task_package" = true ]; then
+    printf '%s\n' 'Assembling the Linux x64 archive...'
+    mkdir -p "$task_package_dir/lib" "$task_package_dir/licenses" "$task_package_dir/examples/demo"
+
+    # Copy the libraries selected by the loader under the names the executable needs.
+    task_dependencies=$(ldd "$task_output")
+    for task_library in libSDL3 libSDL3_ttf; do
+        task_entry=$(printf '%s\n' "$task_dependencies" | awk -v stem="$task_library.so" '
+            $1 == stem || index($1, stem ".") == 1 {
+                sub(/^[[:space:]]+/, "")
+                print
+                exit
+            }')
+        task_soname=${task_entry%%[[:space:]]*}
+        task_library_path=${task_entry#* => }
+        task_library_path=${task_library_path% (0x*}
+        if [ ! -f "$task_library_path" ]; then
+            printf 'Could not resolve the shared library %s\n' "$task_library" >&2
+            exit 1
+        fi
+        cp -L -- "$task_library_path" "$task_package_dir/lib/$task_soname"
+    done
+
+    task_sdl_root=$(odin root)/vendor/sdl3
+    cp LICENSE "$task_package_dir/"
+    cp src/desktop/fonts/OFL.txt "$task_package_dir/licenses/NotoSans.txt"
+    cp "$task_sdl_root/LICENSE.txt" "$task_package_dir/licenses/SDL3.txt"
+    cp "$task_sdl_root/ttf"/LICENSE*.txt "$task_package_dir/licenses/"
+    cp examples/demo/helpers.odin examples/demo/odviser_generated.odin "$task_package_dir/examples/demo/"
+    cat > "$task_package_dir/README.txt" <<'EOF'
+Odviser for Linux x64
+
+Extract the archive into a writable folder and run ./Odviser. The bundled
+demo opens on first launch, and Odviser stores local data in that folder.
+The archive includes SDL3 and SDL3_ttf. Use a glibc-based Linux system with
+its desktop and graphics libraries installed.
+
+To check, build, or run an Odin project from Odviser, install Odin and put it
+on PATH, or set the compiler and Odin root in Odviser's Settings.
+EOF
+    task_archive="$task_package_name.tar.gz"
+    tar -czf "$task_package_work/$task_archive" -C "$task_package_work" "$task_package_name"
+    mv -f -- "$task_package_work/$task_archive" "build/$task_archive"
+    printf 'Packaged build/%s\n' "$task_archive"
 fi

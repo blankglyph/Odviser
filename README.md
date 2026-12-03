@@ -50,6 +50,8 @@ sh build.sh test
 
 Linux and macOS need a display and the SDL3 and SDL3_ttf libraries matching the Odin bindings. SDL 3.4 or newer supplies PNG screenshot support. Native interaction and frame-time measurements for this backend were taken on Windows.
 
+On Linux x64, `sh build.sh --package --test` creates `build/Odviser-linux-x64.tar.gz` with the shared SDL3 and SDL3_ttf libraries used by the build. Extract it to a writable folder and run `./Odviser` from the extracted folder. The bundled demo opens without an Odin installation.
+
 Choose **File → Open project…** or press **Ctrl+O** to choose an existing source tree without typing a path. Windows uses the native folder dialog; Linux and macOS use an in-app folder browser with parent/home navigation. Choose the project folder and click **Open project** (or **Open this folder** in the in-app browser). Canceling leaves the current project open; unsaved changes are saved before switching. A directory without `.odviser/project.json` starts a new project with a source catalog. You can also pass a directory on the command line. Choose the compiler and Odin collection root in Settings when they differ from the installation used to build the app.
 
 ## First authoring session
