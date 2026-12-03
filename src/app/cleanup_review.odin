@@ -276,7 +276,8 @@ cleanup_result_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     row(ctx,24); ui.label(ctx,fmt.tprintf("%s   /   %s.%s",reset.site.label,procedure.package_name,procedure.name))
     memory_invalidation_button(a,reset.site)
     if reset.arena==0 { row(ctx); ui.text(ctx,"The arena expression could not be resolved."); return }
-    if reset.site.guard!=e.GUARD_TRUE { row(ctx); ui.text(ctx,"This reset depends on a condition.") }
+    if condition:=memory_condition_text(a,reset.site,"This reset"); condition!="" { row(ctx); ui.text(ctx,condition) }
+    if verdict:=cleanup_reset_verdict(v); verdict!="" { row(ctx,22); ui.text(ctx,verdict) }
     if v.only>=0 {
         row(ctx,22); ui.label(ctx,fmt.tprintf("Following allocation   %s",v.index.allocations[v.only].site.label))
         row(ctx); if button(ctx,"Show all allocations and references") { select_cleanup_reset(v,v.reset) }
@@ -285,6 +286,31 @@ cleanup_result_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if len(v.result.items)==0 { row(ctx); ui.text(ctx,"No matching allocation or reference was traced."); return }
     cleanup_section_filter(a)
     cleanup_reset_timeline(a,reset)
+}
+// Name the test a guarded operation depends on. The branch conditions that
+// enclose it in its procedure come first. A guard on a caller's argument names
+// the parameter. Anything else depends on how callers reach the procedure.
+memory_condition_text :: proc(a:^Editor,site:e.Cleanup_Site,subject:string) -> string {
+    if site.guard==e.GUARD_TRUE { return "" }
+    test:=e.memory_field_guard(&a.cleanup_review.index,a.catalog,site)
+    if test=="" { return "" }
+    if test=="conditional path" { return fmt.tprintf("%s runs only on some paths into %s. No single test in that procedure decides it.",subject,a.catalog.entries[site.entry].name) }
+    return fmt.tprintf("%s runs only when %s.",subject,test)
+}
+// One sentence on what the reset leaves behind, from the counts the filter
+// tabs show. A reference that crosses the reset is only harmful if something
+// reads through it afterwards, so the two counts are reported apart.
+cleanup_reset_verdict :: proc(v:^Cleanup_Review_View) -> string {
+    references,later,allocations:=v.counts[.References],v.counts[.Later_Uses],v.counts[.Allocations]
+    retires:=memory_count(allocations,"allocation site","allocation sites")
+    point:=fmt.tprintf("%s still %s into this arena after the reset",memory_count(references,"reference","references"),"points" if references==1 else "point")
+    use:=fmt.tprintf("%s may use memory this reset retires",memory_count(later,"later operation","later operations"))
+    switch {
+    case references==0 && later==0: return fmt.tprintf("Nothing traced still points into this arena after the reset, and no later read was found. It retires %s.",retires)
+    case later==0: return fmt.tprintf("%s, but no read through %s was traced afterwards.",point,"it" if references==1 else "them")
+    case references==0: return fmt.tprintf("%s.",use)
+    }
+    return fmt.tprintf("%s, and %s.",point,use)
 }
 // Shared by both pages: the source of one site and links into the editor.
 memory_site_evidence :: proc(a:^Editor,site:e.Cleanup_Site) {
@@ -436,6 +462,53 @@ memory_warning_title :: proc(o:^e.Memory_Overview,w:e.Memory_Warning) -> string 
         if owner.status==.Partial_Release || owner.status==.Temp_Escape { return fmt.tprintf("Some memory stored in %s has no release",owner.label) }
         return fmt.tprintf("No release found for %s",owner.label)
     case .Context_Result: return fmt.tprintf("%s returns allocated memory without an allocator parameter",w.site.label)
+    }
+    return ""
+}
+memory_short_place :: proc(site:e.Cleanup_Site) -> string {
+    return fmt.tprintf("%s:%d",filepath.base(site.source.file),site.source.line)
+}
+// What goes wrong if the finding holds, in terms of this code: which
+// operation retires the memory, and which access or release comes after it.
+// Kinds whose details already explain their contract return "".
+memory_warning_consequence :: proc(a:^Editor,w:e.Memory_Warning) -> string {
+    v:=&a.cleanup_review; o:=&v.overview; idx:=&v.index
+    earlier:=" on an earlier loop iteration" if w.prior_iteration else " earlier on this call path" if len(w.ordered_steps)>0 else ""
+    switch w.kind {
+    case .Temp_Escape:
+        owner:=o.owners[w.owner].label
+        evidence:=memory_subject_evidence(a,w.reset_subject,w.allocator)
+        resets:=evidence.confirmed[:] if len(evidence.confirmed)>0 else evidence.possible[:]
+        if len(resets)==0 { return fmt.tprintf("%s keeps a pointer into temp memory. The next reset of that allocator retires the memory, and %s then points to freed storage.",owner,owner) }
+        reset:=idx.resets[resets[0]].site
+        when_:=fmt.tprintf(" when %s returns",a.catalog.entries[reset.entry].name) if reset.deferred else ""
+        verb:="retires" if len(evidence.confirmed)>0 else "can retire"
+        deferred:="The deferred " if reset.deferred else ""
+        return fmt.tprintf("%s keeps a pointer into temp memory. %s%s at %s %s it%s, and %s then points to freed storage.",
+            owner,deferred,reset.text,memory_short_place(reset),verb,when_,owner)
+    case .Use_After_Free:
+        if w.borrow_row>0 || !w.has_related { return "" }
+        if w.backing_move { return fmt.tprintf("If %s at %s moves the buffer, %s at %s still uses the old address.",w.related.text,memory_short_place(w.related),w.site.text,memory_short_place(w.site)) }
+        verb:="may have released" if w.possible else "has already released"
+        return fmt.tprintf("%s at %s reads memory that %s at %s %s%s. Reading freed memory can return stale data or crash.",
+            w.site.text,memory_short_place(w.site),w.related.text,memory_short_place(w.related),verb,earlier)
+    case .Double_Free:
+        if !w.has_related { return "" }
+        verb:="may have released" if w.possible else "has already released"
+        return fmt.tprintf("%s at %s frees memory that %s at %s %s%s. Freeing it twice can corrupt the allocator.",
+            w.site.text,memory_short_place(w.site),w.related.text,memory_short_place(w.related),verb,earlier)
+    case .Allocator_Mismatch:
+        route:=memory_warning_route(o,w)
+        if route!=.Normal && route!=.Resize_Result { return "" }
+        return fmt.tprintf("%s at %s gives the memory to an allocator that does not own it. The free can fail, damage that allocator, or leave the memory allocated.",w.site.text,memory_short_place(w.site))
+    case .Unreleased:
+        if w.allocation<0 { return "" }
+        site:=idx.allocations[w.allocation].site
+        return fmt.tprintf("%s at %s is not freed on this path, so it stays allocated in %s until the program exits or that allocator is destroyed.",site.text,memory_short_place(site),memory_allocator_name(o,w.allocator))
+    case .No_Release:
+        owner:=o.owners[w.owner].label
+        return fmt.tprintf("No delete or free was found for the memory stored in %s, so it stays allocated until the program exits.",owner)
+    case .Async_Lifetime,.Boundary_Cleanup,.Arena_Release,.Possible_Release,.Context_Result:
     }
     return ""
 }
@@ -722,6 +795,17 @@ memory_reset_sites :: proc(a:^Editor,heading:string,list:[]int,id_base:int) {
     for i,k in list { sites[k]=v.index.resets[i].site }
     memory_detail_group(a,heading,sites,id_base,list)
 }
+// The resets that can retire a subject, computed once per selection.
+memory_subject_evidence :: proc(a:^Editor,subject:e.Memory_Reset_Subject,allocator: int = -1) -> ^e.Memory_Reset_Evidence {
+    v:=&a.cleanup_review
+    if v.cached_subject!=subject || v.cached_allocator!=allocator {
+        delete(v.evidence.confirmed); delete(v.evidence.possible)
+        context.allocator=runtime.heap_allocator()
+        v.evidence=e.memory_reset_evidence(&v.index,&v.overview,subject,allocator)
+        v.cached_subject=subject; v.cached_allocator=allocator
+    }
+    return &v.evidence
+}
 memory_subject_resets :: proc(a:^Editor,subject:e.Memory_Reset_Subject,allocator: int = -1) {
     v:=&a.cleanup_review
     // Keep the review link on the same caller and allocator as the selected path.
@@ -736,12 +820,7 @@ memory_subject_resets :: proc(a:^Editor,subject:e.Memory_Reset_Subject,allocator
         }
     }
     if subject.kind==.None { return }
-    if v.cached_subject!=subject || v.cached_allocator!=allocator {
-        delete(v.evidence.confirmed); delete(v.evidence.possible)
-        context.allocator=runtime.heap_allocator()
-        v.evidence=e.memory_reset_evidence(&v.index,&v.overview,subject,allocator)
-        v.cached_subject=subject; v.cached_allocator=allocator
-    }
+    memory_subject_evidence(a,subject,allocator)
     memory_reset_sites(a,"Matching resets",v.evidence.confirmed[:],2000000)
     memory_reset_sites(a,"Possible resets",v.evidence.possible[:],3000000)
     if v.evidence.limited { row(&a.ui); ui.text(&a.ui,"Partial reset evidence. The search reached its limit.") }
@@ -874,6 +953,7 @@ memory_detail_sites :: proc(a:^Editor) {
         w:=o.warnings[v.item]
         row(ctx); ui.heading(ctx,memory_level_label(memory_finding_level(o,w)))
         row(ctx,44); ui.text(ctx,memory_warning_title(o,w))
+        if consequence:=memory_warning_consequence(a,w); consequence!="" { row(ctx,22); ui.text(ctx,consequence) }
         memory_warning_paths(a)
         memory_review_editor(a)
         tracking_site_note(a,tracking_warning_source(v,w),true)

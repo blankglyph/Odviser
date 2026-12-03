@@ -507,7 +507,7 @@ memory_overview_rows_select_details_and_reset :: proc(t:^testing.T) {
     }
     testing.expect(t,frame_reset && confirmed,"The end-of-frame reset retires state.title")
     // A reset in the details offers the Arena resets page for that reset.
-    testing.expect(t,memory_overview_click_text(a,draw,"context.temp_allocator"))
+    testing.expect(t,memory_overview_click_text(a,draw,"context.temp_allocator   (deferred)",true))
     testing.expect(t,v.site_reset>=0 && v.index.resets[v.site_reset].site.label=="context.temp_allocator")
 
     // A section starts with no selected row on its first visit.
@@ -523,7 +523,7 @@ memory_overview_rows_select_details_and_reset :: proc(t:^testing.T) {
     // the inspector.
     testing.expect(t,memory_overview_click_text(a,draw,"Warnings ("))
     testing.expect(t,memory_overview_click_text(a,draw,"Temp memory stored in State.title"))
-    testing.expect(t,memory_overview_click_text(a,draw,"context.temp_allocator"))
+    testing.expect(t,memory_overview_click_text(a,draw,"context.temp_allocator   (deferred)",true))
     a.right_width=300
     inspector:=proc(a:^Editor) { cleanup_evidence_inspector(a,1400,900) }
     testing.expect(t,memory_overview_click_text(a,inspector,"Review this reset"))
