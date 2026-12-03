@@ -89,8 +89,7 @@ Extract the ZIP to a writable folder and open Odviser.exe. The bundled demo
 opens on first launch. Odviser saves settings and local data in the extracted
 folder.
 
-To check, build, or run an Odin project from Odviser, install Odin and put it on
-PATH, or set the compiler and Odin root in Odviser's Settings.
+All projects open read-only while authoring is disabled.
 '@
         $archiveName = 'Odviser-windows-x64.zip'
         $pendingArchive = Join-Path $packageWork $archiveName

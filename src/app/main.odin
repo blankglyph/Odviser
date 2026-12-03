@@ -281,7 +281,7 @@ save_editor :: proc(a:^Editor,include_workspace:=true) -> string {
     store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}
     err:string
     if a.explore_only { err=e.save_exploration_project(a.local_root,a.root,a.workspace_root,&a.project) }
-    else if err=e.validate_local_output(a.local_root,e.project_path(a.root)); err=="" { err=e.save_project(a.root,&a.project) }
+    else { err=e.save_project(a.root,&a.project) }
     if err=="" && include_workspace { err=save_editor_workspace(a) }
     if err=="" { a.dirty=false }; return err
 }
@@ -440,17 +440,17 @@ refresh_index :: proc(a:^Editor,ignore_cache:=false,restart:=false) {
 }
 generate_project :: proc(a:^Editor,write:bool) -> bool {
     if a.explore_only { a.status="Read-only exploration: generation and authoring are disabled. Layouts and notes save in the local workspace."; return false }
-    if err:=e.validate_local_output(a.local_root,a.root); err!="" { a.status=err; return false }
+    if err:=e.validate_plain_path(a.root); err!="" { a.status=err; return false }
     if write && a.protected_project { a.status="Cannot generate over an unreadable project; open a different project directory."; return false }
     mem.dynamic_arena_free_all(&a.generated_arena); previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.generated_arena)
     a.files,a.diagnostics=e.generate(&a.project,a.root); context.allocator=previous
     if len(a.diagnostics)>0 { a.status="Graph validation failed; select a diagnostic below"; a.source_tab=1; return false }
-    if write { store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}; err:=e.write_generated(a.root,&a.project,a.files[:],local_root=a.local_root); if err!="" { a.status=err; return false }; a.dirty=false }
+    if write { store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}; err:=e.write_generated(a.root,&a.project,a.files[:]); if err!="" { a.status=err; return false }; a.dirty=false }
     a.status="Generated ordinary Odin and source mappings"; a.source_tab=0; return true
 }
 start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
     if a.explore_only { a.status="Read-only exploration: check, build, and run are disabled."; return }
-    if err:=validate_compiler_workspace(a.local_root,a.root,a.project.config); err!="" { a.status=err; return }
+    if err:=validate_compiler_workspace(a.root,a.project.config); err!="" { a.status=err; return }
     if a.process_job!=nil && !e.job_done(a.process_job) { a.status="A process is running; use Stop first"; return }
     if !generate_project(a,true) { return }; e.destroy_job(a.process_job)
     maps:[dynamic]e.Source_Map; for f in a.files { append(&maps,..f.mappings[:]) }
@@ -459,7 +459,8 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
 inspect_project_catalog :: proc(local,folder:string) -> (catalog:e.Catalog,err:string) {
     if !os.is_directory(folder) { return {},fmt.aprintf("Folder not found: %s",folder) }
     workspace:=exploration_workspace_for_source(local,folder)
-    p,load_err:=e.load_project(workspace); if load_err!="" { p=e.new_project() }
+    p,load_err:=e.load_project_file(e.exploration_project_path(folder,workspace))
+    if load_err!="" { p,load_err=e.load_project(folder); if load_err!="" { p=e.new_project() } }
     root:=source_for_project_folder(local,folder,&p)
     if !os.is_directory(root) { return {},fmt.aprintf("Folder not found: %s",root) }
     e.set_default_odin_root(&p.config)
@@ -474,7 +475,8 @@ cli :: proc(args:[]string) -> bool {
     if len(args)<2 { return false }
     command:=args[1]
     if command=="--help" {
-        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE [--workspace LOCAL_DIR]  Browse source in read-only mode\n  --demo DIR       Create an editable example project in a writable folder\n  --variable-declarations-demo DIR  Create nodes and generated source for the Variable Declarations demo\n  --literals-demo DIR  Create nodes and generated source for the Literals demo\n  --generate DIR   Validate and write authored graphs as Odin\n  --check DIR      Generate and check with the configured compiler\n  --run DIR        Generate, build and run\n  --index DIR      Print the source catalog as tab-separated text\nBundled examples, demos, and external project folders open read-only. Bundled exploration data is saved under build.")
+        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE [--workspace LOCAL_DIR]  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text")
+        if !PROJECT_AUTHORING_ENABLED { fmt.println(PROJECT_AUTHORING_DISABLED_REASON) }
         return true
     }
     if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index") { return false }
@@ -487,7 +489,9 @@ cli :: proc(args:[]string) -> bool {
         fmt.printf("%d declarations, %d files, %d relationships\n",len(catalog.entries),catalog.file_count,len(catalog.relations))
         return true
     }
-    if err:=e.validate_local_output(local_root,root); err!="" { fmt.eprintln(err); os.exit(2) }
+    if !PROJECT_AUTHORING_ENABLED { fmt.eprintln(PROJECT_AUTHORING_DISABLED_REASON); os.exit(2) }
+    if project_requires_exploration(root) { fmt.eprintln("This project is read-only"); os.exit(2) }
+    if err:=e.validate_plain_path(root); err!="" { fmt.eprintln(err); os.exit(2) }
     p:=e.new_project()
     if command=="--demo" { err:=e.create_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created example project:",root); return true }
     if command=="--variable-declarations-demo" { err:=e.create_variable_declaration_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created Variable Declarations demo:",root); return true }
@@ -495,10 +499,10 @@ cli :: proc(args:[]string) -> bool {
     loaded,err:=e.load_project(root); if err!="" { fmt.eprintln(err); os.exit(1) }; p=loaded
     if p.exploration_source!="" { fmt.eprintln("Read-only exploration workspace: generation, check, build, and run are disabled"); os.exit(2) }
     e.set_default_odin_root(&p.config)
-    if command!="--generate" { if err:=validate_compiler_workspace(local_root,root,p.config); err!="" { fmt.eprintln(err); os.exit(2) } }
+    if command!="--generate" { if err:=validate_compiler_workspace(root,p.config); err!="" { fmt.eprintln(err); os.exit(2) } }
     files,diagnostics:=e.generate(&p,root)
     if len(diagnostics)>0 { for d in diagnostics { fmt.eprintln(d.message) }; os.exit(1) }
-    if write_error:=e.write_generated(root,&p,files[:],local_root=local_root); write_error!="" { fmt.eprintln(write_error); os.exit(1) }
+    if write_error:=e.write_generated(root,&p,files[:]); write_error!="" { fmt.eprintln(write_error); os.exit(1) }
     if command=="--generate" { fmt.println("Generated",len(files),"file(s)"); return true }
     maps:[dynamic]e.Source_Map; for file in files { append(&maps,..file.mappings[:]) }; kind:=e.Job_Kind.Check; if command=="--run" { kind=.Build }
     job:=e.start_job(kind,root,p.config,maps[:],command=="--run"); thread.join(job.worker); fmt.print(strings.to_string(job.output)); code:=job.exit_code; e.destroy_job(job)
@@ -554,11 +558,12 @@ main :: proc() {
         else if os.args[i]=="--explorer-smoke" { a.explorer_smoke=true; a.smoke_frames=1200 }
         else if os.args[i]=="--exploration-smoke" { a.exploration_smoke=true; a.smoke_frames=3600 }
         else if os.args[i]=="--explore" && i+1<len(os.args) { explicit_project=true; a.explore_only=true; a.root=e.absolute_path(os.args[i+1]); i+=1 }
-        else if os.args[i]=="--workspace" && i+1<len(os.args) { explicit_project=true; a.workspace_root=e.absolute_path(os.args[i+1]); i+=1 }
+        else if os.args[i]=="--workspace" && i+1<len(os.args) { explicit_project=true; a.explore_only=true; a.workspace_root=e.absolute_path(os.args[i+1]); i+=1 }
         else if os.args[i]=="--screenshot" && i+1<len(os.args) { a.screenshot=os.args[i+1]; i+=1 }
         else if strings.has_prefix(os.args[i],"--") { fmt.eprintln("Unknown option or missing option value:",os.args[i]); os.exit(2) }
         else { explicit_project=true; a.root=e.absolute_path(os.args[i]) }
     }
+    if !PROJECT_AUTHORING_ENABLED && startup_uses_smoke_fixture(a) { fmt.eprintln(PROJECT_AUTHORING_DISABLED_REASON); os.exit(2) }
     if !startup_run_is_automated(a) {
         a.memory_investigation_view=load_memory_investigation_view(a.local_root)
         a.memory_preload_disabled=load_memory_preload_disabled(a.local_root)
@@ -639,7 +644,6 @@ main :: proc() {
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.interaction_smoke && a.explore_only { fmt.eprintln("Use --exploration-smoke to test a read-only source tree"); os.exit(2) }
-    if a.workspace_root!="" && !a.explore_only { a.explore_only=true }
     if err:=prepare_editor_project(a); err!="" { fmt.eprintln(err); os.exit(2) }
     if !install_project(a,a.project) { fmt.eprintln("Cannot prepare the project document"); os.exit(2) }
     if err:=remember_startup_project(a); err!="" { fmt.eprintln(err) }

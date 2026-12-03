@@ -144,17 +144,14 @@ load_project_file :: proc(path:string) -> (p:Project,err:string) {
     restore_literal_bytes(&p)
     if !normalize_project(&p) { return p,"Unsupported project version; source and project were left intact" }; return
 }
-write_generated :: proc(root:string,p:^Project,files:[]Generated_File,local_root:="") -> string {
+write_generated :: proc(root:string,p:^Project,files:[]Generated_File) -> string {
     if p.exploration_source!="" { return "Generation is disabled for read-only exploration workspaces" }
-    if local_root != "" {
-        if err := validate_local_output(local_root, project_path(root)); err != "" { return err }
-    }
+    if err:=validate_plain_path(project_path(root)); err!="" { return err }
     // Preflight every output before writing any file.
     for file in files {
         relative,inside:=relative_path(root,file.path); if !inside || relative==".." || strings.has_prefix(relative,"../") { return "Generated output must stay inside the project directory" }
         for path in ([]string{file.path,cat(file.path,".tmp"),cat(file.path,".map.json")}) {
-            err := validate_local_output(local_root, path) if local_root != "" else validate_plain_path(path)
-            if err != "" { return err }
+            if err:=validate_plain_path(path); err!="" { return err }
         }
         if os.exists(file.path) {
             data,e:=os.read_entire_file(file.path,context.allocator); if e!=nil { return "Cannot read existing generated file" }

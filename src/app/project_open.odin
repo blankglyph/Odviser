@@ -14,22 +14,17 @@ import ui "../ui"
 // the folder browser used on other platforms.
 open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Project_Selection=nil) -> bool {
     root:=e.absolute_path(path)
-    exploring:=requires_exploration(a.local_root,root)
-    workspace:=exploration_workspace_for_source(a.local_root,root)
+    exploring:=false
+    workspace: string
     if saved_selection!=nil {
         choice:=normalize_startup_project(a.local_root,saved_selection^)
         if !same_path(root,choice.root) || !startup_project_selection_valid(a.local_root,choice) {
             a.status=fmt.aprintf("Cannot reopen the saved location: %s",root); return false
         }
-        root=choice.root; exploring=choice.explore_only
-        workspace=workspace_for_selection(a,choice) if exploring else root
+        workspace=workspace_for_selection(a,choice)
+        exploring=uses_detached_workspace(a.local_root,root,workspace)
     }
     if !os.is_directory(root) { a.status=fmt.aprintf("Folder not found: %s",root); return false }
-    same_root:=same_path(root,a.root)
-    if exploring || saved_selection!=nil {
-        same_root=same_root && a.explore_only==exploring && (!exploring || same_path(workspace,a.workspace_root))
-    }
-    if same_root { a.popup=.None; return true }
     // Decode into scratch memory; install_project keeps a compact copy, so
     // switching projects frees everything the previous document used.
     heap:=runtime.default_context().allocator
@@ -39,14 +34,11 @@ open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Pr
     p:e.Project; err:string
     {
         context.allocator=mem.dynamic_arena_allocator(staging)
-        if !exploring { p,err=e.load_project(root) }
-        if err=="" && p.exploration_source!="" {
-            workspace=root; root=strings.clone(source_for_project_folder(a.local_root,workspace,&p),session); exploring=true
-            p,err=load_exploration_workspace(a,root,workspace)
-        } else if exploring { p,err=load_exploration_workspace(a,root,workspace) }
+        p,err=load_editor_project(a,&root,&workspace,&exploring)
         err=strings.clone(err,session)
     }
-    if err!="" && (exploring || os.exists(e.project_path(root))) { a.status=err; return false }
+    if err!="" { a.status=err; return false }
+    if same_path(root,a.root) && exploring==a.explore_only && same_path(workspace,a.workspace_root) { a.popup=.None; return true }
     if save_error:=save_editor_on_leave(a); save_error!="" { a.status=save_error; return false }
 
     // Retire jobs before exposing another project: an old indexing result or

@@ -28,7 +28,7 @@ flowchart LR
     Derived --> Canvas
 ```
 
-Start with the demo below. It follows one value from a wire on the canvas to a line in a compiled program. Then choose the guide that matches what you're trying to understand.
+Start with the bundled demo below. It follows one value from a wire on the canvas to a line in the program. Then choose the guide that matches what you're trying to understand.
 
 | If you want to understand… | Read |
 | --- | --- |
@@ -38,24 +38,23 @@ Start with the demo below. It follows one value from a wire on the canvas to a l
 | What Save, Generate, Check, and Run do to a project | [Project files, source edits, and compiler jobs](project-files.md) |
 | Where to change a gesture, a widget, or an operator, and how to test it | [Following an editor change through the code](editor-and-tests.md) |
 
-## Run a program and follow it through the code
+## Follow a program through the code
 
 The minimum compiler version for building Odviser is Odin `dev-2026-10`. Support for this version will be removed in a future Odviser release. Start at the repository root with a supported `odin` on your PATH and the platform tools it needs to compile a program. The Windows build copies SDL3 and SDL_ttf from the Odin installation. On Linux the desktop app needs those shared libraries and a display. [Build scripts and platform setup](../README.md#build-and-launch)
 
-On Windows, use a fresh folder under `build` for the walkthrough. The first command builds the editor. The next two create and run an Odin program *with* the editor.
+On Windows, build the editor and open the bundled demo.
 
 ```powershell
 ./build.ps1
-./build/Odviser.exe --demo build/first-program
-./build/Odviser.exe --run build/first-program
+./build/Odviser.exe examples/demo
 ```
 
-On Linux, use `sh build.sh` and `./build/Odviser` with the same arguments. The program prints **42**. Open it on the canvas with `./build/Odviser.exe build/first-program` on Windows. You can also follow along without building by reading the [checked-in demo](../examples/demo).
+On Linux, use `sh build.sh` and `./build/Odviser examples/demo`. The demo computes **42**. Odviser currently browses projects read-only. You can follow along by reading the [checked-in demo](../examples/demo).
 
 1. **Find the two procedures.** In `demo_project`, `create_graph` creates `double_value` and `main`. Inside `double_value`, the parameter `x` and a literal `2` feed a Multiply node. Its output feeds Return. A separate execution wire leads from the scope entry directly to Return. [Demo construction](../src/engine/demo.odin)
 2. **Read the wires in `main`.** Execution starts at Entry, calls `double_value`, then calls `print_value`. The value wires supply `21` to the first call and carry its result to the second. Moving either card on the screen changes its saved position. Rewiring it changes the program.
 3. **Compare the output to the graph.** The generator follows the execution wire to decide which statement to emit next. When a statement needs a value, it follows the value wire back to its producer. That turns Multiply into `return (x * i32(2))`. In `main`, the generator assigns the first call's result to a temporary so the next call can use it. The handwritten `print_value` shares the generated file's Odin package and passes the result to `fmt.println`. [Generated procedures](../examples/demo/odviser_generated.odin) · [Handwritten helper](../examples/demo/helpers.odin)
-4. **Trace one line back to the canvas.** Generate the demo using the command above and open `build/first-program/odviser_generated.odin.map.json`. The call to `print_value` belongs to graph `21`, node `32`. The compiler worker uses the in-memory mapping to attach errors to cards. Signature entries use node `0` and lead to the procedure itself. [Compiler diagnostic decoding](../src/engine/jobs.odin)
+4. **Trace one line back to the canvas.** In the demo's `main`, select the call to `print_value` and compare its graph with the corresponding line in Source. During authoring, the generator produces a source map that associates this call with graph `21`, node `32`. The compiler worker uses that mapping to attach errors to cards. [Compiler diagnostic decoding](../src/engine/jobs.odin)
 
 ## Where the code lives
 
@@ -72,7 +71,7 @@ Each source directory under `src` is an Odin package. Files within it share decl
 
 `main` first offers its arguments to `cli`. Commands such as `--index` and `--run` can finish there without opening a window. For a desktop session, it creates an `Editor` and chooses the project folder. An explicit path wins. With no path, it restores a valid selection from `build/last-project.json` or falls back to the bundled demo when available. [Startup](../src/app/main.odin) · [Project selection](../src/app/startup_project.odin)
 
-`prepare_editor_project` establishes two paths. `root` points to the Odin files to analyze. `workspace_root` points to the directory where editor state can be saved. They coincide for an authored project. External projects open read-only with exploration metadata beside the source by default. Bundled examples and demos open read-only with a detached workspace under `build/bundled-exploration`. The `exploration_source` field lets Odviser reopen the original tree from a detached workspace. [Workspace selection](../src/app/exploration_workspace.odin)
+`prepare_editor_project` establishes two paths. `root` points to the Odin files to analyze. `workspace_root` points to the directory where editor state can be saved. They usually coincide. Bundled examples and demos store browsing state in a detached workspace under `build/bundled-exploration`. The `exploration_source` field lets Odviser reopen the original tree from a detached workspace. Project access comes from the project setting and the app-wide authoring suspension. [Workspace selection](../src/app/exploration_workspace.odin) · [Project access](project-files.md)
 
 After loading the project, the app opens the window and calls `refresh_index` to start an indexing job. Each pass through `gfx.poll()` collects SDL events. Then `ui_frame` picks up completed jobs, handles input, builds the panels, draws the canvas and UI controls, and presents the frame. For example, pressing **F5** calls `start_compiler` with the build-and-run option. The worker captures process output while the UI keeps accepting input. [Frame loop](../src/app/main.odin) · [Input dispatch and rendering](../src/app/ui.odin) · [Job worker](../src/engine/jobs.odin)
 

@@ -64,10 +64,9 @@ startup_project_shape_valid :: proc(choice:Startup_Project_Selection) -> bool {
 
 normalize_startup_project :: proc(local_root:string,saved:Startup_Project_Selection) -> Startup_Project_Selection {
     choice:=saved
-    if startup_project_shape_valid(choice) && e.is_bundled_source(local_root,choice.root) {
-        choice.workspace_root=exploration_workspace_for_source(local_root,choice.root,choice.workspace_root)
-        choice.explore_only=true
-        choice.format_version=e.SOURCE_LOCATION_VERSION
+    if startup_project_shape_valid(choice) && choice.explore_only && !uses_detached_workspace(local_root,choice.root,choice.workspace_root) {
+        choice.workspace_root=""
+        choice.explore_only=false
     }
     return choice
 }
@@ -76,7 +75,7 @@ startup_project_selection_valid :: proc(local_root:string,choice:Startup_Project
     if !startup_project_shape_valid(choice) || !os.is_directory(choice.root) { return false }
     if e.validate_plain_path(choice.root)!="" { return false }
     if choice.explore_only { return e.validate_exploration_workspace(local_root,choice.root,choice.workspace_root)=="" }
-    return e.validate_local_output(local_root,choice.root)==""
+    return true
 }
 
 read_recent_projects :: proc(local_root:string) -> Recent_Projects {
@@ -111,17 +110,15 @@ default_startup_project :: proc(local_root:string) -> string {
 // Missing, invalid or deleted choices fall back to the included small demo.
 restore_startup_project :: proc(a:^Editor) -> bool {
     a.root=default_startup_project(a.local_root)
-    a.explore_only=e.is_bundled_source(a.local_root,a.root); a.workspace_root=""
-    if a.explore_only { a.workspace_root=exploration_workspace_for_source(a.local_root,a.root) }
+    a.explore_only=false; a.workspace_root=""
     recent:=read_recent_projects(a.local_root)
     if !startup_run_is_automated(a) { cache_recent_projects(a,recent) }
     if len(recent)==0 { return false }
     choice:=recent[0]
     if !startup_project_selection_valid(a.local_root,choice) { return false }
-    a.root=strings.clone(choice.root); a.explore_only=choice.explore_only
-    if choice.explore_only {
-        a.workspace_root=strings.clone(workspace_for_selection(a,choice))
-    } else { a.workspace_root="" }
+    a.root=strings.clone(choice.root)
+    a.workspace_root=strings.clone(workspace_for_selection(a,choice))
+    a.explore_only=uses_detached_workspace(a.local_root,a.root,a.workspace_root)
     return true
 }
 
@@ -139,8 +136,11 @@ startup_run_is_automated :: proc(a:^Editor) -> bool {
 
 remember_startup_project :: proc(a:^Editor) -> string {
     if a.protected_project { return "" }
-    choice:=Startup_Project_Selection{format_version=e.SOURCE_LOCATION_VERSION,root=a.root,explore_only=a.explore_only}
-    if a.explore_only { choice.workspace_root=a.workspace_root }
+    choice:=Startup_Project_Selection{format_version=e.SOURCE_LOCATION_VERSION,root=a.root}
+    // Remember custom workspace locations. Access is resolved again on open.
+    if uses_detached_workspace(a.local_root,a.root,a.workspace_root) {
+        choice.explore_only=true; choice.workspace_root=a.workspace_root
+    }
     if !startup_project_selection_valid(a.local_root,choice) { return "Cannot remember an invalid project selection" }
     // Current roots belong to the editor session. Tests keep their own in-memory history.
     a.recent_projects=recent_with_first(a.recent_projects,choice)
@@ -196,16 +196,15 @@ when ODIN_TEST {
         if !testing.expect(t,open_project_directory(a,demo,&previous),a.status) { return }
         testing.expect(t,a.explore_only && same_path(a.project.exploration_source,demo))
         testing.expect(t,e.path_is_within(e.join_path(local,"build"),a.workspace_root))
+        saved:=read_recent_projects(local)
+        testing.expect(t,len(saved)==1 && !saved[0].explore_only,"The automatic layout location is resolved again on reopen")
         testing.expect(t,!generate_project(a,true))
         start_compiler(a,.Build,true)
         testing.expect(t,a.process_job==nil)
         testing.expect(t,save_editor(a,include_workspace=false)=="")
 
-        authored:=e.new_project()
         for root in ([]string{example,demo}) {
             output:=e.join_path(root,"new.odin")
-            files:=[]e.Generated_File{{path=output,content=source_text}}
-            testing.expect(t,e.write_generated(local,&authored,files,local_root=local)=="Bundled examples and demos are read-only")
             testing.expect(t,!os.exists(output) && !os.exists(e.metadata_dir(root)))
         }
     }
@@ -240,11 +239,20 @@ when ODIN_TEST {
         }
         testing.expect(t,os.write_entire_file(e.join_path(translator,"marker.odin"),"package translator\nTranslator_Marker :: 1\n")==nil)
         testing.expect(t,os.write_entire_file(e.join_path(game,"marker.odin"),"package game\nGame_Marker :: 2\n")==nil)
+        when !PROJECT_AUTHORING_ENABLED {
+            access_json:string="{\"writable\":true}"
+            for root in ([]string{local,translator}) {
+                access:=project_access_path(root)
+                if !testing.expect(t,e.write_metadata_file(access,transmute([]u8)access_json)=="") { return }
+                testing.expect(t,read_project_access(root).writable && project_requires_exploration(root))
+            }
+        }
         a:=new(Editor); a.local_root=local; a.root=local
         mem.dynamic_arena_init(&a.view_arena); defer mem.dynamic_arena_destroy(&a.view_arena)
         mem.dynamic_arena_init(&a.generated_arena); defer mem.dynamic_arena_destroy(&a.generated_arena)
         defer release_document_arena(a)
         defer { e.destroy_job(a.index_job); e.destroy_syntax_store(&a.syntax_store); delete(a.status_owned,runtime.heap_allocator()) }
+        if !testing.expect(t,prepare_editor_project(a)=="" && a.explore_only && same_path(a.workspace_root,local)) { return }
         if !testing.expect(t,open_project_directory(a,game),a.status) { return }
         expect_selected_catalog(t,a,game,"Game_Marker")
         testing.expect(t,a.explore_only && same_path(a.workspace_root,game))
@@ -253,6 +261,11 @@ when ODIN_TEST {
         expect_cli_catalog(t,local,translator,translator,"Translator_Marker")
         expect_cli_catalog(t,local,game,game,"Game_Marker")
         testing.expect(t,a.explore_only && same_path(a.workspace_root,translator))
+        when !PROJECT_AUTHORING_ENABLED {
+            testing.expect(t,!main_menu_enabled(a,.ProjectAccess))
+            main_menu_run(a,.ProjectAccess)
+            testing.expect(t,a.explore_only && read_project_access(translator).writable,"The disabled command preserves the project setting")
+        }
         if !testing.expect(t,restore_startup_project(a) && prepare_editor_project(a)=="") { return }
         refresh_index(a); expect_selected_catalog(t,a,translator,"Translator_Marker")
         missing:=e.join_path(translator,"levels"); previous_job:=a.index_job
@@ -338,7 +351,7 @@ when ODIN_TEST {
         reopened,_:=os.read_entire_file(catalog_path,context.allocator)
         testing.expect(t,string(reopened)==string(current),"Reopening a legacy recent does not replace newer metadata")
         b:=new(Editor); b.local_root=local
-        testing.expect(t,restore_startup_project(b) && same_path(b.workspace_root,second))
+        testing.expect(t,restore_startup_project(b) && prepare_editor_project(b)=="" && same_path(b.workspace_root,second))
     }
 
     @test
@@ -441,7 +454,7 @@ when ODIN_TEST {
             !os.exists(e.join_path(source,"build")),"Remembering exploration never writes into its source tree")
 
         if !testing.expect(t,os.write_entire_file(preference,"invalid JSON")==nil) { return }
-        testing.expect(t,!restore_startup_project(b) && same_path(b.root,demo) && b.explore_only &&
+        testing.expect(t,!restore_startup_project(b) && prepare_editor_project(b)=="" && same_path(b.root,demo) && b.explore_only &&
             e.path_is_within(e.join_path(local,"build"),b.workspace_root),"Invalid saved JSON returns to the read-only demo")
     }
 }

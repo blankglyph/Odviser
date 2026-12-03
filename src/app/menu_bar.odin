@@ -8,7 +8,7 @@ import ui "../ui"
 
 Menu_Category :: enum { File, Edit, View, Build, Help }
 Menu_Command :: enum {
-    Open, OpenRecent, Save, NewFile, NewDirectory, NewProcedure, Exit,
+    Open, OpenRecent, ProjectAccess, Save, NewFile, NewDirectory, NewProcedure, Exit,
     Undo, Redo, Settings, Relationships, VisualCode, Source, ProjectPackages, ProjectOverview, MemoryOverview, FitAll, ResetLayout, Sidebar, Refresh,
     Generate, Check, Build, Run, Stop, Shortcuts,
 }
@@ -24,10 +24,11 @@ Main_Menu_State :: struct {
 }
 menu_file := [?]Menu_Item{
     {.Open,"Open project…","Ctrl+O"}, {.OpenRecent,"Open Recent",""}, {.NewFile,"New file…",""}, {.NewDirectory,"New directory…",""},
-    {.NewProcedure,"New procedure…",""}, {.Save,"Save","Ctrl+S"}, {.Exit,"Exit",""},
+    {.NewProcedure,"New procedure…",""}, {.ProjectAccess,"Project mode: Writable",""}, {.Save,"Save","Ctrl+S"}, {.Exit,"Exit",""},
 }
 menu_explore_file := [?]Menu_Item{
-    {.Open,"Open source…","Ctrl+O"}, {.OpenRecent,"Open Recent",""}, {.Save,"Save","Ctrl+S"}, {.Exit,"Exit",""},
+    {.Open,"Open source…","Ctrl+O"}, {.OpenRecent,"Open Recent",""}, {.ProjectAccess,"Project mode: Read-only",""},
+    {.Save,"Save","Ctrl+S"}, {.Exit,"Exit",""},
 }
 menu_edit := [?]Menu_Item{{.Undo,"Undo","Ctrl+Z"}, {.Redo,"Redo","Ctrl+Y"}, {.Settings,"Settings…",""}}
 menu_view := [?]Menu_Item{
@@ -54,6 +55,8 @@ main_menu_items :: proc(a:^Editor,category:Menu_Category) -> []Menu_Item {
 main_menu_enabled :: proc(a:^Editor,command:Menu_Command) -> bool {
     #partial switch command {
     case .OpenRecent: return len(a.recent_projects)>0
+    case .ProjectAccess: return PROJECT_AUTHORING_ENABLED && !a.protected_project && a.root!="" &&
+        (a.process_job==nil || e.job_done(a.process_job))
     case .Undo: return len(a.history.undo)>0
     case .Redo: return len(a.history.redo)>0
     case .NewFile,.NewDirectory,.NewProcedure: return !a.explore_only && !a.protected_project
@@ -83,6 +86,7 @@ main_menu_run :: proc(a:^Editor,command:Menu_Command) {
     switch command {
     case .OpenRecent: return // Navigation is handled inside the File menu.
     case .Open: a.open_project_requested=true
+    case .ProjectAccess: toggle_project_access(a)
     case .NewFile: explorer_create_under_selection(a,.File)
     case .NewDirectory: explorer_create_under_selection(a,.Directory)
     case .NewProcedure:
@@ -263,6 +267,7 @@ main_menu_popup :: proc(a:^Editor,w,h:f32) {
     ctx.style.padding=MENU_PADDING; ctx.style.spacing=0
     defer { ctx.style.padding=padding; ctx.style.spacing=spacing }
     chosen:=-1
+    access_hovered:=false
     enter:=gfx.key_pressed(.RETURN) || gfx.key_pressed(.KP_ENTER) || gfx.key_pressed(.SPACE)
     begin_command_list(ctx,popup_title(.MainMenu),rect,items_count=len(items),row_height=MENU_ROW_HEIGHT,
                        selected=m.selected if m.keyboard else -1,reset=fresh,w=i32(w),h=i32(h))
@@ -270,6 +275,7 @@ main_menu_popup :: proc(a:^Editor,w,h:f32) {
         row(ctx,MENU_ROW_HEIGHT); r:=ui.layout_next(ctx); id:=ui.get_id(ctx,index)
         enabled:=main_menu_enabled(a,item.command)
         hovered:=ui.hot(ctx,r)
+        if item.command==.ProjectAccess && hovered && !PROJECT_AUTHORING_ENABLED { access_hovered=true }
         if hovered && !m.keyboard {
             m.selected=index if enabled else -1
             if item.command==.OpenRecent && enabled {
@@ -295,6 +301,29 @@ main_menu_popup :: proc(a:^Editor,w,h:f32) {
     if chosen>=0 { close_popup(a); main_menu_run(a,items[chosen].command); return }
     if m.recent_open { recent_menu_ui(a,child_rect,!was_open,enter,i32(w),i32(h)) }
     else { child.open=false }
+    if access_hovered { project_access_tooltip(ctx,i32(w),i32(h)-24) }
+}
+
+project_access_tooltip :: proc(ctx:^ui.Context,w,h:i32) {
+    lines:=[?]string{PROJECT_AUTHORING_DISABLED_LINE_1,PROJECT_AUTHORING_DISABLED_LINE_2}
+    padding :: i32(8)
+    width:=i32(0)
+    for line in lines { width=max(width,ctx.text_width(ctx.style.font,line)) }
+    width=min(w,width+2*padding)
+    pitch:=ctx.text_height(ctx.style.font)+3
+    height:=2*padding+i32(len(lines))*pitch
+    x:=clamp(ctx.mouse_pos.x+12,0,max(0,w-width))
+    y:=ctx.mouse_pos.y+20
+    if y+height>h { y=max(0,ctx.mouse_pos.y-height-8) }
+    box:=ui.Rect{x,y,width,height}
+    ui.push_clip_rect(ctx,{0,0,w,h})
+    defer ui.pop_clip_rect(ctx)
+    ui.draw_rect(ctx,box,ctx.style.colors[.PANEL_BG])
+    ui.draw_box(ctx,box,ctx.style.colors[.BORDER])
+    for line,index in lines {
+        at:=ui.Vec2{x+padding,y+padding+i32(index)*pitch}
+        ui.draw_text(ctx,ctx.style.font,line,at,ctx.style.colors[.TEXT])
+    }
 }
 
 begin_command_list :: proc(ctx:^ui.Context,name:string,rect:ui.Rect,items_count:int,row_height:i32,selected:int,reset:bool,w,h:i32) {

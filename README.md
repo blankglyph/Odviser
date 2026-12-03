@@ -2,6 +2,8 @@
 
 Odviser is a desktop tool for understanding how an Odin program fits together. It reads your local source files and maps the calls between procedures across files and packages. You can follow those connections to learn your way through an unfamiliar project or see how callers use a procedure before you change it.
 
+All projects currently open read-only. **File → Project mode** shows the current mode and explains why authoring is disabled when you hover over it. Project access is stored in `.odviser/access.json` and moves with the project folder. Notes, layouts, and other browsing state can still be saved. [Project access and files](docs/project-files.md)
+
 ## Who calls `dispatch`?
 
 In the parcel-routing demo, three procedures across two files call `dispatch`. Here, the selected arrow from `if_else` leads to the call at `branches.odin:15`.
@@ -39,7 +41,7 @@ The normal build is optimized for interactive use. `./build.ps1 -Debug` creates 
 
 See [performance measurements and profiling commands](docs/performance.md) for the Explorer and canvas improvements. `-Test` runs the engine, app, widget, and desktop backend tests.
 
-`./build.ps1 -Package -Test` creates `build/Odviser-windows-x64.zip`. Extract it to a writable folder and open `Odviser.exe`. The bundled demo opens without an Odin installation. To check, build, or run an Odin project from the app, install Odin and put it on `PATH` or configure it in Settings.
+`./build.ps1 -Package -Test` creates `build/Odviser-windows-x64.zip`. Extract it to a writable folder and open `Odviser.exe`. The bundled demo opens without an Odin installation.
 
 Linux:
 
@@ -52,13 +54,15 @@ Linux and macOS need a display and the SDL3 and SDL3_ttf libraries matching the 
 
 On Linux x64, `sh build.sh --package --test` creates `build/Odviser-linux-x64.tar.gz` with the shared SDL3 and SDL3_ttf libraries used by the build. Extract it to a writable folder and run `./Odviser` from the extracted folder. The bundled demo opens without an Odin installation.
 
-Choose **File → Open project…** or press **Ctrl+O** to choose an existing source tree without typing a path. Windows uses the native folder dialog; Linux and macOS use an in-app folder browser with parent/home navigation. Choose the project folder and click **Open project** (or **Open this folder** in the in-app browser). Canceling leaves the current project open; unsaved changes are saved before switching. A directory without `.odviser/project.json` starts a new project with a source catalog. You can also pass a directory on the command line. Choose the compiler and Odin collection root in Settings when they differ from the installation used to build the app.
+Choose **File → Open source…** or press **Ctrl+O** to browse an existing source tree. Windows uses the native folder dialog. Linux and macOS use an in-app folder browser with parent and home navigation. You can also pass a directory on the command line.
 
-## First authoring session
+## Authoring reference
+
+Odviser currently suspends source edits, generation, Check, Build, Run, and the authoring CLI commands. This section describes the authoring workflow for development reference.
 
 The Explorer also works with an empty project directory. Right-click a directory to create an Odin file or a subdirectory. Clicking a directory's name selects it; only its arrow expands or collapses it. The Explorer's **New file** and **New directory** buttons create under the selected directory, or under the project root when no directory is selected.
 
-Right-click an Odin file to add imports, editable procedures, structs, enums, unions, type aliases, constants, globals, foreign imports, or a custom Odin declaration. The dialogs write to that selected file and retain its existing source. New procedures open as node graphs; their generated section stays in the selected file through Save/reopen and Generate. Other declarations remain ordinary Odin source. Invalid syntax and duplicate names are shown in the dialog. Authoring is available in local projects opened normally. Bundled `examples/` and `demos/`, external projects, and dependencies open read-only.
+Right-click an Odin file to add imports, editable procedures, structs, enums, unions, type aliases, constants, globals, foreign imports, or a custom Odin declaration. The dialogs write to that selected file and retain its existing source. New procedures open as node graphs; their generated section stays in the selected file through Save/reopen and Generate. Other declarations remain ordinary Odin source. Invalid syntax and duplicate names are shown in the dialog.
 
 Explorer context menus open next to the pointer on every right-click, including when another menu is already open. They use compact, left-aligned commands with hover highlights and separators. Click away or press Escape to dismiss; the dismissing click does not activate controls underneath. Up/Down cycles through commands, Home/End selects the first/last command, and Enter opens its form. Menus flip above or left of the pointer near window edges and scroll vertically in short windows. Unavailable creation commands are grayed out. Right-click a file or declaration and choose **Open in New Tab** (**Ctrl+Click**). Empty Explorer space offers folder creation actions.
 
@@ -184,7 +188,7 @@ Open the included control-flow examples with layouts and exports saved under `bu
 ./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
 ```
 
-Opening an external project uses its own `.odviser` folder by default. Bundled examples and demos use detached workspaces under `build/bundled-exploration`. Use `--explore` to open a local project read-only or `--workspace` to choose a detached workspace under `build`. **File → Save** or **Ctrl+S** writes `.odviser/project.json` and `.odviser/catalog.json` in the workspace. In-place exploration uses `.odviser/layout.json` when an authored project already owns `project.json`. **Edit → Settings → Odviser metadata folder** shows the exact location.
+Projects use their own `.odviser` folder for browsing state by default. Bundled examples and demos use detached workspaces under `build/bundled-exploration`. Use `--workspace` to choose a detached workspace under `build`. **File → Save** or **Ctrl+S** saves the layout and source catalog. In-place exploration uses `.odviser/layout.json` when an authored project already owns `project.json`. **Edit → Settings → Odviser metadata folder** shows the exact location.
 
 Pass `--workspace` to keep all metadata outside the explored source tree. The command above stores it in `build/control-flow-workspace/.odviser`.
 
@@ -256,7 +260,7 @@ Source maps associate compiler JSON diagnostics with graph/node IDs; clicking a 
 
 Settings accept a compiler executable, entry package, working directory, build target, Odin root, library folders, named collections, defines, and run arguments. Relative paths are relative to the project. Lists use `;`; collections use `name=path`, and defines use `NAME=value`. Run arguments are separate entries, so an argument containing spaces remains one argument. `ODVISER_COMPILER` sets the compiler default for newly created projects and acceptance fixtures. Cross-target builds require a suitable compiler/toolchain; running a binary requires a compatible host.
 
-CLI commands:
+The CLI supports `--index`, `--explore`, and `--help`. The authoring commands below are suspended.
 
 ```text
 Odviser --demo DIRECTORY       create a fresh sample without replacing an existing project
