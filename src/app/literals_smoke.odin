@@ -7,19 +7,31 @@ import "core:sync"
 import e "../engine"
 import ui "../ui"
 
-Literals_Smoke :: struct { paths,escapes,quoted,character,socket:e.Id, links,finish_frame:int, started,finishing,done:bool }
+Literals_Smoke :: struct { paths,escapes,quoted,character,socket:e.Id, links,next_frame,finish_frame:int, started,finishing,done:bool }
 literals_smoke_state:Literals_Smoke
 
 literals_smoke_focus :: proc(a:^Editor,graph,id:e.Id) {
     open_graph(a,graph); graph_sidebar_set_open(a,false); focus_flow_node(a,id); a.framed=true
 }
 literals_smoke_field :: proc(a:^Editor,id:e.Id) {
-    g:=current_graph(a); r:=string_value_rect(a,g,e.node_by_id(g,id)); smoke_mouse({r.x+r.width/2,r.y+r.height/2})
+    g:=current_graph(a)
+    smoke_expect(g!=nil,"Literal field has an active graph")
+    n:=e.node_by_id(g,id)
+    smoke_expect(n!=nil,"Active graph contains the literal field")
+    r:=string_value_rect(a,g,n)
+    smoke_mouse({r.x+r.width/2,r.y+r.height/2})
 }
 literals_smoke_blank :: proc(a:^Editor) { smoke_mouse({a.canvas.x+20,a.canvas.y+a.canvas.height-20}) }
 literals_smoke_input :: proc(a:^Editor,frame:int) {
     s:=&literals_smoke_state; if s.done { return }; if frame>0 { smoke_mouse(smoke_pointer) }
-    switch frame {
+    step:=s.next_frame
+    if step==54 {
+        // The index job restores the saved tab when it publishes its catalog.
+        if a.workspace_to_restore!=nil { return }
+        literals_smoke_focus(a,s.escapes,s.character)
+    }
+    s.next_frame+=1
+    switch step {
     case 0:
         a.project=e.literals_demo_project()
         for &g in a.project.graphs {
@@ -52,7 +64,6 @@ literals_smoke_input :: proc(a:^Editor,frame:int) {
         root:=strings.clone(a.root); other:=e.join_path(root,"other"); blank:=e.new_project()
         smoke_expect(e.save_project(other,&blank)=="","Literals reopen fixture stays local")
         smoke_expect(open_project_directory(a,other) && open_project_directory(a,root),"Literal source spelling saves and reopens")
-        literals_smoke_focus(a,s.escapes,s.character)
     case 55,56: literals_smoke_field(a,s.character)
     case 60: smoke_key(.LCTRL,false); smoke_key(.A,false); smoke_text(a,"'\\x0A'")
     case 63,64: literals_smoke_blank(a)
@@ -66,7 +77,8 @@ literals_smoke_input :: proc(a:^Editor,frame:int) {
 literals_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     s:=&literals_smoke_state; if s.done { return false }
     paths:=e.graph_by_id(&a.project,s.paths); quoted:=e.node_by_id(paths,s.quoted)
-    switch frame {
+    step:=s.next_frame-1
+    switch step {
     case 6: smoke_expect(!quoted.literal_source_mode && quoted.value=="C:\\Windows\\notepad.exe","Native spelling checkbox exposes the decoded value")
     case 12: smoke_expect(quoted.literal_source_mode && strings.has_prefix(quoted.literal_source,"\""),"Native spelling checkbox restores a quoted literal")
     case 21,31: smoke_expect(quoted.literal_source=="\"\\q\"" && !generate_project(a,false),"Native invalid escape remains visible and blocks generation")
@@ -89,7 +101,7 @@ literals_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         fmt.println("Literals smoke passed: native spelling mode, invalid escape drafts, Undo/Redo, raw-string editing, Character editing, Save/reopen with exact bytes and wires, generated compile/run and all runtime checks.")
         return true
     }
-    if !s.finishing && s.started && frame>75 && a.process_job!=nil && a.process_reported && e.job_done(a.process_job) {
+    if !s.finishing && s.started && step>75 && a.process_job!=nil && a.process_reported && e.job_done(a.process_job) {
         sync.mutex_lock(&a.process_job.mutex); output:=strings.clone(strings.to_string(a.process_job.output)); sync.mutex_unlock(&a.process_job.mutex)
         if a.process_job.exit_code!=0 { fmt.eprintln(output) }
         smoke_expect(a.process_job.exit_code==0 && strings.contains(output,"all string and character literal checks passed"),"Native literal edits generate a program that compiles and passes every runtime assertion")
