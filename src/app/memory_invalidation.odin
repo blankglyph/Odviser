@@ -92,7 +92,11 @@ memory_invalidation_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
             }
             row(ctx,44); ui.text(ctx,explanation)
             if !event.effective { row(ctx); ui.text(ctx,"The analyzer found no effective release at this site.") }
-            else if event.possible && event.kind!=.Move { row(ctx); ui.text(ctx,"The invalidation depends on the path or allocator.") }
+            else {
+                if condition:=memory_condition_text(a,event.site,"This operation"); condition!="" { row(ctx); ui.text(ctx,condition) }
+                else if event.possible && event.kind!=.Move { row(ctx); ui.text(ctx,"The invalidation depends on the path or allocator.") }
+                row(ctx,22); ui.text(ctx,memory_invalidation_verdict(a))
+            }
             if m.result.limited { row(ctx); ui.text(ctx,"Partial results. The evidence search reached its limit.") }
             memory_invalidation_diagram(a)
             return
@@ -112,6 +116,30 @@ memory_invalidation_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if hits==0 { row(ctx); ui.text(ctx,"No matching events.") }
 }
 
+// One sentence on whether anything uses the retired storage afterwards. A
+// reference only matters if it is read later, so name the first such use.
+memory_invalidation_verdict :: proc(a:^Editor) -> string {
+    m:=&a.cleanup_review.invalidation
+    references,used:=0,0
+    first:e.Invalidation_Reference
+    for backing in m.result.backings {
+        for r in backing.refs {
+            references+=1
+            if len(r.uses)==0 { continue }
+            if used==0 { first=r }
+            used+=1
+        }
+    }
+    if len(m.result.backings)==0 { return "No storage retired by this operation was traced." }
+    if references==0 { return "No reference into the retired storage was traced." }
+    if used==0 {
+        return fmt.tprintf("%s %s into the retired storage, but no later use of %s was traced.",memory_count(references,"reference","references"),
+            "points" if references==1 else "point","it" if references==1 else "them")
+    }
+    use:=first.uses[0]
+    return fmt.tprintf("%d of %s %s used after this operation. The first is %s at %s.",used,memory_count(references,"reference","references"),
+        "is" if used==1 else "are",use.text,memory_short_place(use))
+}
 memory_invalidation_diagram :: proc(a:^Editor) {
     ctx:=&a.ui; m:=&a.cleanup_review.invalidation
     row(ctx,-1); ui.begin_panel(ctx,fmt.tprintf("Storage diagram %d",m.event)); defer ui.end_panel(ctx)

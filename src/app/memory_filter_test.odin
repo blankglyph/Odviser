@@ -103,7 +103,7 @@ memory_filter_returns_from_the_selected_reset :: proc(t:^testing.T) {
     filter_test_type(t,a,"Search warnings","State.title")
     path_test_click(t,a,path_test_overview,"Reaches its end",true)
     path_test_click(t,a,path_test_overview,"Temp memory stored in State.title")
-    path_test_click(t,a,path_test_details,"context.temp_allocator")
+    path_test_click(t,a,path_test_details,"context.temp_allocator   (deferred)",true)
     if !testing.expect(t,v.site_reset>=0) { return }
     selection:=v.selection
     path_test_click(t,a,path_test_inspector,"Review this reset")
