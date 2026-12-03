@@ -14,10 +14,10 @@ import ui "../ui"
 // the folder browser used on other platforms.
 open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Project_Selection=nil) -> bool {
     root:=e.absolute_path(path)
-    exploring:=!e.path_is_within(a.local_root,root)
-    workspace:=root
+    exploring:=requires_exploration(a.local_root,root)
+    workspace:=exploration_workspace_for_source(a.local_root,root)
     if saved_selection!=nil {
-        choice:=saved_selection^
+        choice:=normalize_startup_project(a.local_root,saved_selection^)
         if !same_path(root,choice.root) || !startup_project_selection_valid(a.local_root,choice) {
             a.status=fmt.aprintf("Cannot reopen the saved location: %s",root); return false
         }
@@ -39,7 +39,7 @@ open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Pr
     p:e.Project; err:string
     {
         context.allocator=mem.dynamic_arena_allocator(staging)
-        if !exploring { p,err=load_authored_project(a.local_root,root) }
+        if !exploring { p,err=e.load_project(root) }
         if err=="" && p.exploration_source!="" {
             workspace=root; root=strings.clone(source_for_project_folder(a.local_root,workspace,&p),session); exploring=true
             p,err=load_exploration_workspace(a,root,workspace)

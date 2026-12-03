@@ -35,7 +35,7 @@ Windows, from PowerShell:
 ./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
 ```
 
-The normal build is optimized for interactive use. `./build.ps1 -Debug` creates a separate `build/Odviser-debug.exe` for debugging; `-Release` remains an alias for the normal optimized build. Double-clicking `build/Odviser.exe` restores the last project selected in the app, or opens `examples/demo` on first launch. It does not use the executable's working directory as a project. **File → Open Recent** lists the ten most recently opened projects and source folders. A source folder reopens read-only with its saved exploration workspace. Launch choices are stored in `build/last-project.json` inside Odviser.
+The normal build is optimized for interactive use. `./build.ps1 -Debug` creates a separate `build/Odviser-debug.exe` for debugging; `-Release` remains an alias for the normal optimized build. Double-clicking `build/Odviser.exe` restores the last project selected in the app, or opens `examples/demo` read-only on first launch. The launch directory can differ from the project directory. **File → Open Recent** lists the ten most recently opened projects and source folders, including their saved exploration workspaces. Launch choices are stored in `build/last-project.json` inside Odviser.
 
 `-Test` runs the engine, app, widget, and desktop backend tests.
 
@@ -58,11 +58,11 @@ Choose **File → Open project…** or press **Ctrl+O** to choose an existing so
 
 The Explorer also works with an empty project directory. Right-click a directory to create an Odin file or a subdirectory. Clicking a directory's name selects it; only its arrow expands or collapses it. The Explorer's **New file** and **New directory** buttons create under the selected directory, or under the project root when no directory is selected.
 
-Right-click an Odin file to add imports, editable procedures, structs, enums, unions, type aliases, constants, globals, foreign imports, or a custom Odin declaration. The dialogs write to that selected file and retain its existing source. New procedures open as node graphs; their generated section stays in the selected file through Save/reopen and Generate. Other declarations remain ordinary Odin source. Invalid syntax and duplicate names are shown in the dialog. Authoring is available for projects inside Odviser; external projects and dependencies remain read-only.
+Right-click an Odin file to add imports, editable procedures, structs, enums, unions, type aliases, constants, globals, foreign imports, or a custom Odin declaration. The dialogs write to that selected file and retain its existing source. New procedures open as node graphs; their generated section stays in the selected file through Save/reopen and Generate. Other declarations remain ordinary Odin source. Invalid syntax and duplicate names are shown in the dialog. Authoring is available in local projects opened normally. Bundled `examples/` and `demos/`, external projects, and dependencies open read-only.
 
 Explorer context menus open next to the pointer on every right-click, including when another menu is already open. They use compact, left-aligned commands with hover highlights and separators. Click away or press Escape to dismiss; the dismissing click does not activate controls underneath. Up/Down cycles through commands, Home/End selects the first/last command, and Enter opens its form. Menus flip above or left of the pointer near window edges and scroll vertically in short windows. Unavailable creation commands are grayed out. Right-click a file or declaration and choose **Open in New Tab** (**Ctrl+Click**). Empty Explorer space offers folder creation actions.
 
-The included demo defines `double_value(x: i32) -> i32`, calls it from `main`, and calls a handwritten concrete `print_value` wrapper. Click **Run** to generate, build, launch a separate executable, and see `42` in Output.
+The included demo defines `double_value(x: i32) -> i32`, calls it from `main`, and calls a handwritten concrete `print_value` wrapper. For an editable copy, run `./build/Odviser.exe --demo build/practice-demo` on Windows or `./build/Odviser --demo build/practice-demo` on Linux. Open `build/practice-demo` and click **Run** to see `42` in Output.
 
 1. Choose **File → New procedure…**. Enter a name, destination directory, package name, and concrete inputs/results using `name:type, name:type`.
 2. Use **Shift+A** or **F3** over the canvas to add literals, operations, locals, calls, control flow, or a Return. New procedures are immediately available as call nodes in search.
@@ -184,7 +184,7 @@ Open the included control-flow examples with layouts and exports saved under `bu
 ./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
 ```
 
-Opening an external project uses its own `.odviser` folder. **File → Save** or **Ctrl+S** writes `.odviser/project.json` and `.odviser/catalog.json` together. If the folder already contains an authored Odviser project, exploration uses `.odviser/layout.json` for its layout. **Edit → Settings → Odviser metadata folder** shows the exact location. The source code stays read-only during exploration.
+Opening an external project uses its own `.odviser` folder by default. Bundled examples and demos use detached workspaces under `build/bundled-exploration`. Use `--explore` to open a local project read-only or `--workspace` to choose a detached workspace under `build`. **File → Save** or **Ctrl+S** writes `.odviser/project.json` and `.odviser/catalog.json` in the workspace. In-place exploration uses `.odviser/layout.json` when an authored project already owns `project.json`. **Edit → Settings → Odviser metadata folder** shows the exact location.
 
 Pass `--workspace` to keep all metadata outside the explored source tree. The command above stores it in `build/control-flow-workspace/.odviser`.
 

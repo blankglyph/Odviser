@@ -8,7 +8,7 @@ import e "../engine"
 import ui "../ui"
 
 explorer_write_error :: proc(a:^Editor,path:string) -> string {
-    if a.explore_only { return "This source project is read-only. Open a directory inside Odviser to create files and declarations." }
+    if a.explore_only { return "This source project is read-only. Open a writable Odviser project to create files and declarations." }
     if a.protected_project { return "The project metadata is unreadable. Open another project before authoring." }
     return e.source_write_error(a.local_root,a.root,path,&a.project)
 }
@@ -157,7 +157,7 @@ explorer_create_procedure :: proc(a:^Editor) -> bool {
     before:=e.node_by_id(g,previous); ret_node:=e.node_by_id(g,ret)
     _=e.connect(&a.project,g,previous,before.outputs[0].id,ret,ret_node.inputs[0].id)
     files,diagnostics:=e.generate(&a.project,a.root,path)
-    err:=""; if len(diagnostics)>0 { err=diagnostics[0].message } else { err=e.write_generated(a.root,&a.project,files[:]) }
+    err:=""; if len(diagnostics)>0 { err=diagnostics[0].message } else { err=e.write_generated(a.root,&a.project,files[:],local_root=a.local_root) }
     if err!="" { pop(&a.project.graphs); a.explorer_error=err; return false }
     explorer_reveal(a,path,.File); open_graph(a,id); frame_graph(a,false); a.popup=.None; a.status="Created an editable procedure in the selected file."; return true
 }

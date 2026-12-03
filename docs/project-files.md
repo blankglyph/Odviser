@@ -1,6 +1,6 @@
 # Project files, source edits, and compiler jobs
 
-To find a saved change, start with the folder you opened in Odviser. For an authored project, that folder contains both its Odin package and the editor's project file. For an external project, Odviser saves exploration metadata in the project's `.odviser` folder. Sessions launched with an explicit detached workspace use that workspace's `.odviser` folder. [How a workspace is chosen](../src/app/exploration_workspace.odin) · [Documentation overview](README.md)
+For an authored project, the folder you open contains both its Odin package and the editor's project file. An external project defaults to read-only exploration with metadata in its `.odviser` folder. Bundled examples and demos use read-only exploration with metadata under `build/bundled-exploration`. Sessions launched with an explicit detached workspace use that workspace's `.odviser` folder. [How a workspace is chosen](../src/app/exploration_workspace.odin) · [Documentation overview](README.md)
 
 ## What lives where
 
@@ -8,7 +8,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 
 | Relative to | File | What to look for |
 | --- | --- | --- |
-| Authored project | `.odviser/project.json` | The graph and socket IDs, wires, settings, annotations, view layouts, and hashes of generated files. Odviser creates this file locally when you save the bundled demo. |
+| Authored project | `.odviser/project.json` | The graph and socket IDs, wires, settings, annotations, view layouts, and hashes of generated files. Odviser creates this file when you save an authored project. |
 | Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
@@ -37,6 +37,6 @@ The project format is currently version 2. Loading checks the version and normal
 | Generate identifies an invalid card | Its diagnostic already contains a graph and, when available, a node ID. Start at that card's inputs, scope, and execution order. |
 | Odin reports a compile error on a generated line | The worker matches the reported path and line against the current source map. A match can select the responsible node or procedure. A diagnostic in handwritten code opens its source location. |
 | A successful build prints an unexpected value | Compare the generated Odin and the captured output. For a wrong relative file path at runtime, inspect `working_directory` and `run_arguments` in the project settings. |
-| Check, Build, and Run are unavailable | Inspect the workspace mode. An external source tree opens for read-only exploration. Use the bundled demo or a fresh authored project under the checkout to exercise compilation. |
+| Check, Build, and Run are unavailable | Inspect the workspace mode. Bundled samples and external source trees open read-only. To exercise compilation, create an authored project in a writable folder with `--demo build/practice-demo`. |
 
 The acceptance tests include a compiler error mapped to a call, a signature error mapped to its procedure, a stopped executable, and generated-file conflicts. [Compiler and persistence tests](../tests/acceptance.odin) · [Read-only workspace tests](../tests/exploration_workspace.odin)

@@ -22,17 +22,19 @@ RECENT_PROJECT_LIMIT :: 10
 Recent_Projects :: [dynamic; RECENT_PROJECT_LIMIT]Startup_Project_Selection
 Saved_Project_List :: struct { format_version:int, recent:[]Startup_Project_Selection }
 
-decode_recent_projects :: proc(data:[]u8) -> (recent:Recent_Projects) {
+decode_recent_projects :: proc(local_root:string,data:[]u8) -> (recent:Recent_Projects) {
     saved:Saved_Project_List
     if json.unmarshal(data,&saved,allocator=context.temp_allocator)==nil && saved.format_version==2 {
         for choice in saved.recent {
-            if startup_project_shape_valid(choice) { append(&recent,choice) }
+            if startup_project_shape_valid(choice) { append(&recent,normalize_startup_project(local_root,choice)) }
             if len(recent)==cap(recent) { break }
         }
     } else {
         // Version one stored a single selection at the top level.
         last:Startup_Project_Selection
-        if json.unmarshal(data,&last,allocator=context.temp_allocator)==nil && startup_project_shape_valid(last) { append(&recent,last) }
+        if json.unmarshal(data,&last,allocator=context.temp_allocator)==nil && startup_project_shape_valid(last) {
+            append(&recent,normalize_startup_project(local_root,last))
+        }
     }
     return
 }
@@ -60,6 +62,16 @@ startup_project_shape_valid :: proc(choice:Startup_Project_Selection) -> bool {
     return choice.workspace_root==""
 }
 
+normalize_startup_project :: proc(local_root:string,saved:Startup_Project_Selection) -> Startup_Project_Selection {
+    choice:=saved
+    if startup_project_shape_valid(choice) && e.is_bundled_source(local_root,choice.root) {
+        choice.workspace_root=exploration_workspace_for_source(local_root,choice.root,choice.workspace_root)
+        choice.explore_only=true
+        choice.format_version=e.SOURCE_LOCATION_VERSION
+    }
+    return choice
+}
+
 startup_project_selection_valid :: proc(local_root:string,choice:Startup_Project_Selection) -> bool {
     if !startup_project_shape_valid(choice) || !os.is_directory(choice.root) { return false }
     if e.validate_plain_path(choice.root)!="" { return false }
@@ -72,7 +84,7 @@ read_recent_projects :: proc(local_root:string) -> Recent_Projects {
     if e.validate_local_output(local_root,path)!="" { return {} }
     data,err:=os.read_entire_file(path,context.temp_allocator)
     if err!=nil { return {} }
-    return decode_recent_projects(data)
+    return decode_recent_projects(local_root,data)
 }
 
 cache_recent_projects :: proc(a:^Editor,choices:Recent_Projects) {
@@ -90,7 +102,7 @@ cache_recent_projects :: proc(a:^Editor,choices:Recent_Projects) {
 
 default_startup_project :: proc(local_root:string) -> string {
     demo:=e.join_path(local_root,"examples","demo")
-    if os.is_directory(demo) && e.validate_local_output(local_root,demo)=="" { return strings.clone(demo) }
+    if os.is_directory(demo) && e.validate_plain_path(demo)=="" { return strings.clone(demo) }
     return strings.clone(local_root)
 }
 
@@ -99,7 +111,8 @@ default_startup_project :: proc(local_root:string) -> string {
 // Missing, invalid or deleted choices fall back to the included small demo.
 restore_startup_project :: proc(a:^Editor) -> bool {
     a.root=default_startup_project(a.local_root)
-    a.explore_only=false; a.workspace_root=""
+    a.explore_only=e.is_bundled_source(a.local_root,a.root); a.workspace_root=""
+    if a.explore_only { a.workspace_root=exploration_workspace_for_source(a.local_root,a.root) }
     recent:=read_recent_projects(a.local_root)
     if !startup_run_is_automated(a) { cache_recent_projects(a,recent) }
     if len(recent)==0 { return false }
@@ -108,7 +121,7 @@ restore_startup_project :: proc(a:^Editor) -> bool {
     a.root=strings.clone(choice.root); a.explore_only=choice.explore_only
     if choice.explore_only {
         a.workspace_root=strings.clone(workspace_for_selection(a,choice))
-    }
+    } else { a.workspace_root="" }
     return true
 }
 
@@ -143,7 +156,7 @@ remember_startup_project :: proc(a:^Editor) -> string {
     if !e.lock_metadata_file(file) { return "Cannot lock project history" }
     previous,read_error:=os.read_entire_file(path,context.temp_allocator)
     disk:Recent_Projects
-    if read_error==nil { disk=decode_recent_projects(previous) }
+    if read_error==nil { disk=decode_recent_projects(a.local_root,previous) }
     else if os.exists(path) { return fmt.aprintf("Cannot read project history: %v",read_error) }
     merged:=recent_with_first(disk,choice)
     cache_recent_projects(a,merged)
@@ -157,32 +170,44 @@ remember_startup_project :: proc(a:^Editor) -> string {
 
 when ODIN_TEST {
     @test
-    bundled_demo_opens_without_saved_metadata :: proc(t:^testing.T) {
+    bundled_sources_open_read_only_with_detached_workspaces :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        local:=e.join_path(odviser_home(),"build","startup-project-tests",fmt.aprintf("bundled-demo-%d-%d",os.get_pid(),time.now()._nsec))
-        root:=e.join_path(local,"examples","demo")
-        output:=e.join_path(root,"odviser_generated.odin")
-        bundled,read_err:=os.read_entire_file(e.join_path(odviser_home(),"examples","demo","odviser_generated.odin"),context.allocator)
-        if !testing.expect(t,read_err==nil && os.make_directory_all(root)==nil) { return }
-        normalized,_:=strings.replace_all(string(bundled),"\r\n","\n")
-        original,_:=strings.replace_all(normalized,"\n","\r\n")
-        if !testing.expect(t,os.write_entire_file(output,original)==nil) { return }
+        local:=e.join_path(odviser_home(),"build","startup-project-tests",fmt.aprintf("bundled-%d-%d",os.get_pid(),time.now()._nsec))
+        example:=e.join_path(local,"examples","demo")
+        demo:=e.join_path(local,"demos","control-flow")
+        source_text :: "package fixture\nmain :: proc() {}\n"
+        for root in ([]string{example,demo}) {
+            if !testing.expect(t,os.make_directory_all(root)==nil) { return }
+            if !testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),source_text)==nil) { return }
+        }
 
-        a:=new(Editor); a.local_root=local; a.root=root
-        if !testing.expect(t,prepare_editor_project(a)=="" && len(a.project.graphs)==2) { return }
-        testing.expect(t,!os.exists(e.project_path(root)), "Opening the demo leaves its metadata unsaved")
-        files,diags:=e.generate(&a.project,root)
-        if !testing.expect(t,len(diags)==0 && len(files)==1) { return }
-        modified:=e.cat(original,"// A local edit\n")
-        if !testing.expect(t,os.write_entire_file(output,modified)==nil) { return }
-        testing.expect(t,strings.contains(e.write_generated(root,&a.project,files[:]),"Generated file conflict"))
-        if !testing.expect(t,os.write_entire_file(output,original)==nil && e.write_generated(root,&a.project,files[:])=="") { return }
+        a:=new(Editor); a.local_root=local
+        mem.dynamic_arena_init(&a.view_arena); defer mem.dynamic_arena_destroy(&a.view_arena)
+        mem.dynamic_arena_init(&a.generated_arena); defer mem.dynamic_arena_destroy(&a.generated_arena)
+        defer release_document_arena(a)
+        defer { e.destroy_job(a.index_job); e.destroy_syntax_store(&a.syntax_store); delete(a.status_owned,runtime.heap_allocator()) }
+        if !testing.expect(t,!restore_startup_project(a) && same_path(a.root,example) && prepare_editor_project(a)=="") { return }
+        testing.expect(t,a.explore_only && e.path_is_within(e.join_path(local,"build"),a.workspace_root))
+        e.annotation(&a.project,"main").notes="A local note"
+        testing.expect(t,save_editor(a,include_workspace=false)=="" && os.exists(e.project_path(a.workspace_root)))
 
-        saved:=e.new_project()
-        if !testing.expect(t,e.save_project(root,&saved)=="") { return }
-        loaded,err:=load_authored_project(local,root)
-        testing.expect(t,err=="" && len(loaded.graphs)==0,"Saved demo edits take precedence over the built-in graphs")
+        previous:=Startup_Project_Selection{format_version=1,root=demo}
+        if !testing.expect(t,open_project_directory(a,demo,&previous),a.status) { return }
+        testing.expect(t,a.explore_only && same_path(a.project.exploration_source,demo))
+        testing.expect(t,e.path_is_within(e.join_path(local,"build"),a.workspace_root))
+        testing.expect(t,!generate_project(a,true))
+        start_compiler(a,.Build,true)
+        testing.expect(t,a.process_job==nil)
+        testing.expect(t,save_editor(a,include_workspace=false)=="")
+
+        authored:=e.new_project()
+        for root in ([]string{example,demo}) {
+            output:=e.join_path(root,"new.odin")
+            files:=[]e.Generated_File{{path=output,content=source_text}}
+            testing.expect(t,e.write_generated(local,&authored,files,local_root=local)=="Bundled examples and demos are read-only")
+            testing.expect(t,!os.exists(output) && !os.exists(e.metadata_dir(root)))
+        }
     }
 
     expect_source_marker :: proc(t:^testing.T,catalog:^e.Catalog,source,marker:string) {
@@ -400,7 +425,7 @@ when ODIN_TEST {
         testing.expect(t,restore_startup_project(b) && b.explore_only && same_path(b.root,source) &&
             same_path(b.workspace_root,workspace),"Exploration restores an explicitly chosen detached workspace")
         data,_:=os.read_entire_file(preference,context.temp_allocator)
-        recent:=decode_recent_projects(data)
+        recent:=decode_recent_projects(local,data)
         testing.expect(t,len(b.recent_projects)==3 && slice.equal(b.recent_projects[:],recent[:]),"A fresh launch restores the entire menu")
         if testing.expect(t,len(recent)==3) {
             testing.expect(t,recent[0].root==source && recent[0].workspace_root==workspace && recent[0].explore_only)
@@ -416,7 +441,7 @@ when ODIN_TEST {
             !os.exists(e.join_path(source,"build")),"Remembering exploration never writes into its source tree")
 
         if !testing.expect(t,os.write_entire_file(preference,"invalid JSON")==nil) { return }
-        testing.expect(t,!restore_startup_project(b) && same_path(b.root,demo) && !b.explore_only &&
-            b.workspace_root=="","Invalid saved JSON safely returns to the demo")
+        testing.expect(t,!restore_startup_project(b) && same_path(b.root,demo) && b.explore_only &&
+            e.path_is_within(e.join_path(local,"build"),b.workspace_root),"Invalid saved JSON returns to the read-only demo")
     }
 }
