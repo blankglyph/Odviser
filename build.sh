@@ -121,8 +121,7 @@ demo opens on first launch, and Odviser stores local data in that folder.
 The archive includes SDL3 and SDL3_ttf. Use a glibc-based Linux system with
 its desktop and graphics libraries installed.
 
-To check, build, or run an Odin project from Odviser, install Odin and put it
-on PATH, or set the compiler and Odin root in Odviser's Settings.
+All projects open read-only while authoring is disabled.
 EOF
     task_archive="$task_package_name.tar.gz"
     tar -czf "$task_package_work/$task_archive" -C "$task_package_work" "$task_package_name"

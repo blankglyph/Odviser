@@ -30,16 +30,16 @@ hashed_workspace :: proc(base,source:string) -> string {
     return e.join_path(base,fmt.aprintf("%s-%x",filepath.base(source),hash.fnv64a(transmute([]u8)key)))
 }
 
-requires_exploration :: proc(local_root, source: string) -> bool {
-    return !e.path_is_within(local_root, source) || e.is_bundled_source(local_root, source)
-}
-
 exploration_workspace_for_source :: proc(local_root, source: string, requested := "") -> string {
     if requested != "" && !same_path(source, requested) { return requested }
     if e.is_bundled_source(local_root, source) {
         return hashed_workspace(e.join_path(local_root, "build", "bundled-exploration"), source)
     }
     return source
+}
+
+uses_detached_workspace :: proc(local_root,source,workspace:string) -> bool {
+    return workspace!="" && !same_path(workspace,source) && !same_path(workspace,exploration_workspace_for_source(local_root,source))
 }
 // A detached layout under Odviser/build serves as a shortcut to its saved
 // owner. A source folder can carry its own or a copied exploration layout.
@@ -90,7 +90,7 @@ restore_legacy_metadata :: proc(a:^Editor,source,layout:string) -> string {
     }
     return ""
 }
-load_exploration_workspace :: proc(a:^Editor,source,workspace:string) -> (p:e.Project,err:string) {
+load_exploration_workspace :: proc(a:^Editor,source,workspace:string,initial:^e.Project=nil) -> (p:e.Project,err:string) {
     if !os.is_directory(source) { err=fmt.aprintf("Folder not found: %s",source); return }
     if err=e.validate_exploration_workspace(a.local_root,source,workspace); err!="" { return }
     path:=e.exploration_project_path(source,workspace)
@@ -103,7 +103,14 @@ load_exploration_workspace :: proc(a:^Editor,source,workspace:string) -> (p:e.Pr
     p,err=e.load_project_file(path)
     if err!="" {
         if os.exists(path) { return }
-        p=e.new_project(); err=""
+        p=initial^ if initial!=nil else e.new_project()
+        err=""
+    }
+    if initial!=nil {
+        // Use the current authored definitions even if layouts were saved
+        // against an older version of the project.
+        p.graphs=initial.graphs; p.types=initial.types; p.generated=initial.generated
+        p.next_id=max(p.next_id,initial.next_id)
     }
     if !in_project && p.exploration_source!="" && !same_path(e.resolve_path(workspace,p.exploration_source),source) {
         err="This workspace belongs to another source tree. Choose a separate local workspace."; return
@@ -122,34 +129,49 @@ validate_screenshot :: proc(a:^Editor) -> string {
     if err:=os.make_directory_all(filepath.dir(path)); err!=nil && !os.is_directory(filepath.dir(path)) { return fmt.aprintf("Cannot create screenshot directory: %v",err) }
     return ""
 }
-prepare_editor_project :: proc(a:^Editor) -> string {
+load_editor_project :: proc(a:^Editor,root,workspace:^string,exploring:^bool) -> (p:e.Project,err:string) {
+    if !os.is_directory(root^) { return {},fmt.aprintf("Folder not found: %s",root^) }
+    exploring^=exploring^ || project_requires_exploration(root^)
+    if err=e.validate_plain_path(e.project_path(root^)); err!="" { return }
+    p,err=e.load_project(root^)
     // A saved exploration workspace is also a safe launch target. Recover its
-    // source path before indexing, and never treat it as an authored project.
-    if !os.is_directory(a.root) { return fmt.aprintf("Folder not found: %s",a.root) }
-    if requires_exploration(a.local_root, a.root) { a.explore_only=true }
-    p:e.Project; err:string
-    if !a.explore_only { p,err=e.load_project(a.root) }
+    // source before evaluating the project's access setting.
     if err=="" && p.exploration_source!="" {
-        a.workspace_root=a.root; a.root=source_for_project_folder(a.local_root,a.workspace_root,&p); a.explore_only=true
+        source:=source_for_project_folder(a.local_root,root^,&p)
+        if !same_path(source,root^) { workspace^=root^; root^=source; exploring^=true }
     }
+    if exploring^ {
+        workspace^=exploration_workspace_for_source(a.local_root,root^,workspace^)
+        initial:=&p if err=="" && p.exploration_source=="" else nil
+        return load_exploration_workspace(a,root^,workspace^,initial)
+    }
+    workspace^=root^
+    if err!="" && !os.exists(e.project_path(root^)) { return e.new_project(),"" }
+    if err=="" { p.exploration_source=""; p.exploration_source_version=0 }
+    return
+}
+
+prepare_editor_project :: proc(a:^Editor) -> string {
+    if !os.is_directory(a.root) { return fmt.aprintf("Folder not found: %s",a.root) }
+    p,err:=load_editor_project(a,&a.root,&a.workspace_root,&a.explore_only)
     if a.explore_only {
-        a.workspace_root=exploration_workspace_for_source(a.local_root, a.root, a.workspace_root)
-        p,err=load_exploration_workspace(a,a.root,a.workspace_root)
         if err!="" { return err }
         a.project=p; a.status=fmt.aprintf("Exploring source. Metadata folder: %s",e.metadata_dir(a.workspace_root))
     } else {
-        a.workspace_root=a.root
         if err!="" {
             a.project=e.new_project()
-            if os.exists(e.project_path(a.root)) { a.status=err; a.protected_project=true }
-            else { a.status="New project. Create a procedure or open a project directory." }
-        } else { a.project=p; a.status="Project loaded" }
+            a.status=err; a.protected_project=true
+        } else {
+            a.project=p
+            a.status="Project loaded" if os.exists(e.project_path(a.root)) else "New project. Create a procedure or open a project directory."
+        }
     }
     return validate_screenshot(a)
 }
-validate_compiler_workspace :: proc(local_root,root:string,config:e.Config) -> string {
+validate_compiler_workspace :: proc(root:string,config:e.Config) -> string {
     for path in ([]string{root,e.resolve_path(root,config.entry_package),e.resolve_path(root,config.working_directory),e.join_path(root,".odviser","build"),e.executable_path(root)}) {
-        if err:=e.validate_local_output(local_root,path); err!="" { return err }
+        if !e.path_is_within(root,path) { return "Compiler paths must stay inside the project directory" }
+        if err:=e.validate_plain_path(path); err!="" { return err }
     }
     return ""
 }

@@ -4,12 +4,12 @@ import "core:hash"
 import "core:os"
 import "core:path/filepath"
 
-save_type_source :: proc(local_root,root,path,original,updated:string,p:^Project) -> string {
-    return save_declaration_source(local_root,root,path,original,updated,p,"type")
+save_type_source :: proc(root,path,original,updated:string,p:^Project) -> string {
+    return save_declaration_source(root,path,original,updated,p,"type")
 }
 
-save_declaration_source :: proc(local_root,root,path,original,updated:string,p:^Project,kind:string) -> string {
-    if err:=source_write_error(local_root,root,path,p); err!="" { return err }
+save_declaration_source :: proc(root,path,original,updated:string,p:^Project,kind:string) -> string {
+    if err:=source_write_error(root,path,p); err!="" { return err }
     current,read_error:=os.read_entire_file(path,context.temp_allocator)
     if read_error!=nil { return cat("Cannot read the ",kind,"'s source file.") }
     if string(current)!=original { return cat("The source file changed. Refresh before applying this ",kind," edit.") }
@@ -17,7 +17,7 @@ save_declaration_source :: proc(local_root,root,path,original,updated:string,p:^
     relative,_:=relative_path(root,path)
     for record in p.generated { if (record.path==relative || record.path==path) && record.content_hash!=hash.fnv64a(current) { return cat("The generated file has external edits. Preserve them before editing this ",kind,".") } }
     temporary:=cat(path,".odviser-",kind,".tmp")
-    if err:=validate_local_output(local_root,temporary); err!="" { return err }
+    if err:=validate_plain_path(temporary); err!="" { return err }
     if os.exists(temporary) { return cat("A previous ",kind,"-edit temporary file exists. Preserve or remove it before retrying.") }
     if err:=os.write_entire_file(temporary,updated); err!=nil { return cat("Cannot write the ",kind," edit.") }
     if err:=os.rename(temporary,path); err!=nil { _=os.remove(temporary); return cat("Cannot replace the ",kind,"'s source file.") }

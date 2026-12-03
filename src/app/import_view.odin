@@ -119,7 +119,7 @@ import_view_apply :: proc(a:^Editor) -> bool {
     for imp,i in entry.file.imports { if imp.pos.offset==entry.source.offset { index=i; break } }
     if index<0 || index>=len(parsed.imports) { state.error="The import list changed. Refresh before editing."; return false }
     offset:=parsed.imports[index].pos.offset; path:=strings.clone(entry.source.file)
-    if err=e.save_declaration_source(a.local_root,a.root,path,state.original,updated,&a.project,"import"); err!="" { state.error=err; return false }
+    if err=e.save_declaration_source(a.root,path,state.original,updated,&a.project,"import"); err!="" { state.error=err; return false }
     import_view_update_graphs(a,path,&state.description,text_get(&state.alias),text_get(&state.path))
     a.dirty=true; reindex_declaration_view(a,.Import,path,offset=offset)
     return true

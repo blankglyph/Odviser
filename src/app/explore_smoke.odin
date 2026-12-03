@@ -5,6 +5,7 @@ import "core:os"
 import "core:strings"
 import e "../engine"
 import gfx "../desktop"
+import ui "../ui"
 
 // The real external source is only parsed. All persistence and screenshots are
 // routed through the same validated local workspace used by the desktop app.
@@ -48,7 +49,30 @@ exploration_smoke_input :: proc(a:^Editor,frame:int) {
     case 3:
         switch_view_mode(a,.Relationships)
         open_overview(a,exploration_smoke_key)
+        if !PROJECT_AUTHORING_ENABLED { smoke_hover_menu_command(a,.File,"Project mode: Read-only") }
+    case 4:
+        if !PROJECT_AUTHORING_ENABLED { smoke_hover_menu_command(a,.File,"Project mode: Read-only") }
+    case 5:
+        if !PROJECT_AUTHORING_ENABLED {
+            greyed,first_line,second_line:=false,false,false
+            for command in a.ui.commands {
+                label,ok:=command.variant.(ui.Command_Text)
+                if !ok { continue }
+                switch label.str {
+                case "Project mode: Read-only": greyed=label.color==a.ui.style.colors[.DISABLED_TEXT]
+                case PROJECT_AUTHORING_DISABLED_LINE_1: first_line=true
+                case PROJECT_AUTHORING_DISABLED_LINE_2: second_line=true
+                }
+            }
+            smoke_expect(greyed && first_line && second_line,"The disabled File menu control displays its tooltip on hover")
+            exploration_capture(a,"project-mode-tooltip.png")
+            smoke_button(.LEFT,true); smoke_button(.LEFT,false)
+        }
     case 6:
+        if !PROJECT_AUTHORING_ENABLED {
+            smoke_expect(a.explore_only && a.popup==.MainMenu,"Clicking the disabled project mode leaves the menu open and access unchanged")
+            close_popup(a)
+        }
         smoke_expect(a.view_mode==.Relationships && a.viewing && a.view.read_only && a.relation_overview,"Relationship neighborhood is read-only and stays in Relationships mode")
         for n in a.view.nodes { if n.callee==exploration_smoke_key { exploration_smoke_node=n.id; break } }
         smoke_expect(exploration_smoke_node!=0,"Focused declaration remains on the graph")

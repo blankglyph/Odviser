@@ -1,6 +1,8 @@
 # Project files, source edits, and compiler jobs
 
-For an authored project, the folder you open contains both its Odin package and the editor's project file. An external project defaults to read-only exploration with metadata in its `.odviser` folder. Bundled examples and demos use read-only exploration with metadata under `build/bundled-exploration`. Sessions launched with an explicit detached workspace use that workspace's `.odviser` folder. [How a workspace is chosen](../src/app/exploration_workspace.odin) · [Documentation overview](README.md)
+Odviser stores the project's access preference in `.odviser/access.json`. A missing or invalid setting defaults to read-only. A project can carry `{"writable":true}`, but authoring is currently suspended for every project. Hover over **File → Project mode** to see why. [Access setting](../src/app/project_access.odin)
+
+Read-only projects use their own `.odviser` folder for browsing state by default. Bundled examples and demos store browsing state under `build/bundled-exploration`. An explicit detached workspace uses its own `.odviser` folder. [Workspace selection](../src/app/exploration_workspace.odin) · [Documentation overview](README.md)
 
 ## What lives where
 
@@ -8,6 +10,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 
 | Relative to | File | What to look for |
 | --- | --- | --- |
+| Project | `.odviser/access.json` | The optional `writable` preference. It travels with the project. |
 | Authored project | `.odviser/project.json` | The graph and socket IDs, wires, settings, annotations, view layouts, and hashes of generated files. Odviser creates this file when you save an authored project. |
 | Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
@@ -18,9 +21,11 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Odviser checkout | `.odviser/window.json` | The windowed size and whether Odviser opens maximized. |
 | Odviser checkout | `build/last-project.json` | The ten most recently opened projects and source folders, including their exploration workspaces. The newest entry is the default at launch. |
 
-The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Generate an example project](README.md#run-a-program-and-follow-it-through-the-code) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
+The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Bundled demo walkthrough](README.md#follow-a-program-through-the-code) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
 
 ## Which action writes which file?
+
+In the current build, **Save** records notes, layouts, and browsing state. The authoring behavior below is documented for development reference.
 
 - **Save** records the current project, including incomplete graph edits. This lets you close a project with an invalid draft and come back to fix it. **Generate** validates the authored graphs, writes source and line maps, and saves the updated project. [Editor commands](../src/app/main.odin) · [Generated output](../src/engine/generate.odin)
 - **Create procedure** on an Explorer file creates a graph, associates it with that file, and gives it an initial Return. For a procedure with results, the editor also creates declarations to supply zero values. The creation dialog generates that destination immediately. Later Generate actions replace its managed section while preserving its handwritten prefix and suffix. [Explorer procedure creation](../src/app/explorer_authoring.odin) · [Marked sections and source preservation tests](../tests/source_authoring.odin)
@@ -37,6 +42,6 @@ The project format is currently version 2. Loading checks the version and normal
 | Generate identifies an invalid card | Its diagnostic already contains a graph and, when available, a node ID. Start at that card's inputs, scope, and execution order. |
 | Odin reports a compile error on a generated line | The worker matches the reported path and line against the current source map. A match can select the responsible node or procedure. A diagnostic in handwritten code opens its source location. |
 | A successful build prints an unexpected value | Compare the generated Odin and the captured output. For a wrong relative file path at runtime, inspect `working_directory` and `run_arguments` in the project settings. |
-| Check, Build, and Run are unavailable | Inspect the workspace mode. Bundled samples and external source trees open read-only. To exercise compilation, create an authored project in a writable folder with `--demo build/practice-demo`. |
+| Check, Build, and Run are unavailable | Authoring is suspended for all projects. |
 
 The acceptance tests include a compiler error mapped to a call, a signature error mapped to its procedure, a stopped executable, and generated-file conflicts. [Compiler and persistence tests](../tests/acceptance.odin) · [Read-only workspace tests](../tests/exploration_workspace.odin)

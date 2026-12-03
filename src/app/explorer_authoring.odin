@@ -10,7 +10,7 @@ import ui "../ui"
 explorer_write_error :: proc(a:^Editor,path:string) -> string {
     if a.explore_only { return "This source project is read-only. Open a writable Odviser project to create files and declarations." }
     if a.protected_project { return "The project metadata is unreadable. Open another project before authoring." }
-    return e.source_write_error(a.local_root,a.root,path,&a.project)
+    return e.source_write_error(a.root,path,&a.project)
 }
 
 explorer_create_under_selection :: proc(a:^Editor,kind:e.Source_Item) {
@@ -60,7 +60,7 @@ explorer_create_submit :: proc(a:^Editor) -> bool {
     path:=a.explorer_context_path; kind:=a.explorer_action
     if err:=explorer_write_error(a,path); err!="" { a.explorer_error=err; return false }
     if kind==.Directory || kind==.File {
-        created,err:=e.create_source_container(a.local_root,a.root,path,text_get(&a.explorer_name),text_get(&a.explorer_package),kind,&a.project)
+        created,err:=e.create_source_container(a.root,path,text_get(&a.explorer_name),text_get(&a.explorer_package),kind,&a.project)
         if err!="" { a.explorer_error=err; return false }
         container_kind:=Catalog_Tree_Kind.Directory; if kind==.File { container_kind=.File }
         explorer_reveal(a,created,container_kind); select_catalog_container(a,container_kind,created)
@@ -101,7 +101,7 @@ explorer_create_submit :: proc(a:^Editor) -> bool {
     case .ForeignImport: declaration=fmt.aprintf("foreign import %s %q",name,value)
     case .Declaration: declaration=value; name=""
     }
-    _,err:=e.append_source_declaration(a.local_root,a.root,path,declaration,name,&a.project)
+    _,err:=e.append_source_declaration(a.root,path,declaration,name,&a.project)
     if err!="" { a.explorer_error=err; return false }
     a.dirty=true; explorer_reveal(a,path,.File); select_catalog_container(a,.File,path)
     a.popup=.None; a.status="Declaration added to the selected file."; return true
@@ -157,7 +157,7 @@ explorer_create_procedure :: proc(a:^Editor) -> bool {
     before:=e.node_by_id(g,previous); ret_node:=e.node_by_id(g,ret)
     _=e.connect(&a.project,g,previous,before.outputs[0].id,ret,ret_node.inputs[0].id)
     files,diagnostics:=e.generate(&a.project,a.root,path)
-    err:=""; if len(diagnostics)>0 { err=diagnostics[0].message } else { err=e.write_generated(a.root,&a.project,files[:],local_root=a.local_root) }
+    err:=""; if len(diagnostics)>0 { err=diagnostics[0].message } else { err=e.write_generated(a.root,&a.project,files[:]) }
     if err!="" { pop(&a.project.graphs); a.explorer_error=err; return false }
     explorer_reveal(a,path,.File); open_graph(a,id); frame_graph(a,false); a.popup=.None; a.status="Created an editable procedure in the selected file."; return true
 }

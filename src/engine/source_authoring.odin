@@ -35,10 +35,10 @@ source_graph_parts :: proc(path:string) -> (prefix,suffix,original,err:string) {
     return
 }
 
-source_write_error :: proc(local_root,root,path:string,p:^Project) -> string {
+source_write_error :: proc(root,path:string,p:^Project) -> string {
     if p.exploration_source!="" { return "This source project is read-only." }
     if !path_is_within(root,path) { return "Choose a destination inside the open project." }
-    if err:=validate_local_output(local_root,path); err!="" { return err }
+    if err:=validate_plain_path(path); err!="" { return err }
     return ""
 }
 
@@ -77,13 +77,13 @@ source_package_name :: proc(directory:string) -> string {
     return name
 }
 
-create_source_container :: proc(local_root,root,parent,name,package_name:string,kind:Source_Item,p:^Project) -> (path,err:string) {
+create_source_container :: proc(root,parent,name,package_name:string,kind:Source_Item,p:^Project) -> (path,err:string) {
     name:=strings.trim_space(name)
     if kind!=.Directory && kind!=.File { return "","Choose a file or directory." }
     if name=="" { return "","Enter a file or directory name." }
     if kind==.File && !strings.has_suffix(name,".odin") { name=cat(name,".odin") }
     path,err=source_child_path(parent,name); if err!="" { return }
-    if err=source_write_error(local_root,root,path,p); err!="" { return }
+    if err=source_write_error(root,path,p); err!="" { return }
     if !os.is_directory(parent) { return path,"The destination directory no longer exists." }
     if os.exists(path) { return path,"A file or directory with that name already exists." }
     if kind==.Directory {
@@ -109,8 +109,8 @@ create_source_container :: proc(local_root,root,parent,name,package_name:string,
 // Additions preserve every existing byte and reject invalid syntax and package
 // symbol collisions before writing. Graph-generated files keep their conflict
 // protection; additions to their handwritten portion update the saved hash.
-append_source_declaration :: proc(local_root,root,path,text,name:string,p:^Project) -> (source:Source_Location,err:string) {
-    if err=source_write_error(local_root,root,path,p); err!="" { return }
+append_source_declaration :: proc(root,path,text,name:string,p:^Project) -> (source:Source_Location,err:string) {
+    if err=source_write_error(root,path,p); err!="" { return }
     if filepath.base(path)=="odviser_generated.odin" { return source,"Use an ordinary Odin file for new declarations." }
     if strings.trim_space(text)=="" { return source,"Enter an Odin declaration." }
     if strings.contains(text,SOURCE_GRAPH_BEGIN) || strings.contains(text,SOURCE_GRAPH_END) { return source,"Procedure ownership markers cannot be added as declarations." }
@@ -147,7 +147,7 @@ append_source_declaration :: proc(local_root,root,path,text,name:string,p:^Proje
         if aliases[alias] { return source,"An import with that alias already exists in this file." }; aliases[alias]=true
     }
     temporary:=cat(path,".tmp")
-    if path_error:=validate_local_output(local_root,temporary); path_error!="" { return source,path_error }
+    if path_error:=validate_plain_path(temporary); path_error!="" { return source,path_error }
     if os_error:=os.write_entire_file(temporary,content); os_error!=nil { return source,fmt.aprintf("Cannot add declaration: %v",os_error) }
     if os_error:=os.rename(temporary,path); os_error!=nil { return source,fmt.aprintf("Cannot replace source file: %v",os_error) }
     for &record in p.generated { if record.path==relative || record.path==path { record.content_hash=hash.fnv64a(transmute([]u8)content) } }

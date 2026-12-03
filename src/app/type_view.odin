@@ -93,7 +93,7 @@ type_view_apply :: proc(a:^Editor) -> bool {
     if err!="" { state.error=err; return false }
     if updated==state.original { state.error=""; a.status="Type definition is unchanged."; return true }
     if managed!=nil { checkpoint(a) }
-    if err=e.save_type_source(a.local_root,a.root,entry.source.file,state.original,updated,&a.project); err!="" { state.error=err; return false }
+    if err=e.save_type_source(a.root,entry.source.file,state.original,updated,&a.project); err!="" { state.error=err; return false }
     if managed!=nil {
         managed.name=strings.clone(name)
         if managed.kind==.Struct { for member,index in members { managed.fields[index].name=strings.clone(member.name); managed.fields[index].type_name=strings.clone(member.type_name) } }
