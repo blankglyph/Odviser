@@ -22,7 +22,8 @@ tracking_snapshot_import_controls :: proc(t:^testing.T) {
 
 TRACKING_FIXTURE :: "tests/fixtures/memory_runtime"
 tracking_test_write :: proc(t:^testing.T,dir:string,s:trace.Snapshot)->string {
-    testing.expect(t,os.make_directory_all(dir)==nil)
+    dir_err:=os.make_directory_all(dir)
+    testing.expectf(t,dir_err==nil || dir_err==.Exist && os.is_directory(dir),"Create %s: %v",dir,dir_err)
     file:=e.join_path(dir,"sample.json"); bytes,err:=json.marshal(s)
     testing.expect(t,err==nil && os.write_entire_file(file,bytes)==nil); return file
 }

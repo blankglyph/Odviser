@@ -16,6 +16,13 @@ if [ "$task_mode" = debug ] && [ "$task_explicit_release" = true ]; then
     printf 'Choose either release or debug\n' >&2
     exit 2
 fi
+if task_odin_version=$(odin version 2>/dev/null); then
+    case "$task_odin_version" in
+        *' version dev-2026-10'|*' version dev-2026-10:'*|*' version dev-2026-10-'*)
+            printf '%s\n' 'Warning: Odin dev-2026-10 is the minimum supported version. Support for it will be removed in a future Odviser release.' >&2
+            ;;
+    esac
+fi
 mkdir -p build/temp build/licenses
 export TMPDIR="$PWD/build/temp"
 cp src/desktop/fonts/OFL.txt build/licenses/NotoSans.txt
@@ -28,7 +35,7 @@ fi
 odin build src/app "-out:$task_output" "-define:ODVISER_HOME=$PWD" "$task_flags"
 printf 'Built %s\n' "$task_output"
 if [ "$task_test" = true ]; then
-    odin test tests -out:build/acceptance
+    odin test tests -out:build/acceptance-tests
     odin test src/app -out:build/app-tests
     odin test src/ui -out:build/ui-tests
     odin test src/desktop -out:build/desktop-tests

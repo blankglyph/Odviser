@@ -77,6 +77,7 @@ Context :: struct {
     frame_strings: mem.Dynamic_Arena,
     text_input: strings.Builder,
     editor: edit.State,
+    text_edit_builder: strings.Builder,
     text_offset: i32,
     text_edit_kind: Text_Edit_Kind,
     text_hovered, text_drag_words: bool,

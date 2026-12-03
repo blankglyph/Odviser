@@ -32,7 +32,9 @@ memory_imported_production_in_test_directories :: proc(t:^testing.T) {
     }
     for file,src in sources {
         path:=e.join_path(root,file)
-        testing.expect(t,os.make_directory_all(filepath.dir(path))==nil)
+        dir:=filepath.dir(path)
+        err:=os.make_directory_all(dir)
+        testing.expectf(t,err==nil || err==.Exist && os.is_directory(dir),"Create %s: %v",dir,err)
         testing.expect(t,os.write_entire_file(path,transmute([]u8)src.code)==nil)
     }
     for target in ([2]string{"windows_amd64","linux_amd64"}) { for exclude in ([2]bool{false,true}) {

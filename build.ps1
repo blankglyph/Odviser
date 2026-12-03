@@ -1,6 +1,10 @@
 param([switch]$Release, [switch]$Debug, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 if ($Release -and $Debug) { throw 'Choose either -Release or -Debug' }
+$odinVersion = & odin version
+if ($odinVersion -match ' version dev-2026-10(?:[:-]|$)') {
+    Write-Warning 'Odin dev-2026-10 is the minimum supported version. Support for it will be removed in a future Odviser release.'
+}
 Push-Location $PSScriptRoot
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP

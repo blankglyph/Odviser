@@ -4,7 +4,6 @@ import "base:runtime"
 import "core:os"
 import "core:fmt"
 import "core:strings"
-import "core:strconv"
 import "core:hash"
 import "core:path/filepath"
 import ast "core:odin/ast"
@@ -570,8 +569,6 @@ index_catalog_package :: proc(s:^Index_State,pkg:^Catalog_Package_Files) {
         append(&s.catalog.entries,entry)
     }
 }
-// Keep tokenizer string decoding behind this helper for import paths.
-strconv_unquote :: proc(s:string) -> (string,bool) { value,_,ok:=strconv.unquote_string(s); return value,ok }
 // Lexical names bound inside the declaration being walked. Scopes record a mark
 // into the undo log and pop back to it, instead of copying the visible names.
 Reference_Locals :: struct { counts:map[string]int, log:[dynamic]string }

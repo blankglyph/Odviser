@@ -65,13 +65,15 @@ memory_wire_plan :: proc(w:^Memory_Wire,info:^runtime.Type_Info) -> ^Memory_Wire
     plan:=new(Memory_Wire_Type,w.scratch); plan.info=info; w.plans[info.id]=plan
     if info.id==Cleanup_Graph { plan.kind=.Graph; return plan }
     #partial switch t in runtime.type_info_base(info).variant {
-    case runtime.Type_Info_Integer,runtime.Type_Info_Enum:
+    case ^runtime.Type_Info_Integer when RTTI_POINTER_VARIANTS else runtime.Type_Info_Integer,
+         ^runtime.Type_Info_Enum when RTTI_POINTER_VARIANTS else runtime.Type_Info_Enum:
         plan.kind=.Integer if info.size==size_of(i64) else .Scalar
-    case runtime.Type_Info_Boolean,runtime.Type_Info_Bit_Set:
+    case ^runtime.Type_Info_Boolean when RTTI_POINTER_VARIANTS else runtime.Type_Info_Boolean,
+         ^runtime.Type_Info_Bit_Set when RTTI_POINTER_VARIANTS else runtime.Type_Info_Bit_Set:
         plan.kind=.Scalar
-    case runtime.Type_Info_String:
+    case ^runtime.Type_Info_String when RTTI_POINTER_VARIANTS else runtime.Type_Info_String:
         if !t.is_cstring { plan.kind=.Text }
-    case runtime.Type_Info_Struct:
+    case ^runtime.Type_Info_Struct when RTTI_POINTER_VARIANTS else runtime.Type_Info_Struct:
         if .raw_union in t.flags { break }
         plan.kind=.Record
         fields:=make([]Memory_Wire_Field,t.field_count,w.scratch)
@@ -81,19 +83,19 @@ memory_wire_plan :: proc(w:^Memory_Wire,info:^runtime.Type_Info) -> ^Memory_Wire
             fields[used]={t.offsets[i],memory_wire_plan(w,t.types[i])}; used+=1
         }
         plan.fields=fields[:used]
-    case runtime.Type_Info_Pointer:
+    case ^runtime.Type_Info_Pointer when RTTI_POINTER_VARIANTS else runtime.Type_Info_Pointer:
         if t.elem!=nil && (t.elem.id==Memory_Call_Path || t.elem.id==Allocator_Interface) {
             plan.kind=.Object; plan.elem=memory_wire_plan(w,t.elem)
         }
-    case runtime.Type_Info_Array:
+    case ^runtime.Type_Info_Array when RTTI_POINTER_VARIANTS else runtime.Type_Info_Array:
         plan.kind=.Array; plan.count=t.count; plan.elem=memory_wire_plan(w,t.elem)
-    case runtime.Type_Info_Enumerated_Array:
+    case ^runtime.Type_Info_Enumerated_Array when RTTI_POINTER_VARIANTS else runtime.Type_Info_Enumerated_Array:
         plan.kind=.Array; plan.count=t.count; plan.elem=memory_wire_plan(w,t.elem)
-    case runtime.Type_Info_Slice:
+    case ^runtime.Type_Info_Slice when RTTI_POINTER_VARIANTS else runtime.Type_Info_Slice:
         plan.kind=.Slice; plan.elem=memory_wire_plan(w,t.elem)
-    case runtime.Type_Info_Dynamic_Array:
+    case ^runtime.Type_Info_Dynamic_Array when RTTI_POINTER_VARIANTS else runtime.Type_Info_Dynamic_Array:
         plan.kind=.Dynamic; plan.elem=memory_wire_plan(w,t.elem)
-    case runtime.Type_Info_Map:
+    case ^runtime.Type_Info_Map when RTTI_POINTER_VARIANTS else runtime.Type_Info_Map:
         plan.kind=.Map; plan.key=memory_wire_plan(w,t.key)
         plan.elem=memory_wire_plan(w,t.value); plan.map_info=t.map_info
     }
