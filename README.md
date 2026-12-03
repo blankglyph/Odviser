@@ -39,6 +39,8 @@ The normal build is optimized for interactive use. `./build.ps1 -Debug` creates 
 
 See [performance measurements and profiling commands](docs/performance.md) for the Explorer and canvas improvements. `-Test` runs the engine, app, widget, and desktop backend tests.
 
+`./build.ps1 -Package -Test` creates `build/Odviser-windows-x64.zip`. Extract it to a writable folder and open `Odviser.exe`. The bundled demo opens without an Odin installation. To check, build, or run an Odin project from the app, install Odin and put it on `PATH` or configure it in Settings.
+
 Linux:
 
 ```sh

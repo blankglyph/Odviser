@@ -462,7 +462,7 @@ inspect_project_catalog :: proc(local,folder:string) -> (catalog:e.Catalog,err:s
     root:=source_for_project_folder(local,folder,&p)
     if !os.is_directory(root) { return {},fmt.aprintf("Folder not found: %s",root) }
     workspace:=folder
-    if !os.is_directory(p.config.odin_root) { p.config.odin_root=ODIN_ROOT }
+    e.set_default_odin_root(&p.config)
     // Inspection is read-only, including when the cache is missing or stale.
     p.config.exclusions,err=read_analysis_scope(local,analysis_scope_path(local,root,workspace),p.config.exclusions)
     if err!="" { return }
@@ -494,7 +494,7 @@ cli :: proc(args:[]string) -> bool {
     if command=="--literals-demo" { err:=e.create_literals_demo_files(root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }; fmt.println("Created Literals demo:",root); return true }
     loaded,err:=load_authored_project(odviser_home(),root); if err!="" { fmt.eprintln(err); os.exit(1) }; p=loaded
     if p.exploration_source!="" { fmt.eprintln("Read-only exploration workspace: generation, check, build, and run are disabled"); os.exit(2) }
-    if !os.is_directory(p.config.odin_root) { p.config.odin_root=ODIN_ROOT }
+    e.set_default_odin_root(&p.config)
     if command!="--generate" { if err:=validate_compiler_workspace(odviser_home(),root,p.config); err!="" { fmt.eprintln(err); os.exit(2) } }
     files,diagnostics:=e.generate(&p,root)
     if len(diagnostics)>0 { for d in diagnostics { fmt.eprintln(d.message) }; os.exit(1) }
@@ -643,7 +643,7 @@ main :: proc() {
     if err:=prepare_editor_project(a); err!="" { fmt.eprintln(err); os.exit(2) }
     if !install_project(a,a.project) { fmt.eprintln("Cannot prepare the project document"); os.exit(2) }
     if err:=remember_startup_project(a); err!="" { fmt.eprintln(err) }
-    if !os.is_directory(a.project.config.odin_root) { a.project.config.odin_root=ODIN_ROOT }
+    e.set_default_odin_root(&a.project.config)
     if a.project.workspace.left_width>0 { a.left_width=a.project.workspace.left_width; a.right_width=a.project.workspace.right_width; a.bottom_height=a.project.workspace.bottom_height }
     if len(a.project.graphs)>0 { id:=a.project.workspace.active_graph; if e.graph_by_id(&a.project,id)==nil { id=a.project.graphs[len(a.project.graphs)-1].id }; open_graph(a,id) }
     if len(a.project.graphs)>0 && !a.explore_only { _=generate_project(a,false) }

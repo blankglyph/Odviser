@@ -10,8 +10,18 @@ import e "../engine"
 
 ODVISER_HOME :: #config(ODVISER_HOME, "")
 odviser_home :: proc(loc:=#caller_location) -> string {
-    when ODVISER_HOME!="" { return e.absolute_path(ODVISER_HOME) }
-    return e.absolute_path(e.join_path(filepath.dir(loc.file_path),"..",".."))
+    when e.ODVISER_PORTABLE {
+        directory, err := os.get_executable_directory(context.allocator)
+        if err != nil {
+            fmt.eprintln("Cannot locate the Odviser executable:", err)
+            os.exit(1)
+        }
+        return directory
+    } else when ODVISER_HOME != "" {
+        return e.absolute_path(ODVISER_HOME)
+    } else {
+        return e.absolute_path(e.join_path(filepath.dir(loc.file_path), "..", ".."))
+    }
 }
 same_path :: e.same_path
 hashed_workspace :: proc(base,source:string) -> string {
