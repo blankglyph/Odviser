@@ -36,13 +36,30 @@ memory_finding_review_controls :: proc(t:^testing.T) {
 }
 
 report_test_workspace :: proc()->string {
-    return e.join_path(e.absolute_path("build"),"memory-report-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
+    return e.temporary_project_path("test")
 }
-report_test_open :: proc(src,workspace:string)->^Editor {
-    a:=path_test_editor(src); a.local_root=e.absolute_path("."); a.workspace_root=workspace; a.explore_only=true
-    a.project.config.odin_root=ODIN_ROOT // path_test_editor indexed this toolchain
+// Copy tracked fixtures before any test writes project metadata.
+copy_test_project :: proc(src,destination:string) {
+    if os.is_directory(destination) { return }
+    if os.make_directory_all(destination)!=nil { panic("Cannot create the test project") }
+    entries,err:=os.read_all_directory_by_path(src,context.temp_allocator)
+    if err!=nil { panic("Cannot read the test project") }
+    for entry in entries {
+        target:=e.join_path(destination,entry.name)
+        if entry.type==.Directory && entry.name!=".odviser" {
+            copy_test_project(entry.fullpath,target)
+        } else if strings.has_suffix(entry.name,".odin") && os.copy_file(target,entry.fullpath)!=nil {
+            panic("Cannot copy the test source")
+        }
+    }
+}
+report_test_open :: proc(src,project:string)->^Editor {
+    copy_test_project(src,project)
+    a:=path_test_editor(project); a.local_root=e.absolute_path("."); a.explore_only=true
+    a.project.config.odin_root=ODIN_ROOT
     return a
 }
+
 report_test_close :: proc(a:^Editor) {
     path_test_close(a); delete(a.status_owned,runtime.heap_allocator())
 }
@@ -71,28 +88,28 @@ report_test_accept :: proc(t:^testing.T,a:^Editor,reason:string) {
 memory_dispositions_survive_shifts_and_invalidate_changed_evidence :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=report_test_workspace(); src:=e.join_path(base,"source"); workspace:=e.join_path(base,"workspace")
+    base:=report_test_workspace(); src:=e.join_path(base,"source")
     testing.expect(t,os.make_directory_all(src)==nil)
     file:=e.join_path(src,"calls.odin"); original:=report_test_text(t,"tests/fixtures/memory_call_fates/calls.odin")
     testing.expect(t,os.write_entire_file(file,original)==nil)
     key:string; line:int
     {
-        a:=report_test_open(src,workspace); defer report_test_close(a)
+        a:=report_test_open(src,src); defer report_test_close(a)
         report_test_select(t,a); v:=&a.cleanup_review
         testing.expect(t,!memory_save_disposition(a,v.item,"  ",true))
-        testing.expect(t,!os.exists(e.metadata_dir(workspace)))
+        testing.expect(t,!os.exists(e.join_path(e.metadata_dir(src),"memory-reviews")))
         report_test_accept(t,a,"Lifetime is owned by the host until shutdown.")
         record,_:=memory_disposition(a,v.item); key=strings.clone(record.fingerprint); line=record.original_line
         path_test_click(t,a,path_test_overview,"Intentional only",true)
         testing.expect(t,v.lists[.Warnings].filter.intentional_only)
         testing.expect_value(t,v.lists[.Warnings].count,1)
-        testing.expect(t,!os.exists(e.metadata_dir(src)))
+        testing.expect(t,os.is_directory(e.join_path(e.metadata_dir(src),"memory-reviews")))
     }
     shifted,_:=strings.replace_all(original,"    leaked :=","    // an ordinary source shift\n\n    leaked :=")
     shifted=e.cat("// shifted file header\n",shifted)
     testing.expect(t,os.write_entire_file(file,shifted)==nil)
     {
-        a:=report_test_open(src,workspace); defer report_test_close(a)
+        a:=report_test_open(src,src); defer report_test_close(a)
         report_test_select(t,a); v:=&a.cleanup_review; d,ok:=memory_disposition(a,v.item)
         testing.expect(t,ok && d.fingerprint==key && v.site.source.line>line)
         path_test_click(t,a,path_test_overview,"Review and export")
@@ -105,7 +122,7 @@ memory_dispositions_survive_shifts_and_invalidate_changed_evidence :: proc(t:^te
     changed,_:=strings.replace_all(shifted,"\"result\"","\"other storage\"")
     testing.expect(t,os.write_entire_file(file,changed)==nil)
     {
-        a:=report_test_open(src,workspace); defer report_test_close(a); report_test_select(t,a)
+        a:=report_test_open(src,src); defer report_test_close(a); report_test_select(t,a)
         v:=&a.cleanup_review; _,accepted:=memory_disposition(a,v.item)
         testing.expect(t,!accepted && memory_review_key(a,v.item)!=key)
         path_test_click(t,a,path_test_overview,"Review and export")
@@ -113,7 +130,7 @@ memory_dispositions_survive_shifts_and_invalidate_changed_evidence :: proc(t:^te
         path_test_click(t,a,path_test_overview,"Previous review · no exact current match")
         snapshot:=build_memory_report(a,.Overview)
         testing.expect(t,len(snapshot.previous_reviews)==1 && snapshot.previous_reviews[0].fingerprint==key)
-        testing.expect(t,!os.exists(e.metadata_dir(src)))
+        testing.expect(t,os.is_directory(e.join_path(e.metadata_dir(src),"memory-reviews")))
     }
 }
 @test
@@ -225,12 +242,12 @@ memory_exports_keep_type_writes_and_receiver_outcomes_together :: proc(t:^testin
 memory_review_distinguishes_identical_statements_in_one_caller :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=report_test_workspace(); src:=e.join_path(base,"source"); workspace:=e.join_path(base,"workspace")
+    base:=report_test_workspace(); src:=e.join_path(base,"source")
     testing.expect(t,os.make_directory_all(src)==nil)
     code:="package repeated\ninspect :: proc() {\n { p:=new(int); _=p^ }\n { p:=new(int); _=p^ }\n}\n"
     testing.expect(t,os.write_entire_file(e.join_path(src,"main.odin"),code)==nil)
-    a:=report_test_open(src,workspace); defer report_test_close(a)
-    b:=report_test_open(src,workspace); defer report_test_close(b)
+    a:=report_test_open(src,src); defer report_test_close(a)
+    b:=report_test_open(src,src); defer report_test_close(b)
     memory_reviews_load(a); memory_reviews_load(b)
     indices:=make([dynamic]int)
     for w,i in a.cleanup_review.overview.warnings {
@@ -247,10 +264,10 @@ memory_review_distinguishes_identical_statements_in_one_caller :: proc(t:^testin
     }
     if !testing.expect(t,b_right>=0) { return }
     testing.expect(t,memory_save_disposition(b,b_right,"Second occurrence",true))
-    reopened:=report_test_open(src,workspace); defer report_test_close(reopened); memory_reviews_load(reopened)
+    reopened:=report_test_open(src,src); defer report_test_close(reopened); memory_reviews_load(reopened)
     testing.expect_value(t,len(reopened.cleanup_review.reviews.records),2)
     // A changed target is a new analysis even when these statements still match.
-    other:=report_test_open(src,workspace); defer report_test_close(other)
+    other:=report_test_open(src,src); defer report_test_close(other)
     other.project.config={target="linux_arm64",odin_root=ODIN_ROOT}
     other.catalog=new(e.Catalog); other.catalog^=e.build_catalog(src,&other.project.config)
     await_memory_review(other); memory_reviews_load(other)

@@ -12,7 +12,7 @@ The previous and current renderers ran the bundled authored demo on the same Win
 
 The Windows build script previously produced an unoptimized debug executable by default. In addition, every Explorer frame recomputed declaration matches, rebuilt directory/file nodes, sorted children, and flattened the tree. Drawing procedure graphs repeatedly scanned nodes and links for socket connections and folded Store ownership. An executable launched with `build` as its working directory also treated that directory as its project, indexing generated test fixtures.
 
-The default executable is now optimized (`-o:speed`). Explorer matches, sorted hierarchy, and visible rows are cached until their inputs change. Expansion reuses the hierarchy; filtering, refresh, and project switching invalidate it. Canvas drawing and node controls use temporary graph indexes. Launching without a project restores the last selected project from `build/last-project.json`, falling back to `examples/demo`. Automated runs do not replace this choice.
+The default executable is now optimized (`-o:speed`). Explorer matches, sorted hierarchy, and visible rows are cached until their inputs change. Expansion reuses the hierarchy; filtering, refresh, and project switching invalidate it. Canvas drawing and node controls use temporary graph indexes. Launching without a project restores the last selected project from `recent-projects.json` in the OS user settings folder for Odviser, falling back to `examples/demo`. Automated runs do not replace this choice.
 
 ## Indexing and relationship projection
 
@@ -49,7 +49,7 @@ Build the release and run the engine, app, UI and desktop regression tests.
 Profile the Explorer, keeping the external source read-only:
 
 ```powershell
-./build/Odviser.exe --explore tests/fixtures/dataflow --workspace build/performance/explorer-workspace --profile-frames 120 --profile-output build/performance/explorer.json
+./build/Odviser.exe --explore tests/fixtures/dataflow --profile-frames 120 --profile-output tests/fixtures/dataflow/.odviser/explorer-profile.json
 ```
 
 Add `--profile-procedure main` to measure its open body. Profiles print per-stage mean and p95 times and save JSON when `--profile-output` is supplied. Output paths must stay within Odviser. `./build.ps1 -Debug` creates `build/Odviser-debug.exe` without replacing the optimized executable.
@@ -63,7 +63,7 @@ Clear **Edit → Settings → Load Memory overview when a project opens** to loa
 Automatic project discovery stops descending into a bundled Odin toolchain identified by its compiler, runtime source and core library. Imported packages and explicitly selected library roots remain available. Opening the toolchain itself as the project indexes it normally.
 
 ```powershell
-./build/Odviser.exe --explore tests/fixtures/memory_baseline --workspace build/performance/memory-workspace --profile-memory --profile-frames 120 --profile-output build/performance/memory.json
+./build/Odviser.exe --explore tests/fixtures/memory_baseline --profile-memory --profile-frames 120 --profile-output tests/fixtures/memory_baseline/.odviser/memory-profile.json
 ```
 
 The `memory` object records wall time from opening the overview until its results appear, the number of frames presented during that interval, and the 95th percentile and maximum frame interval. On Windows, `process_peak_working_set_bytes` records the OS high-water mark for the whole process through the end of profiling. The other frame statistics cover the selected number of frames after the results appear and the view has warmed up.
@@ -89,7 +89,7 @@ Run the `--profile-memory` command above twice against the same workspace. The r
 The existing idle profiler starts sampling after warmup. Use the navigation workload to measure the switch itself and the first frame in the destination tab.
 
 ```powershell
-./build/Odviser.exe --explore tests/fixtures/memory_baseline --workspace build/performance/navigation/repro --profile-memory-navigation double_release --profile-frames 24 --profile-output build/performance/navigation/double-release.json
+./build/Odviser.exe --explore tests/fixtures/memory_baseline --profile-memory-navigation double_release --profile-frames 24 --profile-output tests/fixtures/memory_baseline/.odviser/double-release-profile.json
 ```
 
 The profiler waits for Memory overview, selects the first indexed allocation with a recorded outcome in the named project procedure, and replays the same tab requests as the evidence buttons and tab strip. `--profile-frames` is the number of cycles in this mode. Each cycle opens Source, returns to Memory overview, switches to the existing Source tab, and closes it. It repeats the sequence for Open procedure. The profiler checks the selected source line, the highlighted graph node, and the restored overview selection.

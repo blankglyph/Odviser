@@ -12,7 +12,7 @@ Source_View_Smoke :: struct {
     source,file_key,other_file_key,body_key:string,
     outline_scroll:ui.Vec2,
     collapsed_tree_height:i32,
-    recent_project,recent_source,recent_workspace:string,
+    recent_project,recent_source:string,
     autoscroll_origin:gfx.Vector2,
     paused_scroll:ui.Vec2,
     call_site_scroll,definition_scroll:ui.Vec2,
@@ -339,9 +339,9 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
     case 517: a.explore_only=false
     case 518:
         s.recent_project=a.root
-        s.recent_source=e.join_path(a.root,"defs"); s.recent_workspace=e.join_path(a.root,"recent-workspace")
-        choice:=Startup_Project_Selection{1,s.recent_source,s.recent_workspace,true}
-        smoke_expect(open_project_directory(a,choice.root,&choice),"Open a local source folder explicitly as read-only")
+        s.recent_source=e.join_path(a.root,"defs")
+        choice:=Startup_Project_Selection{s.recent_source,true}
+        smoke_expect(open_project_directory(a,choice.root),"Open a local source folder explicitly as read-only")
         smoke_expect(open_project_directory(a,s.recent_project),"Return to the authored fixture")
     case 520,532: smoke_key(.F10,true)
     case 521: smoke_key(.F10,false); smoke_key(.DOWN,true)
@@ -672,7 +672,7 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(a.popup==.MainMenu && a.main_menu.category==.File && source_link_smoke_text(a,"Open source…") && source_link_smoke_text(a,"Save") && source_link_smoke_text(a,"Ctrl+S"),"F10 opens the read-only File menu with Save")
         smoke_expect(!source_link_smoke_text(a,"New procedure…") && !source_link_smoke_text(a,"Build"),"Read-only menus omit authoring and build commands")
         smoke_expect(!source_link_smoke_text(a,"Save layout") && !source_link_smoke_text(a,"Export map"),"The File menu has one Save command")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"file-menu.png")),"Capture the open File menu")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"file-menu.png")),"Capture the open File menu")
     case 504: smoke_expect(a.main_menu.category==.Help,"Left wraps from File to Help")
     case 505: smoke_expect(a.popup==.KeyboardHelp,"Enter opens the highlighted Help command")
     case 507: smoke_expect(a.popup==.None,"Escape dismisses the shortcut reference")
@@ -685,10 +685,10 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 522: smoke_expect(a.main_menu.recent_open && a.main_menu.recent_selected==0,"Right opens Recent and highlights the newest location")
     case 523: smoke_expect(a.popup==.MainMenu && !a.main_menu.recent_open,"Escape returns to the File menu")
     case 527:
-        smoke_expect(a.popup==.None && a.explore_only && same_path(a.root,s.recent_source) && same_path(a.workspace_root,s.recent_workspace),"Keyboard selection reopens read-only source with its own workspace")
+        smoke_expect(a.popup==.None && a.explore_only && same_path(a.root,s.recent_source),"Keyboard selection reopens read-only source with its own workspace")
     case 533:
         smoke_expect(a.main_menu.recent_open && same_path(a.recent_projects[0].root,s.recent_source),"Hover opens Recent in read-only mode with the active source first")
-        smoke_expect(capture_editor(a,e.join_path(s.recent_project,"open-recent.png")),"Capture the recent menu")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(s.recent_project),"open-recent.png")),"Capture the recent menu")
     case 537:
         smoke_expect(!a.explore_only && same_path(a.root,s.recent_project) && same_path(a.recent_projects[0].root,a.root),"Clicking a recent project restores authoring and promotes it to first")
     case 538:
@@ -704,7 +704,7 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
                ui.intersection(rect.rect,cnt.body).h>0 { highlighted=true; break }
         }
         smoke_expect(highlighted && cnt.scroll.y>0,"Find scrolls to and highlights the active match")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"find-in-source.png")),"Capture the Find bar and visible matches")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"find-in-source.png")),"Capture the Find bar and visible matches")
     case 542: smoke_expect(a.source_find.current==1 && a.ui.focus_id!=0,"Enter wraps to the first match and keeps the Find field focused")
     case 544: smoke_expect(a.source_find.current==11 && a.ui.focus_id!=0,"Shift+Enter cycles backward")
     case 546: smoke_expect(a.source_find.current==10,"The previous-match arrow cycles backward")
@@ -729,7 +729,7 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(a.tabs.active!=s.graph_tab && len(a.tabs.items)==s.graph_tab_count+1,"A plain click on Show source file opens a separate tab")
         source_view_smoke_gutter(a,s.shown_source.line)
         if frame==563 {
-            smoke_expect(capture_editor(a,e.join_path(a.root,"show-source-file.png")),"Capture the new Source tab opened from the Inspector")
+            smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"show-source-file.png")),"Capture the new Source tab opened from the Inspector")
         }
     case 565:
         smoke_expect(procedure_root_view(a) && selected_catalog_entry(a)!=nil && selected_catalog_entry(a).source==s.shown_source,
@@ -748,10 +748,10 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
                      a.source_view_target_line==loc.line,"The action opens the full file in a separate Source tab at the target line")
         source_view_smoke_gutter(a,loc.line)
         if frame==581 {
-            smoke_expect(capture_editor(a,e.join_path(a.root,"node-source-tab.png")),"Capture the new Source tab with the graph tab still open")
+            smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"node-source-tab.png")),"Capture the new Source tab with the graph tab still open")
         }
     case 578:
-        smoke_expect(capture_editor(a,e.join_path(a.root,"node-source-menu.png")),"Capture the node context menu")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"node-source-menu.png")),"Capture the node context menu")
     case 582:
         smoke_expect(a.view_mode==.VisualCode && a.selected==s.selected && a.selection[s.selected],"The graph tab restores its original selected node")
     case 586:

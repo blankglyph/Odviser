@@ -161,7 +161,7 @@ variable_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(initial!=nil && initial.has_default && initial.default_value=="stored fallback" && e.incoming(g,s.fallback,s.initial)==nil,"Store accepts a string typed into its unused initializer field")
     case 56:
         smoke_expect(stored.name=="bad variable" && e.variable_name_error(stored)!="" && !generate_project(a,false),"Invalid Store name remains visible and blocks generation")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"store-invalid.png")),"Invalid Store screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"store-invalid.png")),"Invalid Store screenshot saved")
     case 61: smoke_expect(!a.dirty,"Save retains an invalid Store draft")
     case 64: smoke_expect(stored.name=="bad variable" && !generate_project(a,false),"Reopening retains the invalid Store draft and its generation failure")
     case 73: smoke_expect(stored.name=="worker_path" && generate_project(a,false),"Correcting the Store name restores valid generation")
@@ -169,7 +169,7 @@ variable_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 87: smoke_expect(!a.dirty,"Save retains an unresolved Read name")
     case 90: smoke_expect(read.name=="missing_variable" && !generate_project(a,false),"Reopening retains the unresolved Read name and generation failure")
     case 99: smoke_expect(read.name=="fallback_path" && read.callee_id==s.fallback && generate_project(a,false),"Correcting the Read name restores its binding and valid generation")
-    case 104: smoke_expect(!a.dirty && capture_editor(a,e.join_path(a.root,"variables.png")),"Named Store/Read cards are saved and captured")
+    case 104: smoke_expect(!a.dirty && capture_editor(a,e.join_path(e.metadata_dir(a.root),"variables.png")),"Named Store/Read cards are saved and captured")
     case 125: smoke_expect(!g.read_only && stored.name=="worker_path" && read.name=="fallback_path" && read.callee_id==s.fallback,"Reopened Store/Read names and bindings remain valid")
     }
     if s.started && a.process_job!=nil && a.process_reported && e.job_done(a.process_job) {

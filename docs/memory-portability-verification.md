@@ -14,7 +14,7 @@ The final full suite passed 178 acceptance, 123 app, 11 UI and one desktop test.
 | 4. Foreign contracts | [Linked symbols, ABI and cache](../tests/memory_boundaries.odin) | Compatible SQLite and SDL bindings resolve to the corresponding resource releases. Incompatible declarations remain unknown and project functions with similar names do not count as releases. |
 | 5. Test-file classification | [Inventory, target and cache](../tests/memory_baseline.odin) | Both `model/store.odin` and `fixtures/store.odin` appeared once and each produced a definite leak with tests off and on. The tracked test also checks genuine test files, test-only imports, two targets and cached reopen. The independent roots used the default test filter. |
 | 6. Dependency summaries | [Whole tree, narrow root and cache](../tests/memory_boundaries.odin) | Both views traced the allocation at `grain/store.odin:3` to `free(slab)` at `project/use.odin:5`. The narrow view indexed only the caller as project source. Borrowed/fresh and opaque controls retained alternatives and unknown effects respectively. |
-| 7. Project selection | [Startup and picker](../src/app/startup_project.odin) | Direct selection and restored detached workspaces index the selected source. Missing directories are reported and an unrelated workspace cannot reopen the source. |
+| 7. Project selection | [Startup and picker](../src/app/startup_project.odin) | Direct selection and Open Recent index the selected source. Missing directories are reported. |
 
 ## Upstream controls
 

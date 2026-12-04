@@ -7,7 +7,7 @@ If a channel rejects a parcel, who releases the string inside it? Use Odviser’
 [Build Odviser](../../README.md#build-and-launch), then run this from the repository root. The depot opens read-only, with the exploration workspace under `build`. On Linux, use `./build/Odviser` with the same arguments.
 
 ```powershell
-./build/Odviser.exe --explore tests/fixtures/memory_handoff --workspace build/tutorial-handoffs
+./build/Odviser.exe --explore tests/fixtures/memory_handoff
 ```
 
 1. Click **Memory overview** at the top right. Once the analysis is ready, select **Handoffs** and click **Choose channel**. Pick **Dock.ready**, which carries values of type `Parcel`.

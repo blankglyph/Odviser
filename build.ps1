@@ -60,6 +60,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     Write-Host "Built $taskOutput"
     if ($Test) {
+        $env:TEMP = $previousTemp
+        $env:TMP = $previousTmp
         Write-Host 'Running acceptance tests...'
         & odin test tests '-out:build/acceptance.exe'
         if ($LASTEXITCODE -ne 0) { throw 'Acceptance tests failed' }
@@ -86,8 +88,8 @@ try {
 Odviser for Windows x64
 
 Extract the ZIP to a writable folder and open Odviser.exe. The bundled demo
-opens on first launch. Odviser saves settings and local data in the extracted
-folder.
+opens on first launch. Each project saves its data in its .odviser folder.
+App preferences and Open Recent live in the OS user settings directory.
 
 All projects open read-only while authoring is disabled.
 '@

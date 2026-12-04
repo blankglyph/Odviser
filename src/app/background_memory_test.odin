@@ -14,19 +14,20 @@ when ODIN_TEST {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
         local:=memory_cache_test_workspace()
-        workspace:=e.join_path(local,"build","workspace")
+        source:=e.join_path(local,"source")
+        copy_test_project("tests/fixtures/memory_call_fates",source)
         expected:string
         for pass in 0..<3 {
-            a:=path_test_editor("tests/fixtures/memory_call_fates",ready=false)
+            a:=path_test_editor(source,ready=false)
             mem.dynamic_arena_init(&a.session_arena)
             defer {
                 path_test_close(a); e.destroy_job(a.index_job); e.destroy_syntax_store(&a.syntax_store)
                 mem.dynamic_arena_destroy(&a.session_arena); delete(a.status_owned,runtime.heap_allocator())
             }
             a.view_mode=.Source; a.tabs.items[0].map_kind=.None
-            a.local_root=local; a.workspace_root=workspace; a.explore_only=true
+            a.local_root=local; a.settings_root=e.join_path(local,"settings"); a.explore_only=true
             a.project=e.new_project(); a.project.config.odin_root=ODIN_ROOT
-            a.memory_preload_disabled=load_memory_preload_disabled(local)
+            a.memory_preload_disabled=load_memory_preload_disabled(a.settings_root)
             testing.expect_value(t,a.memory_preload_disabled,pass==1)
             v:=&a.cleanup_review
             refresh_index(a)
@@ -39,7 +40,7 @@ when ODIN_TEST {
             if pass==1 {
                 if !testing.expect(t,a.catalog!=nil && a.catalog.syntax_pending && !a.index_job.full_syntax_requested && v.pending==nil && !v.ready) { return }
                 // Keep the cached catalog but force an independent, on-demand analysis.
-                a.workspace_root=e.join_path(local,"build","on-demand")
+                testing.expect(t,os.remove(e.memory_cache_path(source,false))==nil)
             } else if !testing.expect(t,v.ready && v.map_model.total>0 && v.cache_hit==(pass==2)) { return }
             generation:=v.generation
             a.tabs.request={kind=.MemoryOverview}; service_editor_tab_request(a)
@@ -56,7 +57,7 @@ when ODIN_TEST {
             if pass<2 {
                 main_menu_run(a,.Settings)
                 path_test_click(t,a,proc(a:^Editor) { popup_ui(a,1440,920) },"Load Memory overview when a project opens",true)
-                testing.expect_value(t,load_memory_preload_disabled(local),pass==0)
+                testing.expect_value(t,load_memory_preload_disabled(a.settings_root),pass==0)
             }
         }
     }
@@ -106,7 +107,7 @@ when ODIN_TEST {
             mem.dynamic_arena_destroy(&a.session_arena); delete(a.status_owned,runtime.heap_allocator())
         }
         a.project=e.new_project(); a.view_mode=.Source; a.tabs.items[0].map_kind=.None
-        a.local_root=local; a.workspace_root=source
+        a.local_root=local
         v:=&a.cleanup_review
         for _ in 0..<5000 {
             service_memory_preload(a); if v.ready { break }; time.sleep(time.Millisecond)

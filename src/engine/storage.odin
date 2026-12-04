@@ -5,11 +5,19 @@ import "core:os"
 import "core:fmt"
 import "core:hash"
 import "core:strings"
+import "core:time"
 import "core:path/filepath"
 import "core:encoding/json"
 
 join_path :: proc(parts:..string) -> string { path,_:=filepath.join(parts); return path }
 resolve_path :: proc(root,path:string) -> string { if os.is_absolute_path(path) { return absolute_path(path) }; return absolute_path(join_path(root,path)) }
+// Native smoke runs and tests use disposable projects outside the build tree.
+temporary_project_path :: proc(name:string) -> string {
+    directory,err:=os.temp_directory(context.allocator)
+    if err!=nil { panic("Cannot locate the temporary directory") }
+    return join_path(directory,fmt.aprintf("odviser-%s-%d-%d",name,os.get_pid(),time.now()._nsec))
+}
+
 metadata_dir :: proc(root:string) -> string { return join_path(root,".odviser") }
 project_path :: proc(root:string) -> string { return join_path(metadata_dir(root),"project.json") }
 same_path :: proc(a,b:string) -> bool {
@@ -41,23 +49,16 @@ validate_local_output :: proc(local_root,path:string) -> string {
     if is_bundled_source(local_root, path) { return "Bundled examples and demos are read-only" }
     return validate_plain_path(path)
 }
-validate_exploration_workspace :: proc(local_root,source_root,workspace_root:string) -> string {
-    if err:=validate_plain_path(source_root); err!="" { return err }
-    if is_bundled_source(local_root, workspace_root) {
-        return "Choose a detached workspace under Odviser/build for bundled examples and demos"
-    }
-    if !same_path(source_root,workspace_root) {
-        if !path_is_within(join_path(local_root,"build"),workspace_root) { return "Choose a detached workspace under Odviser/build" }
-        if path_is_within(source_root,workspace_root) || path_is_within(workspace_root,source_root) { return "A detached workspace must be separate from the source tree" }
-    }
-    return validate_plain_path(metadata_dir(workspace_root))
+// Only metadata in the opened source tree belongs to that project.
+validate_project_metadata :: proc(root:string) -> string {
+    if root=="" { return "No project folder is open" }
+    return validate_plain_path(metadata_dir(root))
 }
-// Keep an existing authored project document available for authoring when
-// the same folder is opened for exploration.
-exploration_project_path :: proc(source,workspace:string) -> string {
-    primary:=project_path(workspace)
-    if !same_path(source,workspace) { return primary }
-    sidecar:=join_path(metadata_dir(workspace),"layout.json")
+
+// Keep an existing authored document available for authoring.
+exploration_project_path :: proc(root:string) -> string {
+    primary:=project_path(root)
+    sidecar:=join_path(metadata_dir(root),"layout.json")
     if os.exists(sidecar) { return sidecar }
     if os.exists(primary) && validate_plain_path(primary)=="" {
         context.allocator=context.temp_allocator
@@ -66,8 +67,7 @@ exploration_project_path :: proc(source,workspace:string) -> string {
         if err==nil {
             owner,found:=metadata_string_field(data,"exploration_source")
             if found && owner=="" { return sidecar }
-            // Older authored documents may omit the optional owner field.
-            if !found { existing,load_err:=load_project(workspace); if load_err=="" && existing.exploration_source=="" { return sidecar } }
+            if !found { existing,load_err:=load_project(root); if load_err=="" && existing.exploration_source=="" { return sidecar } }
         }
     }
     return primary
@@ -88,14 +88,11 @@ metadata_string_field :: proc(data:[]u8,field:string) -> (string,bool) {
 }
 // Version recorded in saved exploration layouts and project history.
 SOURCE_LOCATION_VERSION :: 3
-save_exploration_project :: proc(local_root,source_root,workspace_root:string,p:^Project) -> string {
-    if err:=validate_exploration_workspace(local_root,source_root,workspace_root); err!="" { return err }
-    p.exploration_source=strings.clone(absolute_path(source_root))
+save_exploration_project :: proc(root:string,p:^Project) -> string {
+    if err:=validate_project_metadata(root); err!="" { return err }
+    p.exploration_source="."
     p.exploration_source_version=SOURCE_LOCATION_VERSION
-    path:=exploration_project_path(source_root,workspace_root)
-    saved:=p^
-    if same_path(source_root,workspace_root) { saved.exploration_source="." }
-    return write_project_file(path,&saved)
+    return write_project_file(exploration_project_path(root),p)
 }
 resolved_config :: proc(root:string,c:Config) -> Config {
     data,_:=json.marshal(c); result:Config; _=json.unmarshal(data,&result)

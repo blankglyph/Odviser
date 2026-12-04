@@ -192,7 +192,7 @@ tracking_import_keeps_unmatched_and_ambiguous_records :: proc(t:^testing.T) {
 tracking_reimport_checks_compiled_revision_and_empty_snapshots :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=report_test_workspace(); src:=e.join_path(base,"source"); workspace:=e.join_path(base,"workspace")
+    base:=report_test_workspace(); src:=e.join_path(base,"source")
     testing.expect(t,os.make_directory_all(src)==nil)
     snapshot:=sample.observe("revisions",false)
     file:=e.join_path(src,"workload.odin"); work:=report_test_text(t,e.join_path(TRACKING_FIXTURE,"workload.odin"))
@@ -200,14 +200,14 @@ tracking_reimport_checks_compiled_revision_and_empty_snapshots :: proc(t:^testin
     // A manifest entry absent in this checkout limits comparisons even for unchanged source.
     path:=tracking_test_write(t,base,snapshot)
     {
-        a:=report_test_open(src,workspace); defer report_test_close(a)
+        a:=report_test_open(src,src); defer report_test_close(a)
         if !testing.expect(t,tracking_import(a,path)) { return }
         o:=a.cleanup_review.tracking.overlay
         testing.expect(t,o.matched==4 && strings.contains(o.groups[0].comparison,"Another file in the run manifest"))
     }
     testing.expect(t,os.write_entire_file(file,e.cat("// source revision two\n",work))==nil)
     {
-        a:=report_test_open(src,workspace); defer report_test_close(a)
+        a:=report_test_open(src,src); defer report_test_close(a)
         tracking_restore(a); o:=a.cleanup_review.tracking.overlay
         if !testing.expect(t,o!=nil && o.matched==0 && len(o.groups)==3) { return }
         for g in o.groups { testing.expect(t,g.match=="Source changed since this run" && g.site.source.file=="") }
@@ -221,7 +221,7 @@ tracking_reimport_checks_compiled_revision_and_empty_snapshots :: proc(t:^testin
         append(&snapshot.records,trace.Record{kind="outstanding",file="workload.odin",line=7})
         _=tracking_test_write(t,base,snapshot); testing.expect(t,tracking_import(a,path))
         testing.expect(t,a.cleanup_review.tracking.overlay.groups[0].match=="Build-time source digest unavailable")
-        testing.expect(t,!os.exists(e.metadata_dir(src)))
+        dest,_:=tracking_path(a); testing.expect(t,os.exists(dest) && e.path_is_within(e.metadata_dir(src),dest))
     }
 }
 

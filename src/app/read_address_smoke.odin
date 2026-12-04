@@ -104,11 +104,11 @@ read_address_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 30: smoke_expect(!a.dirty,"Save persists the native Read checkbox")
     case 33:
         smoke_expect(address!=nil && address.read_address && address.outputs[0].id==s.output && address.outputs[0].type_name=="^i32" && !value.read_address && len(g.links)==5,"Native save/reopen preserves independent Read modes, sockets, and typed wires")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"read-address.png")),"Checked and unchecked authored Reads screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"read-address.png")),"Checked and unchecked authored Reads screenshot saved")
     case 40:
         source:=e.node_by_id(g,s.source_read)
         smoke_expect(g.read_only && source!=nil && source.read_address && source.name=="local" && source.outputs[0].type_name=="^i32","A source &variable shows a checked Read whose control remains read-only")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"source-read-address.png")),"Source address Read screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"source-read-address.png")),"Source address Read screenshot saved")
     }
     if s.started && a.process_job!=nil && a.process_reported && e.job_done(a.process_job) {
         sync.mutex_lock(&a.process_job.mutex); output:=strings.clone(strings.to_string(a.process_job.output)); sync.mutex_unlock(&a.process_job.mutex)

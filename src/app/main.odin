@@ -69,8 +69,7 @@ Editor :: struct {
     history:e.History,
     root,status:string,
     status_owned:string, // Heap string behind the latest set_status message.
-    // root is always the indexed source; explorer persistence uses workspace_root.
-    workspace_root,local_root:string,
+    local_root,settings_root:string,
     explore_only,exploration_smoke:bool,
     save_catalog_pending:bool,
     workspace_to_restore:^Workspace_State,
@@ -280,7 +279,7 @@ save_editor :: proc(a:^Editor,include_workspace:=true) -> string {
     if a.protected_project { return "Cannot replace an unreadable project. Open a different project directory to save." }
     store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}
     err:string
-    if a.explore_only { err=e.save_exploration_project(a.local_root,a.root,a.workspace_root,&a.project) }
+    if a.explore_only { err=e.save_exploration_project(a.root,&a.project) }
     else { err=e.save_project(a.root,&a.project) }
     if err=="" && include_workspace { err=save_editor_workspace(a) }
     if err=="" { a.dirty=false }; return err
@@ -418,8 +417,7 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     a.cache_result_reported=false
     context.allocator=context.temp_allocator
     config:=a.project.config
-    path:=analysis_scope_path(a.local_root,a.root,a.workspace_root)
-    scope,err:=read_analysis_scope(a.local_root,path,config.exclusions)
+    scope,err:=read_analysis_scope(a.root,config.exclusions)
     if err!="" { set_status(a,"%s",err); return }
     config.exclusions=scope
     a.index_job=e.start_job(.Index,a.root,config,cache_path=editor_index_cache_path(a),ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store)
@@ -457,17 +455,14 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
     a.process_job=e.start_job(kind,a.root,a.project.config,maps[:],run); a.process_reported=false; a.status="Compiler running..."; a.source_tab=2
 }
 inspect_project_catalog :: proc(local,folder:string) -> (catalog:e.Catalog,err:string) {
-    if !os.is_directory(folder) { return {},fmt.aprintf("Folder not found: %s",folder) }
-    workspace:=exploration_workspace_for_source(local,folder)
-    p,load_err:=e.load_project_file(e.exploration_project_path(folder,workspace))
+    if err=validate_project_open(local,folder); err!="" { return }
+    p,load_err:=e.load_project_file(e.exploration_project_path(folder))
     if load_err!="" { p,load_err=e.load_project(folder); if load_err!="" { p=e.new_project() } }
-    root:=source_for_project_folder(local,folder,&p)
-    if !os.is_directory(root) { return {},fmt.aprintf("Folder not found: %s",root) }
     e.set_default_odin_root(&p.config)
     // Inspection is read-only, including when the cache is missing or stale.
-    p.config.exclusions,err=read_analysis_scope(local,analysis_scope_path(local,root,workspace),p.config.exclusions)
+    p.config.exclusions,err=read_analysis_scope(folder,p.config.exclusions)
     if err!="" { return }
-    e.build_catalog_into(&catalog,root,&p.config,nil,project_index_cache_path(local,root,workspace),nil,inspect_only=true)
+    e.build_catalog_into(&catalog,folder,&p.config,nil,e.index_cache_path(folder),nil,inspect_only=true)
     return
 }
 
@@ -475,7 +470,7 @@ cli :: proc(args:[]string) -> bool {
     if len(args)<2 { return false }
     command:=args[1]
     if command=="--help" {
-        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE [--workspace LOCAL_DIR]  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text")
+        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text")
         if !PROJECT_AUTHORING_ENABLED { fmt.println(PROJECT_AUTHORING_DISABLED_REASON) }
         return true
     }
@@ -528,7 +523,7 @@ main :: proc() {
     defer clear_editor_tabs(a)
     defer release_document_arena(a)
     defer delete(a.status_owned,runtime.default_context().allocator)
-    a.local_root=odviser_home(); a.root=e.absolute_path("."); a.left_width=275; a.right_width=285; a.bottom_height=210; a.graph_sidebar_width=260; a.relation_depth=1; a.selection=make(map[e.Id]bool); defer delete(a.selection)
+    a.local_root=odviser_home(); a.settings_root=odviser_settings_directory(); a.root=e.absolute_path("."); a.left_width=275; a.right_width=285; a.bottom_height=210; a.graph_sidebar_width=260; a.relation_depth=1; a.selection=make(map[e.Id]bool); defer delete(a.selection)
     a.catalog_expanded.states=make(map[string]bool); defer { clear_catalog_tree_expansion(&a.catalog_expanded); delete(a.catalog_expanded.states) }
     a.catalog_filter_expanded.states=make(map[string]bool); defer { clear_catalog_tree_expansion(&a.catalog_filter_expanded); delete(a.catalog_filter_expanded.states) }
     explicit_project:=false
@@ -558,89 +553,89 @@ main :: proc() {
         else if os.args[i]=="--explorer-smoke" { a.explorer_smoke=true; a.smoke_frames=1200 }
         else if os.args[i]=="--exploration-smoke" { a.exploration_smoke=true; a.smoke_frames=3600 }
         else if os.args[i]=="--explore" && i+1<len(os.args) { explicit_project=true; a.explore_only=true; a.root=e.absolute_path(os.args[i+1]); i+=1 }
-        else if os.args[i]=="--workspace" && i+1<len(os.args) { explicit_project=true; a.explore_only=true; a.workspace_root=e.absolute_path(os.args[i+1]); i+=1 }
+        else if os.args[i]=="--workspace" { fmt.eprintln("Open the source project directly. Odviser stores metadata in its .odviser folder."); os.exit(2) }
         else if os.args[i]=="--screenshot" && i+1<len(os.args) { a.screenshot=os.args[i+1]; i+=1 }
         else if strings.has_prefix(os.args[i],"--") { fmt.eprintln("Unknown option or missing option value:",os.args[i]); os.exit(2) }
         else { explicit_project=true; a.root=e.absolute_path(os.args[i]) }
     }
     if !PROJECT_AUTHORING_ENABLED && startup_uses_smoke_fixture(a) { fmt.eprintln(PROJECT_AUTHORING_DISABLED_REASON); os.exit(2) }
     if !startup_run_is_automated(a) {
-        a.memory_investigation_view=load_memory_investigation_view(a.local_root)
-        a.memory_preload_disabled=load_memory_preload_disabled(a.local_root)
+        a.memory_investigation_view=load_memory_investigation_view(a.settings_root)
+        a.memory_preload_disabled=load_memory_preload_disabled(a.settings_root)
     }
-    if a.profile.navigation.procedure!="" && (a.profile.count==0 || !a.explore_only || a.workspace_root=="") {
-        fmt.eprintln("--profile-memory-navigation requires --explore SOURCE --workspace LOCAL_DIR --profile-frames COUNT")
+    if a.profile.navigation.procedure!="" && (a.profile.count==0 || !a.explore_only) {
+        fmt.eprintln("--profile-memory-navigation requires --explore SOURCE --profile-frames COUNT")
         os.exit(2)
     }
     context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
-    // Without an explicit source this smoke would reopen the user's last
-    // project and save its test layouts into that real workspace.
-    if a.exploration_smoke && (!a.explore_only || a.workspace_root=="" || same_path(a.root,a.workspace_root)) { fmt.eprintln("--exploration-smoke requires --explore SOURCE --workspace LOCAL_DIR"); os.exit(2) }
+    if a.exploration_smoke && (!explicit_project || !a.explore_only) {
+        fmt.eprintln("--exploration-smoke requires --explore with a disposable source project"); os.exit(2)
+    }
     if !explicit_project && !startup_uses_smoke_fixture(a) { _=restore_startup_project(a) }
-    else if !startup_run_is_automated(a) { cache_recent_projects(a,read_recent_projects(a.local_root)) }
+    else if !startup_run_is_automated(a) { cache_recent_projects(a,read_recent_projects(a.settings_root)) }
     if a.explorer_smoke {
-        a.root=e.absolute_path(e.join_path("build","explorer-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("explorer-smoke")
         if err:=os.make_directory_all(a.root); err!=nil { fmt.eprintln(err); os.exit(1) }
     }
-    if a.interaction_smoke { a.root=e.absolute_path(e.join_path("build","interaction-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))); demo:=e.new_project(); err:=e.create_demo_files(a.root,&demo); if err!="" { fmt.eprintln(err); os.exit(1) } }
+    if a.interaction_smoke { a.root=e.temporary_project_path("interaction-smoke"); demo:=e.new_project(); err:=e.create_demo_files(a.root,&demo); if err!="" { fmt.eprintln(err); os.exit(1) } }
     if a.operator_smoke {
-        a.root=e.absolute_path(e.join_path("build","operator-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("operator-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.variable_smoke {
-        a.root=e.absolute_path(e.join_path("build","variable-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("variable-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.string_smoke {
-        a.root=e.absolute_path(e.join_path("build","string-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("string-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.read_address_smoke {
-        a.root=e.absolute_path(e.join_path("build","read-address-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("read-address-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.declaration_smoke {
-        a.root=e.absolute_path(e.join_path("build","declaration-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("declaration-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.sidebar_smoke {
-        a.root=e.absolute_path(e.join_path("build","sidebar-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("sidebar-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.view_preference_smoke {
-        a.root=e.absolute_path(e.join_path("build","view-preference-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("view-preference-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.source_view_smoke {
-        a.root=e.absolute_path(e.join_path("build","source-view-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("source-view-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.type_view_smoke {
-        a.root=e.absolute_path(e.join_path("build","type-view-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("type-view-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.import_view_smoke {
-        a.root=e.absolute_path(e.join_path("build","import-view-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("import-view-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.branch_smoke {
-        a.root=e.absolute_path(e.join_path("build","branch-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("branch-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.store_folding_smoke {
-        a.root=e.absolute_path(e.join_path("build","store-folding-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("store-folding-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.store_sidebar_smoke {
-        a.root=e.absolute_path(e.join_path("build","store-sidebar-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("store-sidebar-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.parameter_inputs_smoke {
-        a.root=e.absolute_path(e.join_path("build","parameter-inputs-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("parameter-inputs-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.literals_smoke {
-        a.root=e.absolute_path(e.join_path("build","literals-smoke",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        a.root=e.temporary_project_path("literals-smoke")
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.interaction_smoke && a.explore_only { fmt.eprintln("Use --exploration-smoke to test a read-only source tree"); os.exit(2) }
@@ -652,7 +647,7 @@ main :: proc() {
     if len(a.project.graphs)>0 { id:=a.project.workspace.active_graph; if e.graph_by_id(&a.project,id)==nil { id=a.project.graphs[len(a.project.graphs)-1].id }; open_graph(a,id) }
     if len(a.project.graphs)>0 && !a.explore_only { _=generate_project(a,false) }
     window_placement:Maybe(gfx.Window_Placement)
-    if !startup_run_is_automated(a) { window_placement=load_window_placement(a.local_root) }
+    if !startup_run_is_automated(a) { window_placement=load_window_placement(a.settings_root) }
     if !gfx.open_window(1440,920,"Odviser",a.smoke_frames>0 || a.screenshot!="",window_placement) { os.exit(1) }
     defer gfx.close_window()
     for path in ([]string{"C:/Windows/Fonts/segoeui.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/TTF/DejaVuSans.ttf","/System/Library/Fonts/Supplemental/Arial.ttf"}) {
@@ -703,7 +698,7 @@ main :: proc() {
         if dispatch_clock!=0 { a.profile.navigation.sample.dispatch_ms=(gfx.seconds()-dispatch_clock)*1000 }
         if profile_end(a) { break }
         if a.interaction_smoke { smoke_verify_project_open_input(a,frames-1) }
-        if recent,ok:=a.pending_recent.?; ok { a.pending_recent=nil; _=open_project_directory(a,recent.root,&recent) }
+        if recent,ok:=a.pending_recent.?; ok { a.pending_recent=nil; _=open_project_directory(a,recent.root) }
         when ODIN_OS==.Linux { service_project_folder_picker(a) }
         if a.open_project_requested { a.open_project_requested=false; choose_project_directory(a) }
         if a.interaction_smoke && smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
@@ -730,6 +725,6 @@ main :: proc() {
     }
     if err:=save_editor_on_leave(a); err!="" { fmt.eprintln(err) }
     if !startup_run_is_automated(a) {
-        if err:=save_window_placement(a.local_root,gfx.window_placement()); err!="" { fmt.eprintln(err) }
+        if err:=save_window_placement(a.settings_root,gfx.window_placement()); err!="" { fmt.eprintln(err) }
     }
 }

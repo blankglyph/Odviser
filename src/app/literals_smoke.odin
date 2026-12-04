@@ -90,13 +90,13 @@ literals_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(quoted.literal_source==e.cat("`","C:\\Windows\\notepad.exe","`"),"Raw source spelling survives reopen")
     case 62:
         g:=e.graph_by_id(&a.project,s.escapes)
-        if e.node_by_id(g,s.character).value!="'\\x0A'" { fmt.eprintln("Character draft:",e.node_by_id(g,s.character).value,"focus:",a.ui.focus_id,"hover:",a.node_control_hover); _=capture_editor(a,e.join_path(a.root,"character-failure.png")) }
+        if e.node_by_id(g,s.character).value!="'\\x0A'" { fmt.eprintln("Character draft:",e.node_by_id(g,s.character).value,"focus:",a.ui.focus_id,"hover:",a.node_control_hover); _=capture_editor(a,e.join_path(e.metadata_dir(a.root),"character-failure.png")) }
         smoke_expect(e.node_by_id(g,s.character).value=="'\\x0A'","Native Character field edits an escaped code point")
         for &n in g.nodes { if e.string_node(&n) { smoke_expect(len(n.value)==23 && n.value[21]==255 && n.value[22]==255,"Reopen preserves embedded NUL and non-UTF8 escape bytes") } }
     case 71: smoke_expect(!a.dirty,"Native Character Save completes")
     }
     if s.finishing && frame>=s.finish_frame+2 {
-        smoke_expect(capture_editor(a,e.join_path(a.root,"literals.png")),"Literals screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"literals.png")),"Literals screenshot stays local")
         s.done=true
         fmt.println("Literals smoke passed: native spelling mode, invalid escape drafts, Undo/Redo, raw-string editing, Character editing, Save/reopen with exact bytes and wires, generated compile/run and all runtime checks.")
         return true

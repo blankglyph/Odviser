@@ -1006,7 +1006,7 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
         if a.explore_only {
             row(ctx,18); ui.label(ctx,"Odviser metadata folder")
             context.allocator=context.temp_allocator
-            row(ctx,65); ui.text(ctx,e.metadata_dir(a.workspace_root))
+            row(ctx,65); ui.text(ctx,e.metadata_dir(a.root))
             row(ctx,50); ui.text(ctx,"Save records your layout, notes, and source catalog in this folder.")
         }
         if !a.explore_only { field(ctx,"Compiler executable",&a.compiler) }

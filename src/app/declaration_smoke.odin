@@ -143,11 +143,11 @@ declaration_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 69: smoke_expect(!a.dirty,"Save persists both declaration fields")
     case 72:
         smoke_expect(declaration!=nil && declaration.name=="worker_value" && declaration.type_name=="i32" && address.read_address && len(g.links)==7,"Save/reopen retains declaration fields, execution order, bindings, and typed wires")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"declarations.png")),"Authored declaration card screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"declarations.png")),"Authored declaration card screenshot saved")
     case 80:
         source:=e.node_by_id(g,s.source_declaration)
         smoke_expect(g.read_only && source!=nil && source.kind==.Declare && source.name=="local" && source.type_name=="i32" && variable_card_title(source)=="Declare","Source declaration fields display parsed names/types and reject native editing")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"source-declaration.png")),"Read-only source declaration card screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"source-declaration.png")),"Read-only source declaration card screenshot saved")
     }
     if s.started && a.process_job!=nil && a.process_reported && e.job_done(a.process_job) {
         sync.mutex_lock(&a.process_job.mutex); output:=strings.clone(strings.to_string(a.process_job.output)); sync.mutex_unlock(&a.process_job.mutex)

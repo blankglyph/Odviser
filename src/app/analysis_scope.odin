@@ -12,21 +12,14 @@ editor_source_exclusion :: proc(a:^Editor,path:string,directory:=false) -> e.Exc
     return .None
 }
 
-// Preferences survive cache deletion. In-place external projects keep them
-// under Odviser, so changing scope never requires write access to the source.
-analysis_scope_path :: proc(local,source,workspace:string) -> string {
-    if local=="" || workspace=="" || source=="" { return "" }
-    if !e.path_is_within(local,workspace) {
-        if !e.same_path(source,workspace) { return "" }
-        base:=e.join_path(e.metadata_dir(local),"analysis-scopes")
-        return e.join_path(hashed_workspace(base,source),"exclusions.json")
-    }
+analysis_scope_path :: proc(workspace:string) -> string {
     return e.join_path(e.metadata_dir(workspace),"analysis-exclusions.json")
 }
 
-read_analysis_scope :: proc(local,path:string,fallback:e.Analysis_Exclusions) -> (e.Analysis_Exclusions,string) {
-    if path=="" { return fallback,"" }
-    if err:=e.validate_local_output(local,path); err!="" { return {},err }
+read_analysis_scope :: proc(root:string,fallback:e.Analysis_Exclusions) -> (e.Analysis_Exclusions,string) {
+    if root=="" { return fallback,"" }
+    path:=analysis_scope_path(root)
+    if err:=e.validate_plain_path(path); err!="" { return {},err }
     data,err:=os.read_entire_file(path,context.allocator)
     if err==.Not_Exist { return fallback,"" }
     if err!=nil { return {},fmt.aprintf("Cannot read analysis exclusions: %v",err) }
@@ -39,16 +32,19 @@ read_analysis_scope :: proc(local,path:string,fallback:e.Analysis_Exclusions) ->
 // windows editing different paths preserve each other's choices.
 save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string {
     context.allocator=context.temp_allocator
-    path:=analysis_scope_path(a.local_root,a.root,a.workspace_root)
-    if a.protected_project || path=="" { return "No writable Odviser workspace for analysis settings." }
+    if a.protected_project || a.root=="" {
+        return "No writable Odviser workspace for analysis settings."
+    }
+    if err:=e.validate_project_metadata(a.root); err!="" { return err }
+    path:=analysis_scope_path(a.root)
     lock_path:=e.cat(path,".lock")
-    if err:=e.validate_local_output(a.local_root,lock_path); err!="" { return err }
+    if err:=e.validate_plain_path(lock_path); err!="" { return err }
     if err:=os.make_directory_all(filepath.dir(path)); err!=nil && err!=.Exist { return fmt.aprintf("Cannot create analysis settings directory: %v",err) }
     lock,err:=os.open(lock_path,{.Read,.Write,.Create})
     if err!=nil { return fmt.aprintf("Cannot open analysis settings lock: %v",err) }
     defer os.close(lock)
     if !e.lock_metadata_file(lock) { return "Cannot lock analysis settings." }
-    scope,message:=read_analysis_scope(a.local_root,path,a.project.config.exclusions)
+    scope,message:=read_analysis_scope(a.root,a.project.config.exclusions)
     if message!="" { return message }
     if target=="" { scope.tests=exclude } else {
         paths:[dynamic]string; found:=false

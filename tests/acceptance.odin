@@ -11,7 +11,7 @@ import "core:hash"
 import "core:mem"
 import e "../src/engine"
 
-test_root :: proc(name:string) -> string { path:=e.absolute_path(e.join_path("build","acceptance",fmt.aprintf("%s-%d-%d",name,os.get_pid(),time.now()._nsec))); _=os.make_directory_all(path); return path }
+test_root :: proc(name:string) -> string { path:=e.temporary_project_path(name); _=os.make_directory_all(path); return path }
 wait_job :: proc(t:^testing.T,j:^e.Job) {
     for _ in 0..<1000 { if e.job_done(j) { return }; time.sleep(10*time.Millisecond) }
     e.stop_job(j); testing.expect(t,false,"Background job timed out")

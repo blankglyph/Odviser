@@ -5,22 +5,23 @@ import "core:strings"
 import "core:sync"
 import e "../engine"
 
-memory_preload_path :: proc(local_root:string) -> string {
-    return e.join_path(e.metadata_dir(local_root),"memory-preload.txt")
+memory_preload_path :: proc(settings_root:string) -> string {
+    return e.join_path(settings_root,"memory-preload.txt")
 }
 
-load_memory_preload_disabled :: proc(local_root:string) -> bool {
-    path:=memory_preload_path(local_root)
-    if e.validate_local_output(local_root,path)!="" { return false }
+load_memory_preload_disabled :: proc(settings_root:string) -> bool {
+    if settings_root=="" { return false }
+    path:=memory_preload_path(settings_root)
+    if e.validate_plain_path(path)!="" { return false }
     data,err:=os.read_entire_file(path,context.temp_allocator)
     return err==nil && strings.trim_space(string(data))=="off"
 }
 
 set_memory_preload :: proc(a:^Editor,enabled:bool) {
     if enabled==!a.memory_preload_disabled { return }
-    if a.local_root!="" && !startup_run_is_automated(a) {
-        path:=memory_preload_path(a.local_root)
-        err:=e.validate_local_output(a.local_root,path)
+    if a.settings_root!="" && !startup_run_is_automated(a) {
+        path:=memory_preload_path(a.settings_root)
+        err:=e.validate_plain_path(path)
         if err=="" {
             value:="on\n" if enabled else "off\n"
             err=e.write_metadata_file(path,transmute([]u8)value)
