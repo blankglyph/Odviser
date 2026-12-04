@@ -12,7 +12,7 @@ Project_Persistence :: struct {
     revision:e.Exploration_Revision,
     workspace_revisions:[2][32]u8, // authored and exploration workspaces are separate files
     session_only,document_failed,workspace_failed,workspace_dirty:bool,
-    view_snapshot_pending,workspace_reset:bool,
+    view_snapshot_pending,workspace_reset,workspace_source_skipped:bool,
     index_failed,memory_failed,scope_unreadable,workspace_unreadable:bool,
 }
 
@@ -53,7 +53,8 @@ persistence_notice :: proc(a:^Editor) -> string {
     if review_draft_pending(a) { return "Unsaved Memory review · Edit → Copy review draft" }
     if p.scope_unreadable { return "Cannot read analysis exclusions. Using project defaults." }
     if p.revision.reset { return "Old exploration metadata skipped. Saving starts a new layout." }
-    if p.workspace_reset { return "Invalid or outdated workspace. Saving replaces it with the current tabs." }
+    if p.workspace_reset { return "Invalid or outdated workspace settings reset. Saving keeps the current tabs." }
+    if p.workspace_source_skipped { return "Skipped an unavailable or unsafe workspace source. Check the file path and reopen it." }
     if p.index_failed || p.memory_failed { return "Cache unavailable – analysis continues in memory." }
     return ""
 }

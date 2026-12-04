@@ -670,6 +670,7 @@ memory_overview_select :: proc(v:^Cleanup_Review_View,item:int) {
 }
 memory_overview_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     ctx:=&a.ui; v:=&a.cleanup_review
+    if v.overview_section<min(Overview_Section) || v.overview_section>max(Overview_Section) { v.overview_section=.Warnings }
     if !panel(ctx,"Memory overview",rect) { return }; defer ui.end_window(ctx)
     memory_page_tabs(a)
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }

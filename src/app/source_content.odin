@@ -1,5 +1,6 @@
 package main
 
+import "core:mem"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -46,14 +47,44 @@ source_content_for_location :: proc(file,text:string,location:e.Source_Location,
     return result
 }
 
-source_content_for_file :: proc(file:string) -> Source_Content {
-    if file=="" { return {} }
-    data,err:=os.read_entire_file(file,context.temp_allocator)
-    if err!=nil { return {} }
+// Only disk-backed navigation crosses this boundary. Catalog excerpts and
+// Back/Forward use the bytes they already own, including during rendering.
+read_navigation_source :: proc(file:string,allocator:mem.Allocator,owner:=e.Project_Root{}) -> ([]u8,string) {
+    context.allocator=context.temp_allocator
+    unavailable :: "Cannot read source file"
+    changed :: "Source path changed or redirected. Refresh the project and retry."
+    if file=="" || strings.contains(file,"\x00") { return nil,unavailable }
+    path:=e.absolute_path(file)
+    if failure:=e.validate_plain_path(path); failure!="" { return nil,failure }
+    if owner.handle!={} && !e.project_root_current(owner) { return nil,e.ROOT_CHANGED }
+    before,stat_err:=os.lstat(path,context.temp_allocator)
+    if stat_err!=nil || before.type!=.Regular { return nil,unavailable }
+    handle,open_err:=os.open(path)
+    if open_err!=nil { return nil,unavailable }
+    defer os.close(handle)
+    info,err:=os.fstat(handle,context.temp_allocator)
+    if err!=nil || info.type!=.Regular { return nil,unavailable }
+    when ODIN_OS==.Windows {
+        // fstat obtains the resolved name from the open handle. Windows
+        // returns UNC paths with the extended prefix stripped by core:os.
+        actual:=info.fullpath
+        if strings.has_prefix(actual,"UNC\\") { actual=e.cat("\\\\",actual[4:]) }
+        if !e.same_path(path,actual) { return nil,changed }
+    } else {
+        if before.device!=info.device || before.inode!=info.inode || e.validate_plain_path(path)!="" { return nil,changed }
+    }
+    data,read_err:=os.read_entire_file(handle,allocator)
+    if read_err!=nil { return nil,unavailable }
+    return data,""
+}
+
+source_content_for_file :: proc(file:string,owner:=e.Project_Root{}) -> Source_Content {
+    data,err:=read_navigation_source(file,context.temp_allocator,owner)
+    if err!="" { return {} }
     return source_content_for_location(file,string(data),{},true)
 }
 
-source_content_for_entry :: proc(entry:^e.Catalog_Entry) -> Source_Content {
+source_content_for_entry :: proc(entry:^e.Catalog_Entry,owner:=e.Project_Root{}) -> Source_Content {
     if entry==nil { return {} }
     file:=entry.source.file
     text:string
@@ -61,7 +92,7 @@ source_content_for_entry :: proc(entry:^e.Catalog_Entry) -> Source_Content {
         if file=="" { file=entry.file.fullpath }
         text=entry.file.src
     } else {
-        content:=source_content_for_file(file)
+        content:=source_content_for_file(file,owner)
         if !content.available { return {} }
         text=content.text
     }
@@ -83,7 +114,7 @@ source_content_for_node :: proc(a:^Editor,node:^e.Node) -> Source_Content {
         }
     }
     if !indexed {
-        content:=source_content_for_file(file)
+        content:=source_content_for_file(file,a.persistence.owner)
         if !content.available { return {} }
         text=content.text
     }
@@ -108,7 +139,7 @@ selected_source_content :: proc(a:^Editor) -> Source_Content {
         }
     }
     if entry:=selected_catalog_entry(a); entry!=nil {
-        content:=source_content_for_entry(entry)
+        content:=source_content_for_entry(entry,a.persistence.owner)
         if content.available { return content }
     }
     if len(a.files)>0 {

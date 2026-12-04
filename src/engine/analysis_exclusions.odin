@@ -32,7 +32,15 @@ source_exclusion :: proc(rules:Analysis_Exclusions,root,path:string,directory:=f
 // Shared by discovery, explicit package loads, import traversal and change
 // detection. Excluded directories are never enumerated. File placeholders
 // carry no AST, declarations, source bytes, or memory-analysis inputs.
-analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic]string) -> Catalog_Package_Files {
+analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic]string,explicit_root:=false) -> Catalog_Package_Files {
+    // The recursive walk skips links. Direct package probes (including a
+    // previous source's directory during verification) bypass that walk.
+    if children==nil || explicit_root {
+        context.allocator=context.temp_allocator
+        if path_is_within(s.catalog.root,path) && validate_plain_path(path)!="" {
+            return {path=path,excluded=true}
+        }
+    }
     if why:=source_exclusion(s.config.exclusions,s.catalog.root,path,true,s.catalog.test_scope); why!=.None {
         if why!=.Parent { append(&s.catalog.excluded,{path,true,why}) }
         return {path=path,excluded=true}
