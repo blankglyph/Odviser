@@ -226,7 +226,7 @@ smoke_verify_popups :: proc(a:^Editor,frame:int) {
         smoke_expect(a.popup==popup,"Popup opens")
         smoke_expect(cnt.rect.x>=0 && cnt.rect.y>=0 && cnt.rect.x+cnt.rect.w<=gfx.window_width() && cnt.rect.y+cnt.rect.h<=gfx.window_height(),"Popup fits resized window")
         if popup==.Settings { smoke_expect(cnt.scroll.x==0 && cnt.content_size.x+a.ui.style.padding*2<=cnt.body.w,"Settings fits without horizontal scrolling") }
-        if index==len(SMOKE_POPUPS)-1 { gfx.screenshot("build/popup-settings-small.png") }
+        if index==len(SMOKE_POPUPS)-1 { smoke_expect(capture_editor(a,"build/popup-settings-small.png"),"Settings screenshot saved") }
     case 4:
         smoke_expect(cnt.scroll.x>0 && cnt.scroll.y>0,"Popup body scrolls independently of title bar")
     case 7:

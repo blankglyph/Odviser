@@ -52,7 +52,7 @@ Profile the Explorer, keeping the external source read-only:
 ./build/Odviser.exe --explore tests/fixtures/dataflow --profile-frames 120 --profile-output tests/fixtures/dataflow/.odviser/explorer-profile.json
 ```
 
-Add `--profile-procedure main` to measure its open body. Profiles print per-stage mean and p95 times and save JSON when `--profile-output` is supplied. Output paths must stay within Odviser. `./build.ps1 -Debug` creates `build/Odviser-debug.exe` without replacing the optimized executable.
+Add `--profile-procedure main` to measure its open body. Profiles print per-stage mean and p95 times and save JSON when `--profile-output` is supplied. Use a [dedicated diagnostic destination](project-files.md#diagnostic-outputs) inside the explored project's `.odviser` folder or outside its source tree. `./build.ps1 -Debug` creates `build/Odviser-debug.exe` without replacing the optimized executable.
 
 ### Memory overview
 
@@ -72,7 +72,9 @@ The analyzer now creates synthetic field copies for members that can carry a ref
 
 ### Opening the tab after project preload
 
-Preloading starts the memory analysis once the source catalog and syntax are available. Opening the tab after that analysis checks the indexed sources for changes and displays the available results. The bundled regression compares allocation outcomes, warnings, and evidence paths across a preload, an on-demand analysis, and a cached reopen.
+Preloading starts Memory analysis once the source catalog and syntax are available. If you open Memory before the worker starts checking sources, that upcoming check covers your visit. If checking has already started or results are ready, first access checks again because a file the worker already read could have changed.
+
+Verification enumerates the source inventory and compares file contents even when sizes and timestamps match. For 32 or more files it uses the indexer's bounded parallel workers for independent reads. Source notifications and settings checks still guard installation. The regression tests cover visits on both sides of verification, edits with unchanged timestamps, and equivalent outcomes and evidence across cached and fresh analyses.
 
 ### Cold analysis
 

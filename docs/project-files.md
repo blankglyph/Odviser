@@ -25,6 +25,14 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
 | OS user settings folder for Odviser | `recent-projects.json` | The ten most recently opened project paths. The newest entry is the default at launch. |
 
+## Diagnostic outputs
+
+For `--profile-output` and `--screenshot`, choose a path such as `.odviser/profiles/navigation.json` or `.odviser/screenshots/overview.png` within the explored project, or a file outside the source tree. Relative paths start at the command's working directory.
+
+Odviser reserves the project documents, settings, catalog and Memory report names in the table above, along with their locks, temporary metadata files and the entire `cache`, `memory-reviews` and `build` directories under each `.odviser` folder. Program-wide settings and their locks are also reserved. Use the corresponding Save or export command to update those files.
+
+The app checks requested paths at startup and again before writing. Choose a regular file without symbolic links, junctions or multiple hard links. A rejected output leaves the previous file intact.
+
 ## Moving or copying a workspace
 
 Copy `.odviser/memory-reviews/` and `.odviser/tracking-snapshot.json` with the project to keep review reasons and the active run. Decisions apply only when the finding evidence, build target, defines, test mode and equivalent finding count still match. Changed findings remain in review history. Reopening a finding in one copy leaves the other copy unchanged.

@@ -416,6 +416,16 @@ count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Sourc
         if state.seen[directory] { continue }; state.seen[directory]=true
         if pkg:=analysis_catalog_directory(&state,directory,nil); pkg.found { append(&packages,pkg) }
     }
+    // Match the inventory on one thread. Independent reads can then run
+    // concurrently without sharing the mutable map or an error destination.
+    Check :: struct {
+        path:string,
+        size:i64,
+        hash:u64,
+        found,differs,unreadable:bool,
+    }
+    checks:[dynamic]Check
+    if verify_content { reserve(&checks,len(sources)) }
     changed:=0
     for pkg in packages {
         if index_cancelled(&state) { return 0 }
@@ -423,17 +433,34 @@ count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Sourc
             source,found:=known[file.fullpath]
             if stop!=nil && sync.atomic_load(stop) { return 0 }
             if verify_content || !found && config.exclusions.tests {
-                heap:=runtime.heap_allocator()
-                data,err:=os.read_entire_file(file.fullpath,heap)
-                if err!=nil && err!=.Not_Exist && unreadable!=nil {
-                    unreadable^=file.fullpath; delete(data,heap); return 0
-                }
-                differs:=found if err!=nil else !found || source.size!=i64(len(data)) || source.hash!=hash.fnv64a(data)
-                if !found && config.exclusions.tests && err==nil && source_has_test_tag(string(data)) { differs=false }
-                delete(data,heap)
-                if differs { changed+=1 }
+                append(&checks,Check{path=file.fullpath,size=source.size,hash=source.hash,found=found})
             } else if !found || source.size!=file.size || source.modified!=file.modified { changed+=1 }
             if found { delete_key(&known,file.fullpath) }
+        }
+    }
+    if len(checks)>0 {
+        Work :: struct { checks:[]Check, exclude_tests:bool, stop:^bool }
+        work:=Work{checks[:],config.exclusions.tests,stop}
+        run_parallel_index(&state,len(checks),&work,proc(raw:rawptr,i:int) {
+            w:=(^Work)(raw)
+            if w.stop!=nil && sync.atomic_load(w.stop) { return }
+            item:=&w.checks[i]
+            heap:=runtime.heap_allocator()
+            data,err:=os.read_entire_file(item.path,heap)
+            defer delete(data,heap)
+            if err!=nil {
+                item.unreadable=err!=.Not_Exist
+                item.differs=item.found
+            } else if item.found {
+                item.differs=item.size!=i64(len(data)) || item.hash!=hash.fnv64a(data)
+            } else {
+                item.differs= !w.exclude_tests || !source_has_test_tag(string(data))
+            }
+        },min_parallel=32)
+        if index_cancelled(&state) || stop!=nil && sync.atomic_load(stop) { return 0 }
+        for item in checks {
+            if item.unreadable && unreadable!=nil { unreadable^=item.path; return 0 }
+            if item.differs { changed+=1 }
         }
     }
     return changed+len(known)

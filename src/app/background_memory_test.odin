@@ -95,6 +95,51 @@ when ODIN_TEST {
     }
 
     @test
+    first_visit_shares_only_a_future_preload_check :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        for after_check in ([]bool{false,true}) {
+            a,path:=handoff_fixture(t); defer switch_test_close(a)
+            index_cache_test_service(t,a)
+            v:=&a.cleanup_review
+            heap:=runtime.heap_allocator()
+            mem.dynamic_arena_init(&v.index_arena,heap,heap)
+            job:=new(Cleanup_Review_Build,heap)
+            job.catalog=a.catalog; job.arena=&v.index_arena; job.verify_sources=true
+            v.pending=job; v.check_on_use=true
+            // Hold the real worker on either side of verification. In both
+            // cases it is still running when the user asks to open Memory.
+            Gate :: struct { barrier:sync.Barrier, job:^Cleanup_Review_Build, after:bool }
+            gate:=Gate{job=job,after=after_check}; sync.barrier_init(&gate.barrier,2)
+            job.worker=thread.create(proc(worker:^thread.Thread) {
+                g:=(^Gate)(worker.data); worker.data=g.job
+                if g.after { cleanup_review_worker(worker) }
+                sync.barrier_wait(&g.barrier)
+                sync.barrier_wait(&g.barrier)
+                if !g.after { cleanup_review_worker(worker) }
+            })
+            job.worker.data=&gate; thread.start(job.worker)
+            sync.barrier_wait(&gate.barrier)
+            prepare_cleanup_review(a)
+            testing.expect_value(t,v.check_on_use,after_check)
+            sync.barrier_wait(&gate.barrier)
+            thread.join(job.worker)
+            testing.expect(t,!job.stale && job.verification_started)
+            if after_check { handoff_edit(t,path) }
+            service_memory_preload(a)
+            if after_check {
+                prepare_cleanup_review(a)
+                testing.expect(t,!v.ready)
+                expect_handoff_edit(t,a)
+            } else {
+                await_reindexed_memory(t,a)
+                testing.expect(t,!v.check_on_use && v.ready && v.pending==nil)
+                testing.expect(t,v.overview.allocations[0].fate==.Released)
+            }
+        }
+    }
+
+    @test
     first_visit_rechecks_sources_edited_after_preloading :: proc(t:^testing.T) {
         check_edited_preload(t,installed=true)
     }

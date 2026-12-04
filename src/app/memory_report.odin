@@ -313,7 +313,7 @@ memory_export :: proc(a:^Editor,scope:Memory_Report_Scope,format:Memory_Report_F
         data=encoded
     case .Markdown: data=transmute([]u8)memory_report_markdown(&report)
     }
-    if failure:=e.write_metadata_file(path,data); failure!="" { set_status(a,"%s",failure); return false }
+    if failure:=write_diagnostic(a,path,data,report=true); failure!="" { set_status(a,"%s",failure); return false }
     set_status(a,"Exported %d rows and %d evidence paths to %s",len(report.rows),len(report.paths),path)
     return true
 }

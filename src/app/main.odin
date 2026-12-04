@@ -746,26 +746,26 @@ main :: proc() {
         if recent,ok:=a.pending_recent.?; ok { a.pending_recent=nil; _=open_project_directory(a,recent.root) }
         when ODIN_OS==.Linux { service_project_folder_picker(a) }
         if a.open_project_requested { a.open_project_requested=false; choose_project_directory(a) }
-        if a.interaction_smoke && smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.operator_smoke && operator_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.variable_smoke && variable_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.string_smoke && string_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.read_address_smoke && read_address_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.declaration_smoke && declaration_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.sidebar_smoke && sidebar_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.view_preference_smoke && view_preference_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.source_view_smoke && source_view_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
+        if a.interaction_smoke && smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.operator_smoke && operator_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.variable_smoke && variable_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.string_smoke && string_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.read_address_smoke && read_address_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.declaration_smoke && declaration_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.sidebar_smoke && sidebar_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.view_preference_smoke && view_preference_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.source_view_smoke && source_view_smoke_verify(a,frames-1) { capture_requested(a); break }
         if a.type_view_smoke && type_view_smoke_verify(a,frames-1) { break }
         if a.import_view_smoke && import_view_smoke_verify(a,frames-1) { break }
-        if a.branch_smoke && branch_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.store_folding_smoke && store_folding_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.store_sidebar_smoke && store_sidebar_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.parameter_inputs_smoke && parameter_inputs_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.literals_smoke && literals_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
-        if a.explorer_smoke && explorer_smoke_verify(a,frames-1) { if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
+        if a.branch_smoke && branch_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.store_folding_smoke && store_folding_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.store_sidebar_smoke && store_sidebar_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.parameter_inputs_smoke && parameter_inputs_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.literals_smoke && literals_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.explorer_smoke && explorer_smoke_verify(a,frames-1) { capture_requested(a); break }
         if a.exploration_smoke { catalog_explorer_smoke_verify(a,frames-1) }
-        if a.exploration_smoke && exploration_smoke_verify(a,frames-1) { if a.screenshot!="" { smoke_expect(capture_editor(a,a.screenshot),"Final exploration screenshot saved") }; break }
-        if a.smoke_frames>0 && frames>=a.smoke_frames { if a.interaction_smoke || a.operator_smoke || a.variable_smoke || a.string_smoke || a.read_address_smoke || a.declaration_smoke || a.sidebar_smoke || a.view_preference_smoke || a.source_view_smoke || a.type_view_smoke || a.import_view_smoke || a.branch_smoke || a.store_folding_smoke || a.store_sidebar_smoke || a.parameter_inputs_smoke || a.literals_smoke || a.explorer_smoke || a.exploration_smoke { smoke_expect(false,"Timed out waiting for smoke test") }; if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
+        if a.exploration_smoke && exploration_smoke_verify(a,frames-1) { capture_requested(a); break }
+        if a.smoke_frames>0 && frames>=a.smoke_frames { if a.interaction_smoke || a.operator_smoke || a.variable_smoke || a.string_smoke || a.read_address_smoke || a.declaration_smoke || a.sidebar_smoke || a.view_preference_smoke || a.source_view_smoke || a.type_view_smoke || a.import_view_smoke || a.branch_smoke || a.store_folding_smoke || a.store_sidebar_smoke || a.parameter_inputs_smoke || a.literals_smoke || a.explorer_smoke || a.exploration_smoke { smoke_expect(false,"Timed out waiting for smoke test") }; capture_requested(a); break }
         runtime.free_all(context.temp_allocator)
     }
     if startup_run_is_automated(a) && !gfx.close_requested() {

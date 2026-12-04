@@ -68,6 +68,7 @@ Cleanup_Review_Build :: struct {
     progress:e.Memory_Progress,
     cache_path:string,
     cache_hit,stale,verify_only,verify_sources:bool,
+    verification_started:bool, // atomic, set before the worker enumerates any source
     standalone,handoff_started:bool,
     guard:e.Source_Guard,
     read_only_cache,cache_failed:bool,
@@ -79,6 +80,7 @@ Cleanup_Review_Build :: struct {
 }
 verify_cleanup_sources :: proc(t:^thread.Thread) {
     job:=(^Cleanup_Review_Build)(t.data)
+    sync.atomic_store(&job.verification_started,true)
     context.allocator=context.temp_allocator
     e.memory_progress_begin(&job.progress,.Checking)
     c:=job.catalog
@@ -219,6 +221,12 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         job.worker=thread.create(cleanup_review_worker,name="Memory overview")
         job.worker.data=job; thread.start(job.worker)
         return
+    }
+    // A visit during restore or analysis is already covered by the worker's
+    // upcoming content check. Once it starts, a visit needs its own check:
+    // an earlier file may have changed even while the worker is still busy.
+    if !preload && v.check_on_use && !sync.atomic_load(&job.verification_started) {
+        v.check_on_use=false
     }
     if !thread.is_done(job.worker) { return }
     if job.stale { refresh_index(a); return }

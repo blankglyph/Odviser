@@ -47,6 +47,33 @@ cache_test_write :: proc(t:^testing.T,root,name,text:string) {
 }
 
 @test
+parallel_content_scan_detects_edits_and_inventory_changes :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"content-scan")
+    for i in 0..<64 {
+        cache_test_write(t,root,fmt.aprintf("file%d.odin",i),fmt.aprintf("package demo\nvalue%d :: 1\n",i))
+    }
+    config:=e.Config{}; config.exclusions.tests=true
+    catalog:=e.build_catalog(root,&config)
+    testing.expect_value(t,len(catalog.sources),64)
+    cache_test_write(t,root,"ignored.odin","#+test\npackage demo\n")
+    testing.expect_value(t,e.count_changed_sources(root,&config,catalog.sources[:],verify_content=true),0)
+    for i in ([]int{0,31,63}) {
+        name:=fmt.aprintf("file%d.odin",i); path:=e.join_path(root,name)
+        info,err:=os.stat(path,context.temp_allocator)
+        testing.expect(t,err==nil)
+        cache_test_write(t,root,name,fmt.aprintf("package demo\nvalue%d :: 2\n",i))
+        testing.expect(t,os.chtimes(path,info.access_time,info.modification_time)==nil)
+    }
+    testing.expect_value(t,e.count_changed_sources(root,&config,catalog.sources[:],verify_content=true),3)
+    testing.expect(t,os.rename(e.join_path(root,"file9.odin"),e.join_path(root,"renamed.odin"))==nil)
+    testing.expect(t,os.remove(e.join_path(root,"file17.odin"))==nil)
+    cache_test_write(t,root,"added.odin","package demo\nadded :: 1\n")
+    testing.expect_value(t,e.count_changed_sources(root,&config,catalog.sources[:],verify_content=true),7)
+}
+
+@test
 catalog_discovers_bundled_sdk_packages_on_request :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
