@@ -45,7 +45,7 @@ begin_review_draft :: proc(a:^Editor,i:int)->bool {
             return false
         }
     } else {
-        d^={instances=len(r.candidates[key]),revision=review_revision(r.revisions[key])}
+        d^={instances=len(r.candidates[key]),revision=r.revisions[key]}
         copy(d.key[:],transmute([]u8)key)
         copy(d.anchor[:],transmute([]u8)r.anchors[i])
         if record,ok:=memory_disposition(a,i); ok { text_set(&d.original,record.reason) }
@@ -67,7 +67,7 @@ restore_review_draft :: proc(a:^Editor) {
         matches:=r.candidates[string(d.key[:])]
         if len(matches)==0 || !review_draft_matches(a,matches[0]) { return }
         r.editing=matches[0]+1; r.editor_open=true
-        if review_revision(r.revisions[r.keys[matches[0]]])!=d.revision { d.conflict=true }
+        if r.revisions[r.keys[matches[0]]]!=d.revision { d.conflict=true }
         return
     }
 }

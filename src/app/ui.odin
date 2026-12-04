@@ -266,9 +266,9 @@ graph_header :: proc(a:^Editor) {
     r.height=96+graph_header_extra_height(a,r.width)
     if panel(ctx,"Graph tabs",r) {
         modes:=[?]ui.Radio_Option(View_Mode){
-            {value=.Relationships,label="Relationships",disabled=!relationships_view_available(a)},
-            {value=.VisualCode,label="Visual Code",disabled=!visual_code_view_available(a)},
-            {value=.Source,label="Source"},
+            {value=.Relationships,label="Relationships",disabled=!main_menu_enabled(a,.Relationships)},
+            {value=.VisualCode,label="Visual Code",disabled=!main_menu_enabled(a,.VisualCode)},
+            {value=.Source,label="Source",disabled=!main_menu_enabled(a,.Source)},
         }
         if mode,activated:=ui.radio_group(ctx,"View mode",modes,a.view_mode); activated { switch_view_mode(a,mode) }
         if a.view_mode==.Source {

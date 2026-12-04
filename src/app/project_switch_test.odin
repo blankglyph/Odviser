@@ -13,7 +13,12 @@ when ODIN_TEST {
         a:=new(Editor); initialize_editor_workspace(a)
         a.local_root=home; a.settings_root=e.join_path(home,"settings"); a.root=root
         a.selection=make(map[e.Id]bool)
-        mem.dynamic_arena_init(&a.session_arena); mem.dynamic_arena_init(&a.view_arena); mem.dynamic_arena_init(&a.generated_arena)
+        // Match the application. A test arena cannot free individual backing
+        // blocks when repeated reanalysis and switches retire editor storage.
+        heap:=runtime.heap_allocator()
+        mem.dynamic_arena_init(&a.session_arena,heap,heap)
+        mem.dynamic_arena_init(&a.view_arena,heap,heap)
+        mem.dynamic_arena_init(&a.generated_arena,heap,heap)
         ui.init(&a.ui,nil,nil)
         a.ui.text_width=proc(_:ui.Font,s:string)->i32 { return i32(len(s))*7 }
         a.ui.text_height=proc(_:ui.Font)->i32 { return 16 }

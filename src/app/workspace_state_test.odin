@@ -250,7 +250,6 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
 
     switch_editor_tab(b,3)
     testing.expect(t,cleanup_tab_active(b))
-    restore_workspace_memory(b)
     warning_filter:=b.cleanup_review.lists[.Warnings].filter
     testing.expect(t,b.cleanup_review.page==.Overview && warning_filter.group==.File &&
                      warning_filter.level==.Confirmed && warning_filter.intentional_only)
@@ -372,7 +371,7 @@ workspace_restores_saved_definition_tab_icon :: proc(t:^testing.T) {
         {title="Memory overview",mode=.Source,map_kind=.MemoryOverview},
     }
     state:=Workspace_State{version=WORKSPACE_STATE_VERSION,active_tab=1,tabs=saved[:]}
-    a.workspace_to_restore=&state
+    stage_editor_workspace(a,&state)
     if !testing.expect(t,restore_editor_workspace(a)) { return }
     actual,is_declaration:=a.tabs.items[0].symbol.(e.Catalog_Kind)
     testing.expect(t,is_declaration && actual==.Procedure,"The saved procedure icon appears before opening its tab")

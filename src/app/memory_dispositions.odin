@@ -1,5 +1,6 @@
 package main
 
+import "base:runtime"
 import "core:crypto"
 import "core:crypto/sha2"
 import "core:encoding/hex"
@@ -30,7 +31,7 @@ Memory_Reviews :: struct {
     records:map[string]Memory_Disposition,
     // Digest of the exact bytes read, including reopened decisions. A missing
     // key means this editor observed no record for the finding.
-    revisions:map[string]string,
+    revisions:map[string][64]u8,
     tokens:map[int]Memory_Decl_Tokens, enclosing:map[int]int,
     anchors,keys:map[int]string,
     candidates:map[string][dynamic]int,
@@ -82,7 +83,7 @@ memory_review_parent :: proc(a:^Editor,i:int)->int {
     r:=&a.cleanup_review.reviews; d:=&a.catalog.entries[i]
     if !d.nested_literal { return i }
     if parent,ok:=r.enclosing[i]; ok { return parent }
-    context.allocator=mem.dynamic_arena_allocator(&a.cleanup_review.index_arena)
+    context.allocator=memory_scope_allocator(&a.cleanup_review)
     for &candidate,j in a.catalog.entries {
         if !candidate.nested_literal && candidate.file==d.file && candidate.source.offset<=d.source.offset &&
            candidate.source.end_offset>=d.source.end_offset { r.enclosing[i]=j; return j }
@@ -96,7 +97,7 @@ memory_report_target :: proc(a:^Editor)->string {
 memory_review_anchor :: proc(a:^Editor,i:int)->string {
     v:=&a.cleanup_review; r:=&v.reviews
     if key,ok:=r.anchors[i]; ok { return key }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=memory_scope_allocator(v)
     w:=v.overview.warnings[i]; d:=a.catalog.entries[memory_review_parent(a,w.site.entry)]
     file:=memory_review_file(a,w.site.entry)
     key:=memory_digest(fmt.tprintf("%s\x00%s\x00%s\x00%v",file,d.package_name,d.name,w.kind))
@@ -107,7 +108,7 @@ memory_review_anchor :: proc(a:^Editor,i:int)->string {
 memory_review_decl :: proc(a:^Editor,i:int)->Memory_Decl_Tokens {
     v:=&a.cleanup_review
     if result,ok:=v.reviews.tokens[i]; ok { return result }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=memory_scope_allocator(v)
     entry:=&a.catalog.entries[i]; result:=Memory_Decl_Tokens{}
     b:=strings.builder_make(context.temp_allocator)
     if entry.file!=nil {
@@ -169,7 +170,7 @@ memory_review_path :: proc(a:^Editor,b:^strings.Builder,p:e.Memory_Evidence) {
 memory_review_key :: proc(a:^Editor,i:int)->string {
     v:=&a.cleanup_review; r:=&v.reviews; idx:=&v.index
     if key,ok:=r.keys[i]; ok { return key }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=memory_scope_allocator(v)
     w:=v.overview.warnings[i]; p:=memory_selected_path(v,{true,{.Warning,i,0}})
     b:=strings.builder_make(context.temp_allocator)
     fmt.sbprintf(&b,"1\x00%s\x00%s\x00%v\x00",memory_review_anchor(a,i),memory_report_target(a),a.include_tests)
@@ -213,7 +214,7 @@ memory_review_key :: proc(a:^Editor,i:int)->string {
 memory_review_scan :: proc(a:^Editor,anchor:string) {
     v:=&a.cleanup_review; r:=&v.reviews
     if r.scanned[anchor] { return }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=memory_scope_allocator(v)
     r.scanned[anchor]=true
     for _,i in v.overview.warnings {
         if memory_review_anchor(a,i)!=anchor { continue }
@@ -232,21 +233,52 @@ read_memory_review :: proc(dir,name:string)->(record:Memory_Disposition,digest,e
     return record,memory_digest(string(bytes)),""
 }
 
-remember_memory_review :: proc(r:^Memory_Reviews,key:string,record:Memory_Disposition,digest:string) {
-    r.revisions[key]=digest
-    // Revision tokens belong only to disk records, never to exported reports.
-    visible:=record; visible.revision=""
-    if visible.intentional { r.records[key]=visible } else { delete_key(&r.records,key) }
+// Keys and anchors live for the analysis scope. Only these four display
+// strings are replaceable. Reports snapshot them before the next edit.
+copy_review_text :: proc(record:Memory_Disposition,allocator:=context.allocator)->Memory_Disposition {
+    result:=record
+    result.reason=strings.clone(record.reason,allocator)
+    result.title=strings.clone(record.title,allocator)
+    result.file=strings.clone(record.file,allocator)
+    result.procedure=strings.clone(record.procedure,allocator)
+    return result
+}
+
+release_review_text :: proc(record:Memory_Disposition) {
+    heap:=runtime.heap_allocator()
+    delete(record.reason,heap); delete(record.title,heap)
+    delete(record.file,heap); delete(record.procedure,heap)
+}
+
+clear_memory_reviews :: proc(r:^Memory_Reviews) {
+    for _,record in r.records { release_review_text(record) }
+    r^={}
+}
+
+remember_memory_review :: proc(v:^Cleanup_Review_View,key,anchor:string,record:Memory_Disposition,digest:string) {
+    context.allocator=memory_scope_allocator(v)
+    r:=&v.reviews
+    r.revisions[key]=review_revision(digest)
+    previous,exists:=r.records[key]
+    if record.intentional {
+        // No references to decoded JSON, the draft buffer or the disk nonce.
+        visible:=record
+        visible.source_root="."; visible.fingerprint=key; visible.anchor=anchor; visible.revision=""
+        if exists && previous==visible { return }
+        // Copy before release, even when the input borrows the old reason.
+        r.records[key]=copy_review_text(visible,runtime.heap_allocator())
+    } else if exists { delete_key(&r.records,key) }
+    if exists { release_review_text(previous) }
 }
 
 memory_reviews_load :: proc(a:^Editor) {
     v:=&a.cleanup_review; r:=&v.reviews
     if r.loaded || a.root=="" { return }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=context.temp_allocator
     r.loaded=true
     defer restore_review_draft(a)
     dir,err:=memory_review_directory(a)
-    if err!="" { r.load_error=strings.clone(err); return }
+    if err!="" { r.load_error=strings.clone(err,memory_scope_allocator(v)); return }
     if !os.exists(dir) { return }
     files,io_err:=os.read_directory_by_path(dir,-1,context.temp_allocator)
     if io_err!=nil { r.load_error="Could not read saved memory reviews."; return }
@@ -254,7 +286,12 @@ memory_reviews_load :: proc(a:^Editor) {
         if !strings.has_prefix(file.name,"v2-") || !strings.has_suffix(file.name,".json") { continue }
         record,digest,failure:=read_memory_review(dir,file.name)
         if failure!="" { r.load_error=failure; continue }
-        if digest!="" { remember_memory_review(r,record.fingerprint,record,digest) }
+        if digest!="" {
+            allocator:=memory_scope_allocator(v)
+            key:=strings.clone(record.fingerprint,allocator)
+            anchor:=strings.clone(record.anchor,allocator) if record.intentional else ""
+            remember_memory_review(v,key,anchor,record,digest)
+        }
     }
     for _,record in r.records { memory_review_scan(a,record.anchor) }
 }
@@ -277,7 +314,7 @@ refresh_review_rows :: proc(a:^Editor) {
 
 reload_memory_review :: proc(a:^Editor,i:int)->bool {
     v:=&a.cleanup_review; r:=&v.reviews
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=context.temp_allocator
     dir,err:=memory_review_directory(a); if err!="" { set_status(a,"%s",err); return false }
     anchor:=memory_review_anchor(a,i); memory_review_scan(a,anchor); key:=memory_review_key(a,i)
     saved,digest,failure:=read_memory_review(dir,memory_review_name(key))
@@ -285,7 +322,7 @@ reload_memory_review :: proc(a:^Editor,i:int)->bool {
     if digest!="" && (saved.fingerprint!=key || saved.anchor!=anchor) {
         a.status="The saved review belongs to a different finding."; return false
     }
-    remember_memory_review(r,key,saved,digest)
+    remember_memory_review(v,key,anchor,saved,digest)
     refresh_review_rows(a)
     if review_draft_matches(a,i) {
         d:=&a.review_draft
@@ -309,7 +346,7 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
     memory_reviews_load(a)
     reason:=strings.trim_space(reason)
     if reason=="" { a.status="Enter a reason for this review."; return false }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=context.temp_allocator
     dir,err:=memory_review_directory(a); if err!="" { set_status(a,"%s",err); return false }
     anchor:=memory_review_anchor(a,i); memory_review_scan(a,anchor); key:=memory_review_key(a,i)
     w:=v.overview.warnings[i]; decl:=&a.catalog.entries[w.site.entry]
@@ -319,7 +356,7 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
             a.status="The pending draft does not match this finding. Copy or discard it in Review and export."
             return false
         }
-        if d.conflict || d.revision!=review_revision(r.revisions[key]) {
+        if d.conflict || d.revision!=r.revisions[key] {
             d.conflict=true
             a.status="Review changed on disk. Reload the latest review before retrying. Your draft was kept."
             return false
@@ -332,10 +369,9 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
     // A new token distinguishes a change followed by a return to the same
     // reason. Hashing the complete document also detects edits outside Odviser.
     nonce:[32]u8; crypto.rand_bytes(nonce[:])
-    record:=Memory_Disposition{2,".",anchor,key,strings.clone(reason),strings.clone(memory_warning_title(&v.overview,w)),
+    record:=Memory_Disposition{2,".",anchor,key,reason,memory_warning_title(&v.overview,w),
                               memory_review_file(a,w.site.entry),decl.name,w.site.source.line,len(r.candidates[key]),intentional,string(hex.encode(nonce[:]))}
     data,jerr:=json.marshal(record,{pretty=true}); if jerr!=nil { a.status="Could not encode the review."; return false }
-    context.allocator=context.temp_allocator
     name:=memory_review_name(key)
     path:=e.join_path(dir,name)
     {
@@ -351,7 +387,7 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
         if digest!="" && (saved.fingerprint!=key || saved.anchor!=anchor) {
             a.status="The saved review belongs to a different finding."; return false
         }
-        if digest!=r.revisions[key] {
+        if review_revision(digest)!=r.revisions[key] {
             if !review_draft_pending(a) {
                 _=begin_review_draft(a,i)
                 if intentional { text_set(&d.reason,reason) }
@@ -364,8 +400,7 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
             set_status(a,"%s",publish_err); return false
         }
     }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
-    remember_memory_review(r,key,record,memory_digest(string(data)))
+    remember_memory_review(v,key,anchor,record,memory_digest(string(data)))
     refresh_review_rows(a)
     discard_review_draft(a)
     a.status="Saved intentional finding." if intentional else "Reopened finding."

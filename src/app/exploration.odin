@@ -69,12 +69,23 @@ frame_relationship_view :: proc(a:^Editor,focus:string) {
     } }
 }
 
+// A restored projection can use newer filters than the saved bookmark.
+relationship_view_key :: proc(a:^Editor) -> string {
+    key:string
+    if a.relation_overview {
+        key=fmt.tprintf("overview:v4:%s:dependencies=%v:tests=%v:inactive=%v:depth=%d:filters=%v",a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),active_relationship_filters(a))
+    } else {
+        key=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,a.relation_depth,active_relationship_filters(a))
+    }
+    return retain_bookmark(a.view_key,key)
+}
+
 open_overview :: proc(a:^Editor,focus:="") {
     if a.view_mode!=.Relationships { a.status="Switch to Relationships to inspect dependencies."; return }
     if a.catalog==nil { return }
     store_view(a)
     a.relation_focus=strings.clone(focus); a.relation_overview=true
-    a.view_key=fmt.aprintf("overview:v4:%s:dependencies=%v:tests=%v:inactive=%v:depth=%d:filters=%v",focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),active_relationship_filters(a))
+    a.view_key=relationship_view_key(a)
     clear(&a.navigation); mem.dynamic_arena_free_all(&a.view_arena)
     old:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
     a.view=e.overview_projection(a.catalog,focus,relationship_projection_options(a)); a.view.name="Relationship overview"

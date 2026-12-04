@@ -135,7 +135,7 @@ report_releases :: proc(b:^Memory_Report_Builder,row:^Memory_Report_Row,indices:
 report_finding :: proc(b:^Memory_Report_Builder,row:^Memory_Report_Row,i:int) {
     a:=b.a; v:=&a.cleanup_review; w:=v.overview.warnings[i]
     row.fingerprint=memory_review_key(a,i); row.disposition="Open"
-    if record,ok:=memory_disposition(a,i); ok { row.disposition="Intentional"; row.reason=record.reason }
+    if record,ok:=memory_disposition(a,i); ok { row.disposition="Intentional"; row.reason=strings.clone(record.reason) }
     report_fact(b,row,"Finding",w.site)
     if w.has_related { report_fact(b,row,"Related site",w.related) }
     if w.kind==.Boundary_Cleanup {
@@ -287,7 +287,7 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
     if scope==.Overview {
         ids:=make([dynamic]string)
         for id,record in v.reviews.records { if !memory_review_current(&v.reviews,record) { append(&ids,id) } }
-        slice.sort(ids[:]); for id in ids { append(&b.previous_reviews,v.reviews.records[id]) }
+        slice.sort(ids[:]); for id in ids { append(&b.previous_reviews,copy_review_text(v.reviews.records[id])) }
     }
     tracking_report(&b)
     for fate in ([2]e.Memory_Fate{.Temp,.Arena}) {

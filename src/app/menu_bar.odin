@@ -65,9 +65,12 @@ main_menu_enabled :: proc(a:^Editor,command:Menu_Command) -> bool {
     case .CopyReviewDraft: return review_draft_pending(a) && a.review_draft.reason.length>0
     case .ProjectPackages,.ProjectOverview: return a.catalog!=nil
     case .MemoryOverview: return memory_overview_available(a)
-    case .Relationships: return !cleanup_tab_active(a) && relationships_view_available(a)
-    case .VisualCode: return !cleanup_tab_active(a) && visual_code_view_available(a)
-    case .Source: return !cleanup_tab_active(a)
+    case .Relationships,.VisualCode,.Source:
+        // Switching projections needs the current bookmark's resolved selection.
+        if cleanup_tab_active(a) || a.workspace_to_restore!=nil && a.tabs.items[a.tabs.active].workspace_tab!=nil { return false }
+        if command==.Relationships { return relationships_view_available(a) }
+        if command==.VisualCode { return visual_code_view_available(a) }
+        return true
     case .FitAll,.ResetLayout: g:=current_graph(a); return a.view_mode!=.Source && g!=nil && len(g.nodes)>0
     case .Sidebar: return a.view_mode!=.Source
     case .Check,.Build,.Run: return !a.explore_only && !a.protected_project && (a.process_job==nil || e.job_done(a.process_job))

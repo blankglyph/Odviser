@@ -94,24 +94,25 @@ workspace_expansion_paths :: proc(p:^Workspace_Paths,states:map[string]bool) -> 
     return result
 }
 
-workspace_paths :: proc(state:^Workspace_State,a:^Editor,saving:bool) {
-    p:=Workspace_Paths{root=a.root,saving=saving,catalog=a.catalog,resolved=make(map[string]string,context.temp_allocator)}
-    for &tab in state.tabs {
-        tab.source_file=workspace_file(&p,tab.source_file)
-        tab.source_location.file=workspace_file(&p,tab.source_location.file)
-        workspace_selection_paths(&p,&tab.selection)
-        if graph,ok:=tab.graph.?; ok {
-            workspace_location_paths(&p,&graph)
-            tab.graph=graph
-        }
-        workspace_history_paths(&p,&tab.navigation)
-        for &mode in tab.mode_views {
-            workspace_selection_paths(&p,&mode.selection)
-            workspace_location_paths(&p,&mode.location)
-            workspace_history_paths(&p,&mode.navigation)
-            mode.source_identity.file=workspace_file(&p,mode.source_identity.file)
-        }
+workspace_tab_paths :: proc(p:^Workspace_Paths,tab:^Workspace_Tab_State) {
+    tab.source_file=workspace_file(p,tab.source_file)
+    tab.source_location.file=workspace_file(p,tab.source_location.file)
+    workspace_selection_paths(p,&tab.selection)
+    if graph,ok:=tab.graph.?; ok {
+        workspace_location_paths(p,&graph)
+        tab.graph=graph
     }
+    workspace_history_paths(p,&tab.navigation)
+    for &mode in tab.mode_views {
+        workspace_selection_paths(p,&mode.selection)
+        workspace_location_paths(p,&mode.location)
+        workspace_history_paths(p,&mode.navigation)
+        mode.source_identity.file=workspace_file(p,mode.source_identity.file)
+    }
+}
+
+workspace_expansions :: proc(state:^Workspace_State,a:^Editor,saving:bool) {
+    p:=Workspace_Paths{root=a.root,saving=saving,resolved=make(map[string]string,context.temp_allocator)}
     state.expanded=workspace_expansion_paths(&p,state.expanded)
     state.filtered_expanded=workspace_expansion_paths(&p,state.filtered_expanded)
 }

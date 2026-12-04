@@ -74,18 +74,23 @@ editor_workspace_path :: proc(a:^Editor) -> string {
 // Serialize tab bookmarks and source identities. The catalog, source buffers,
 // and rendered projections are rebuilt when the workspace is reopened.
 save_editor_workspace :: proc(a:^Editor) -> string {
-    if a.workspace_to_restore!=nil || len(a.tabs.items)==0 {
-        if a.persistence.workspace_dirty {
-            a.persistence.workspace_failed=true
-            return "Cannot save preferences until the workspace is ready."
-        }
-        return ""
+    if len(a.tabs.items)==0 {
+        if !a.persistence.workspace_dirty { return "" }
+        ensure_editor_tab(a)
     }
     if a.protected_project || a.persistence.workspace_unreadable { return "Cannot replace unreadable workspace metadata." }
     err:=write_editor_workspace(a)
     a.persistence.workspace_failed=err!=""
     if err=="" { a.persistence.workspace_dirty=false }
     return err
+}
+
+// A pending bookmark still has disk paths, but its controls are already live.
+capture_workspace_controls :: proc(saved:^Workspace_Tab_State,page:^Editor_Tab_Content) {
+    saved.mode=page.view_mode; saved.preferred_mode=page.preferred_view_mode
+    saved.relation_depth=page.relation_depth; saved.relationship_filters=page.relationship_filters
+    saved.group_by_file=page.group_by_file; saved.definition_links=page.definition_links_enabled
+    saved.source_side=page.source_side_tab; saved.source_pane=page.source_tab
 }
 
 write_editor_workspace :: proc(a:^Editor) -> string {
@@ -110,21 +115,25 @@ write_editor_workspace :: proc(a:^Editor) -> string {
     for share,page in a.memory_details_share {
         if share>0 { state.memory_details[fmt.aprint(page)]=share }
     }
+    paths:=Workspace_Paths{root=a.root,saving=true,resolved=make(map[string]string,context.temp_allocator)}
     active_bookmark:Nav_Location
     defer delete(active_bookmark.selection)
     for tab,i in a.tabs.items {
         if tab.map_kind==.MemoryOverview { state.memory=capture_workspace_memory(a) }
+        page:=&tab.content
+        if i==a.tabs.active { page=&a.tab_content }
         if tab.workspace_tab!=nil {
             state.tabs[i]=tab.workspace_tab^
+            capture_workspace_controls(&state.tabs[i],page)
+            // Before preview, bookmarks already contain portable on-disk paths.
+            if a.workspace_to_restore==nil { workspace_tab_paths(&paths,&state.tabs[i]) }
             continue
         }
-        page:=&tab.content
         title:=tab.title
         selection:View_Selection
         scroll,outline:=tab.source_scroll,tab.outline_scroll
         graph:Maybe(Nav_Location)
         if i==a.tabs.active {
-            page=&a.tab_content
             title,_=editor_tab_caption(a)
             selection=current_view_selection(a)
             scroll=ui.get_container(&a.ui,"Source view").scroll
@@ -144,18 +153,19 @@ write_editor_workspace :: proc(a:^Editor) -> string {
             outline_symbol=symbol.name; outline_kind=symbol.catalog_kind
         }
         state.tabs[i]={
-            title=title,mode=page.view_mode,preferred_mode=page.preferred_view_mode,map_kind=tab.map_kind,
+            title=title,map_kind=tab.map_kind,
             graph=graph,selection=selection,navigation=page.navigation,mode_views=page.mode_views,
-            relation_depth=page.relation_depth,relationship_filters=page.relationship_filters,group_by_file=page.group_by_file,
-            visual_code_unavailable=page.visual_code_selection_unavailable,definition_links=page.definition_links_enabled,
+            visual_code_unavailable=page.visual_code_selection_unavailable,
             source_file=page.source_view_content.file,source_whole_file=page.source_view_content.whole_file,
             source_location=page.source_location,source_target=page.source_view_target_line,outline_symbol=outline_symbol,
             outline_symbol_kind=outline_kind,outline_file_caption=page.source_outline.file_caption,
-            source_pane=page.source_tab,source_line=page.source_scroll,source_side=page.source_side_tab,
+            source_line=page.source_scroll,
             source_scroll=scroll,outline_scroll=outline,
         }
+        capture_workspace_controls(&state.tabs[i],page)
+        workspace_tab_paths(&paths,&state.tabs[i])
     }
-    workspace_paths(&state,a,saving=true)
+    workspace_expansions(&state,a,saving=true)
     data,err:=json.marshal(state,{pretty=true,use_enum_names=true})
     if err!=nil { return "Could not encode workspace state." }
     revision:=&a.persistence.workspace_revisions[int(a.explore_only)]
@@ -184,23 +194,19 @@ load_editor_workspace :: proc(a:^Editor) {
         return
     }
     a.persistence.workspace_reset=false
+    stage_editor_workspace(a,state)
+}
+
+// Run synchronously before the first frame. Only catalog identities and the
+// source/graph views they refer to wait for the validated index preview.
+stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
     a.workspace_to_restore=state
+    workspace_expansions(state,a,saving=false)
     if state.left_width>0 && state.right_width>0 && state.bottom_height>0 {
         a.left_width=state.left_width; a.right_width=state.right_width; a.bottom_height=state.bottom_height
     }
     for page in Memory_Page {
         if share,ok:=state.memory_details[fmt.tprint(page)]; ok && share>0 && share<1 { a.memory_details_share[page]=share }
-    }
-}
-
-restore_editor_workspace :: proc(a:^Editor) -> bool {
-    state:=a.workspace_to_restore
-    if state==nil { return false }
-    a.workspace_to_restore=nil
-    // Resolve even parked tabs before their outline icons can read a file.
-    {
-        context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
-        workspace_paths(state,a,saving=false)
     }
     clear_editor_tabs(a)
     release_source_state(a)
@@ -231,6 +237,12 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
     for &saved in state.tabs {
         tab:=new(Editor_Tab,heap)
         tab.workspace_tab=&saved
+        tab.content={
+            view_mode=saved.mode,preferred_view_mode=saved.preferred_mode,catalog_selected_index= -1,
+            group_by_file=saved.group_by_file,relation_depth=clamp(saved.relation_depth,1,e.MAX_RELATION_DEPTH),
+            relationship_filters=saved.relationship_filters,definition_links_enabled=saved.definition_links,
+            source_side_tab=saved.source_side,source_tab=saved.source_pane,
+        }
         tab.title=strings.clone(saved.title,heap)
         tab.source_scroll=saved.source_scroll; tab.outline_scroll=saved.outline_scroll
         tab.has_source_selection=saved.source_file!="" || saved.selection.path!="" || saved.selection.entry_key!=""
@@ -242,15 +254,39 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
         case:
             if saved.mode==.Source && saved.source_whole_file {
                 if kind,ok:=saved.outline_symbol_kind.?; ok && !saved.outline_file_caption && saved.outline_symbol!="" { tab.symbol=kind }
-            } else if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
+            }
         }
         append(&a.tabs.items,tab)
     }
-    a.workspace_memory_to_restore=state.memory
-    if memory,ok:=state.memory.?; ok { a.cleanup_review.page=memory.page }
+    if memory,ok:=state.memory.?; ok { restore_workspace_memory(a,memory) }
     activate_editor_tab(a,clamp(state.active_tab,0,len(a.tabs.items)-1))
     // Keep the saved Explorer expansion and camera on initial restore.
     a.catalog_reveal_workspace=false
+    a.framed=true
+}
+
+restore_editor_workspace :: proc(a:^Editor) -> bool {
+    if a.workspace_to_restore==nil { return false }
+    a.workspace_to_restore=nil
+    // Resolve only surviving bookmarks. The user may have selected, closed
+    // or created tabs during discovery. Parked tabs outlive the index job.
+    {
+        context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
+        paths:=Workspace_Paths{root=a.root,catalog=a.catalog,resolved=make(map[string]string,context.temp_allocator)}
+        for tab in a.tabs.items {
+            saved:=tab.workspace_tab
+            if saved==nil { continue }
+            workspace_tab_paths(&paths,saved)
+            if tab.map_kind!=.None || saved.mode==.Source && saved.source_whole_file { continue }
+            if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
+        }
+    }
+    tab:=a.tabs.items[a.tabs.active]
+    if tab.workspace_tab==nil { return false }
+    restore_workspace_tab(a,tab.workspace_tab)
+    tab.workspace_tab=nil
+    ui.get_container(&a.ui,"Source view").scroll=tab.source_scroll
+    source_outline_container(a).scroll=tab.outline_scroll
     a.framed=true
     a.graph_sidebar_layout_mode=a.view_mode
     graph_sidebar_apply_canvas(a,0,compensate=false)
@@ -277,13 +313,7 @@ workspace_tab_entry :: proc(a:^Editor,selection:View_Selection) -> ^e.Catalog_En
 }
 
 restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
-    a.view_mode=saved.mode
-    a.preferred_view_mode=saved.preferred_mode
-    a.group_by_file=saved.group_by_file
-    a.relation_depth=clamp(saved.relation_depth,1,e.MAX_RELATION_DEPTH)
-    a.relationship_filters=saved.relationship_filters
-    a.definition_links_enabled=saved.definition_links
-    a.source_side_tab=saved.source_side
+    pane:=a.source_tab
     selection:=saved.selection
     entry:=workspace_tab_entry(a,selection)
     if entry!=nil { selection.entry_key=entry.key; selection.entry_source=entry.source }
@@ -291,6 +321,7 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
     restored:=false
     if graph,ok:=saved.graph.?; ok {
         graph.options=projection_options(a)
+        graph.group_by_file=a.group_by_file
         graph.catalog_selected_index=-1
         // Source edits can move a declaration while retaining its identity.
         if graph.kind==.Body {
@@ -329,7 +360,7 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
         }
     }
     a.visual_code_selection_unavailable=saved.visual_code_unavailable || saved.mode!=.Source && !restored
-    a.source_tab=saved.source_pane
+    a.source_tab=pane
     a.source_scroll=saved.source_line
     a.navigation=saved.navigation
     a.mode_views=saved.mode_views
@@ -337,7 +368,6 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
 
 
 capture_workspace_memory :: proc(a:^Editor) -> Workspace_Memory_State {
-    if saved,ok:=a.workspace_memory_to_restore.?; ok { return saved }
     v:=&a.cleanup_review
     result:=Workspace_Memory_State{
         page=v.page,section=v.overview_section,resets=text_get(&v.filter),channels=text_get(&v.channel_filter),
@@ -353,10 +383,7 @@ capture_workspace_memory :: proc(a:^Editor) -> Workspace_Memory_State {
     return result
 }
 
-restore_workspace_memory :: proc(a:^Editor) {
-    saved,ok:=a.workspace_memory_to_restore.?
-    if !ok { return }
-    a.workspace_memory_to_restore=nil
+restore_workspace_memory :: proc(a:^Editor,saved:Workspace_Memory_State) {
     v:=&a.cleanup_review
     v.page=saved.page; v.overview_section=saved.section
     v.handoff_stage=saved.handoff_stage; v.show_limits=saved.show_limits

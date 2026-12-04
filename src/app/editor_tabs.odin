@@ -122,6 +122,10 @@ clear_editor_tabs :: proc(a:^Editor) {
 }
 
 editor_tab_caption :: proc(a:^Editor) -> (string,Editor_Tab_Symbol) {
+    if len(a.tabs.items)>0 {
+        tab:=a.tabs.items[a.tabs.active]
+        if tab.workspace_tab!=nil { return tab.workspace_tab.title,tab.symbol }
+    }
     if cleanup_tab_active(a) { return "Memory overview",ui.Icon.MEMORY }
     if a.view_mode==.Source {
         content:=&a.source_view_content
@@ -243,7 +247,7 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
     a.tabs.active=index; a.tabs.reveal=true
     a.catalog_reveal_workspace=true
     a.tab_content=tab.content; tab.content={}
-    if tab.workspace_tab!=nil {
+    if tab.workspace_tab!=nil && a.workspace_to_restore==nil {
         restore_workspace_tab(a,tab.workspace_tab)
         tab.workspace_tab=nil
     } else if tab.has_graph {
@@ -299,7 +303,6 @@ close_editor_tab :: proc(a:^Editor,index:int) {
         else { park_editor_tab(a) }
     }
     closing_overview:=a.tabs.items[index].map_kind==.MemoryOverview
-    if closing_overview { a.workspace_memory_to_restore=nil }
     free_editor_tab(a.tabs.items[index]); ordered_remove(&a.tabs.items,index)
     if active { activate_editor_tab(a,min(index,len(a.tabs.items)-1)) }
     else if index<a.tabs.active { a.tabs.active-=1 }
@@ -349,7 +352,8 @@ service_editor_tab_request :: proc(a:^Editor) {
         a.tabs.request=request; return
     }
     // Wait for the replacement catalog before rebuilding a suspended graph.
-    if a.index_job!=nil && (a.catalog==nil && (request.kind==.Select || request.kind==.Close || request.kind==.RevealInExplorer) || a.catalog!=nil && a.catalog.syntax_pending && a.catalog.syntax_store==nil) {
+    needs_catalog:=request.kind==.RevealInExplorer || a.workspace_to_restore==nil && (request.kind==.Select || request.kind==.Close)
+    if a.index_job!=nil && (a.catalog==nil && needs_catalog || a.catalog!=nil && a.catalog.syntax_pending && a.catalog.syntax_store==nil) {
         a.tabs.request=request; return
     }
     switch request.kind {
