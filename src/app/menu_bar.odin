@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:encoding/json"
 import "core:path/filepath"
 import e "../engine"
 import gfx "../desktop"
@@ -75,11 +76,20 @@ main_menu_enabled :: proc(a:^Editor,command:Menu_Command) -> bool {
     return true
 }
 
+// History replaces the document arena, so capture the settings by value
+// before the old strings and arrays are released.
+history_settings :: proc(a:^Editor) -> string {
+    context.allocator=context.temp_allocator
+    data,_:=json.marshal(a.project.config)
+    return string(data)
+}
 menu_history_step :: proc(a:^Editor,redo:bool) {
+    before:=history_settings(a)
     if !editor_history_step(a,redo) { return }
     if a.viewing && a.view_key!="" { _=e.apply_layout(&a.project,projected_layout_key(a),&a.view) }
     a.dirty=true; a.inspect_id=0; a.selected=0; clear(&a.selection)
     a.node_input_edit={}; a.node_name_edit={}; a.node_type_edit={}; a.node_string_edit={}
+    if before!=history_settings(a) { refresh_index(a) }
 }
 
 main_menu_run :: proc(a:^Editor,command:Menu_Command) {

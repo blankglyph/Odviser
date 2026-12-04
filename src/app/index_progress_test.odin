@@ -70,8 +70,11 @@ source_explorer_paints_measured_and_indeterminate_progress :: proc(t:^testing.T)
         ui.end(ctx)
         return
     }
-    first:=draw(a,1); next:=draw(a,1.5)
-    testing.expect(t,first.visible && first.label=="Finding source files" && first.count=="" && first.fill.w>0 && first.fill.x!=next.fill.x)
+    // Text belongs to the frame arena and expires at the next ui.begin.
+    first:=draw(a,1)
+    testing.expect(t,first.visible && first.label=="Finding source files" && first.count=="" && first.fill.w>0)
+    next:=draw(a,1.5)
+    testing.expect(t,first.fill.x!=next.fill.x)
     // Publishing the tree does not finish the index.
     job.preview_ready=true; a.catalog=&job.catalog
     job.index_progress={stage=.References,completed=96,total=256}
@@ -144,7 +147,8 @@ memory_overview_paints_indexing_and_analysis_progress :: proc(t:^testing.T) {
     testing.expect(t,allocations.fill.w>procedures.fill.w && allocations.fill.w==allocations.track.w/2)
 
     e.memory_progress_begin(&job.progress,.Hazards)
-    busy:=draw(a,5); later:=draw(a,5.5)
+    busy:=draw(a,5)
     testing.expect(t,busy.label=="Checking ownership and lifetime hazards…" && busy.count=="")
+    later:=draw(a,5.5)
     testing.expect(t,busy.fill.w>0 && busy.fill.w<busy.track.w && busy.fill.x!=later.fill.x)
 }

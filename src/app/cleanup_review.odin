@@ -67,24 +67,27 @@ Cleanup_Review_Build :: struct {
     tests,stop:bool,
     progress:e.Memory_Progress,
     cache_path:string,
-    cache_hit,stale,verify_only:bool,
+    cache_hit,stale,verify_only,verify_sources:bool,
     arena:^mem.Dynamic_Arena,
     worker:^thread.Thread,
     index:e.Cleanup_Index,
     overview:e.Memory_Overview,
     map_model:Memory_Map,
 }
+verify_cleanup_sources :: proc(t:^thread.Thread) {
+    job:=(^Cleanup_Review_Build)(t.data)
+    context.allocator=context.temp_allocator
+    e.memory_progress_begin(&job.progress,.Checking)
+    c:=job.catalog
+    job.stale=e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
+                                      imported_directories=c.imported_directories[:],stop=&job.stop)>0
+}
 cleanup_review_worker :: proc(t:^thread.Thread) {
     job:=(^Cleanup_Review_Build)(t.data)
-    context.allocator=context.temp_allocator if job.verify_only else mem.dynamic_arena_allocator(job.arena)
+    if job.verify_only { verify_cleanup_sources(t); return }
+    context.allocator=mem.dynamic_arena_allocator(job.arena)
     key:u64
     if job.cache_path!="" {
-        c:=job.catalog
-        job.stale=e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
-                                          imported_directories=c.imported_directories[:],stop=&job.stop)>0
-        if job.verify_only { return }
-        mem.dynamic_arena_free_all(job.arena)
-        if job.stale || sync.atomic_load(&job.stop) { return }
         key=e.memory_cache_key(job.catalog,job.tests)
         e.memory_progress_begin(&job.progress,.Loading)
         job.cache_hit=e.load_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
@@ -96,14 +99,19 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
         if sync.atomic_load(&job.stop) { return }
         job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress)
         job.index.stop=nil
-        if job.cache_path!="" && !sync.atomic_load(&job.stop) {
-            e.memory_progress_begin(&job.progress,.Saving)
-            e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
-        }
     }
     if sync.atomic_load(&job.stop) { return }
     e.memory_progress_begin(&job.progress,.Preparing_Map)
     job.map_model=build_memory_map(&job.index,&job.overview)
+    // Check the source snapshot after the expensive work, on both hits and
+    // misses. A read-only project still needs validation without a cache.
+    if sync.atomic_load(&job.stop) { return }
+    if job.verify_sources { verify_cleanup_sources(t) }
+    if job.stale || sync.atomic_load(&job.stop) { return }
+    if !job.cache_hit && job.cache_path!="" {
+        e.memory_progress_begin(&job.progress,.Saving)
+        e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
+    }
 }
 cleanup_review_loading_text :: proc(v:^Cleanup_Review_View)->string {
     if v.pending==nil { return "Waiting for the project index…" }
@@ -183,25 +191,34 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         cache:=editor_memory_cache_path(a)
         if retained {
             v.check_on_use=false
-            if cache=="" { return }
+            if a.local_root=="" { return }
             v.ready=false
         } else {
             clear_cleanup_review(v)
             mem.dynamic_arena_init(&v.index_arena,heap,heap)
-            v.check_on_use=preload && cache!=""
+            v.check_on_use=preload && a.local_root!=""
         }
         job=new(Cleanup_Review_Build,heap); v.pending=job
         job.catalog=a.catalog; job.tests=a.include_tests; job.arena=&v.index_arena; job.verify_only=retained
+        job.verify_sources=a.local_root!=""
         job.cache_path=strings.clone(cache,heap)
         context.allocator=heap
         job.worker=thread.create(cleanup_review_worker,name="Memory overview")
         job.worker.data=job; thread.start(job.worker)
         return
     }
-    if !preload { v.check_on_use=false }
     if !thread.is_done(job.worker) { return }
-    if job.stale { refresh_index(a,restart=true); return }
+    if job.stale { refresh_index(a); return }
     thread.destroy(job.worker)
+    // A finished preload may still be waiting for its first UI poll when
+    // the user opens Memory. Give it the same check as an installed preload.
+    if !preload && v.check_on_use {
+        v.check_on_use=false
+        context.allocator=heap
+        job.worker=thread.create(verify_cleanup_sources,name="Verify Memory sources")
+        job.worker.data=job; thread.start(job.worker)
+        return
+    }
     v.pending=nil
     defer free(job,heap)
     delete(job.cache_path,heap)

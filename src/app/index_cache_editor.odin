@@ -39,7 +39,7 @@ reindex_declaration_view :: proc(a:^Editor,kind:e.Catalog_Kind,file:string,name:
     allocator:=mem.dynamic_arena_allocator(&a.session_arena)
     edit:=Index_Edit_View{kind=kind,file=strings.clone(file,allocator),name=strings.clone(name,allocator),offset=offset,
                           pan=a.view.pan,position=a.view.nodes[0].position,zoom=a.view.zoom,active_graph=a.active_graph}
-    refresh_index(a,restart=true)
+    refresh_index(a)
     a.type_view={}; a.import_view={}
     if a.index_job!=nil { a.pending_index_edit=edit }
 }
@@ -81,7 +81,7 @@ service_index_job :: proc(a:^Editor) {
         }
     }
     if a.catalog==&job.catalog && a.catalog.syntax_stale {
-        refresh_index(a,ignore_cache=true,restart=true); return
+        refresh_index(a,ignore_cache=true); return
     }
     if a.catalog==&job.catalog && a.catalog.syntax_pending && e.job_done(job) && (job.syntax_store==nil || job.full_syntax_requested) {
         if job.exit_code!=0 { return }

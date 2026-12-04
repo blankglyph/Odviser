@@ -2848,7 +2848,12 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
     idx.record_results=make(map[int]bool)
     idx.returning_arms=make(map[Source_Location]bool)
     idx.exits=make(map[int]int); idx.release_params=make(map[int][2]int)
-    idx.conditions={nodes=make([dynamic]Cleanup_Decision),intern=make(map[Cleanup_Decision]Cleanup_Predicate),conjunctions=make(map[[2]Cleanup_Predicate]Cleanup_Predicate)}
+    // The first decision can be created under a temporary analysis allocator.
+    // Both parallel arrays must survive that pass and cache serialization.
+    idx.conditions={
+        nodes=make([dynamic]Cleanup_Decision),sizes=make([dynamic]u8),
+        intern=make(map[Cleanup_Decision]Cleanup_Predicate),conjunctions=make(map[[2]Cleanup_Predicate]Cleanup_Predicate),
+    }
     idx.individual_free=make(map[int]Cleanup_Free_Mode)
     idx.array_deletes=make(map[Source_Location]bool)
     idx.backing_choices=make(map[int]Cleanup_Backing_Choice)

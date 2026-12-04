@@ -3,12 +3,43 @@ package main
 import "base:runtime"
 import "core:encoding/json"
 import "core:mem"
+import "core:thread"
 import "core:os"
 import "core:testing"
 import "core:time"
 import e "../engine"
 
 when ODIN_TEST {
+    @test
+    memory_cache_conditions_outlive_analysis_scratch :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        root:=test_project_path(t)
+        if !testing.expect(t,os.make_directory_all(root)==nil) { return }
+        source :: `package fixture
+import "core:mem"
+run :: proc() {
+    pool:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&pool)
+    _=new(int,mem.dynamic_arena_allocator(&pool))
+    mem.dynamic_arena_free_all(&pool)
+}
+`
+        if !testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),source)==nil) { return }
+        catalog:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT})
+        idx:=e.build_cleanup_index(&catalog,false)
+        overview:=e.memory_overview(&idx,&catalog)
+        c:=&idx.conditions
+        if !testing.expect(t,len(c.nodes)>0 && len(c.sizes)==len(c.nodes)) { return }
+        if !testing.expect(t,c.sizes.allocator.data==context.allocator.data) { return }
+        cache:=e.memory_cache_path(root,false)
+        key:=e.memory_cache_key(&catalog,false)
+        testing.expect(t,e.save_memory_cache(cache,key,&idx,&overview))
+        restored:e.Cleanup_Index; result:e.Memory_Overview
+        if !testing.expect(t,e.load_memory_cache(cache,key,&restored,&result)) { return }
+        testing.expect_value(t,string(restored.conditions.sizes[:]),string(c.sizes[:]))
+    }
+
     memory_cache_test_workspace :: proc(t:^testing.T) -> string {
         return test_project_path(t)
     }
@@ -149,10 +180,70 @@ when ODIN_TEST {
             case 2: a.project.config.compiler="different-compiler"
             }
             refresh_index(a); await_reindexed_memory(t,a)
+            if !testing.expect(t,a.catalog!=nil) { return }
+            testing.expect_value(t,a.catalog.build_target,a.project.config.target)
+            testing.expect_value(t,a.catalog.analysis_settings.compiler,a.project.config.compiler)
+            testing.expect(t,len(a.catalog.build_defines)==1 && a.catalog.build_defines[0]=="CACHE_FEATURE=true")
             testing.expect(t,v.ready && !v.cache_hit)
-            dismiss_cleanup_review(v); await_memory_review(a); testing.expect(t,v.cache_hit)
             expected:e.Memory_Fate=.Released if i==0 else .Unreleased
             testing.expect(t,len(v.overview.allocations)==1 && v.overview.allocations[0].fate==expected)
+            dismiss_cleanup_review(v); await_memory_review(a); testing.expect(t,v.cache_hit)
+            testing.expect(t,len(v.overview.allocations)==1 && v.overview.allocations[0].fate==expected)
         }
+    }
+
+    @test
+    memory_refresh_supersedes_published_index_and_pending_results :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        root:=memory_cache_test_workspace(t)
+        if !testing.expect(t,os.make_directory_all(root)==nil) { return }
+        path:=e.join_path(root,"main.odin")
+        source :: "package fixture\nFEATURE :: #config(CACHE_FEATURE,false)\nrun :: proc() { p:=new(int); when FEATURE { free(p) } }\n"
+        if !testing.expect(t,os.write_entire_file(path,source)==nil) { return }
+        a:=path_test_editor(root,ready=false)
+        a.project=e.new_project(); a.catalog=nil; a.explore_only=true; a.local_root=root
+        mem.dynamic_arena_init(&a.session_arena)
+        defer {
+            path_test_close(a); e.destroy_job(a.index_job); e.destroy_syntax_store(&a.syntax_store)
+            clear_editor_history(a); release_document_arena(a)
+            mem.dynamic_arena_destroy(&a.session_arena); delete(a.status_owned,runtime.heap_allocator())
+        }
+        // Publish a real catalog and hold the worker in the post-publication
+        // window until retirement, without blocking other tests' cache writers.
+        heap:=runtime.default_context().allocator
+        j:=new(e.Job,heap); a.index_job=j
+        mem.dynamic_arena_init(&j.arena,heap,heap)
+        j.kind=.Index; j.root=a.root; j.config=a.project.config; j.syntax_store=&a.syntax_store
+        j.worker=thread.create(proc(worker:^thread.Thread) {
+            job:=(^e.Job)(worker.data)
+            context.allocator=mem.dynamic_arena_allocator(&job.arena)
+            e.build_catalog_into(&job.catalog,job.root,&job.config,job,"",&job.syntax)
+            for !e.is_stopping(job) { thread.yield() }
+        })
+        j.worker.data=j; thread.start(j.worker)
+        await_reindexed_memory(t,a)
+        v:=&a.cleanup_review
+        if !testing.expect(t,a.catalog==&j.catalog && !e.job_done(j) && len(v.overview.allocations)==1 &&
+                             v.overview.allocations[0].fate==.Unreleased) { return }
+        checkpoint(a)
+        append(&a.project.config.defines,"CACHE_FEATURE=true")
+        refresh_index(a)
+        if !testing.expect(t,a.catalog==nil && !v.ready && v.pending==nil) { return }
+        await_reindexed_memory(t,a)
+        testing.expect(t,!v.cache_hit && len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Released)
+
+        // An old cache hit can finish before the UI polls it. Undo must
+        // discard that result even if the new job reuses the catalog address.
+        dismiss_cleanup_review(v); prepare_cleanup_review(a)
+        if !testing.expect(t,v.pending!=nil) { return }
+        thread.join(v.pending.worker)
+        testing.expect(t,v.pending.cache_hit)
+        menu_history_step(a,false)
+        if !testing.expect(t,a.catalog==nil && v.pending==nil) { return }
+        await_reindexed_memory(t,a)
+        testing.expect(t,len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Unreleased)
+        menu_history_step(a,true); await_reindexed_memory(t,a)
+        testing.expect(t,len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Released)
     }
 }
