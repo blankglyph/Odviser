@@ -171,8 +171,7 @@ tracking_validate :: proc(s:^trace.Snapshot)->string {
     if s.format!=trace.FORMAT { return "Unsupported tracking snapshot format." }
     if s.records.allocator.procedure==nil { return "Missing tracking records array. An empty snapshot must contain an empty array." }
     for _,digest in s.sources {
-        if len(digest)!=64 { return "Invalid SHA-256 source digest." }
-        for c in digest { if !(c>='0' && c<='9' || c>='a' && c<='f') { return "Invalid SHA-256 source digest." } }
+        if !memory_hex_digest(digest) { return "Invalid SHA-256 source digest." }
     }
     if strings.trim_space(s.run)=="" || strings.trim_space(s.tracker)=="" || strings.trim_space(s.checkpoint)=="" || s.target=="" {
         return "The snapshot requires a run, tracker, checkpoint and target."
@@ -185,9 +184,33 @@ tracking_validate :: proc(s:^trace.Snapshot)->string {
 }
 
 tracking_path :: proc(a:^Editor)->(string,string) {
+    return memory_output_path(a,"tracking-snapshot.json")
+}
+
+// Older versions included a hash of the absolute project path. Prefer the
+// exact old name if it exists. After a move, only a unique candidate is safe
+// to select. Leave the original bytes in place until an explicit import.
+tracking_restore_path :: proc(a:^Editor)->(string,string) {
+    path,err:=tracking_path(a)
+    if err!="" || os.exists(path) { return path,err }
+    dir:=e.metadata_dir(a.root)
+    if !os.exists(dir) { return "","" }
     root:=e.canonical_path(a.root)
     when ODIN_OS==.Windows { root=strings.to_lower(root,context.temp_allocator) }
-    return memory_output_path(a,fmt.tprintf("tracking-%s.json",memory_digest(root)[:32]))
+    old,old_err:=memory_output_path(a,fmt.tprintf("tracking-%s.json",memory_digest(root)[:32]))
+    if old_err!="" || os.exists(old) { return old,old_err }
+    files,io_err:=os.read_directory_by_path(dir,-1,context.temp_allocator)
+    if io_err!=nil { return "","Cannot check for older tracking snapshots." }
+    candidate:=""
+    for file in files {
+        name:=file.name
+        if !strings.has_prefix(name,"tracking-") || !strings.has_suffix(name,".json") ||
+           !memory_hex_digest(name[len("tracking-"):len(name)-len(".json")],32) { continue }
+        if candidate!="" { return "","Multiple older tracking snapshots found. Import the desired run in Runtime observations." }
+        candidate=name
+    }
+    if candidate=="" { return "","" }
+    return memory_output_path(a,candidate)
 }
 tracking_import :: proc(a:^Editor,path:string,save:=true)->bool {
     // Parse and match a complete replacement before publishing it. A failed
@@ -223,8 +246,12 @@ tracking_restore :: proc(a:^Editor) {
     v:=&a.cleanup_review
     if state.loaded && (!v.ready || v.catalog==a.catalog && v.tests==a.include_tests) { return }
     context.allocator=context.temp_allocator
-    path,err:=tracking_path(a)
-    if err!="" || !os.exists(path) { state.loaded=true; return }
+    path,err:=tracking_restore_path(a)
+    if err!="" || path=="" {
+        state.loaded=true; state.waiting_for_syntax=false
+        if err!="" && !a.protected_project { set_status(a,"%s",err) }
+        return
+    }
     if !v.ready || v.check_on_use || v.catalog!=a.catalog || v.tests!=a.include_tests {
         prepare_cleanup_review(a)
         if !v.ready || v.catalog!=a.catalog || v.tests!=a.include_tests { state.waiting_for_syntax=true; return }
