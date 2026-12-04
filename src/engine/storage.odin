@@ -27,10 +27,10 @@ project_cache_dir :: proc(root:string) -> string { return join_path(metadata_dir
 
 // Either background job can publish first, including after a cache reset.
 // Create the ignore file once and preserve any project-specific rules.
-ensure_cache_ignore :: proc(dir:string) -> string {
+ensure_cache_ignore :: proc(dir:string,owner:=Project_Root{}) -> string {
     ignore:=join_path(dir,".gitignore")
     if os.exists(ignore) { return "" }
-    return write_metadata_file(ignore,transmute([]u8)string("# Rebuildable Odviser caches.\n*\n"),replace_existing=false)
+    return write_metadata_file(ignore,transmute([]u8)string("# Rebuildable Odviser caches.\n*\n"),replace_existing=false,owner=owner)
 }
 
 project_path :: proc(root:string) -> string { return join_path(metadata_dir(root),"project.json") }
@@ -78,24 +78,30 @@ resolved_config :: proc(root:string,c:Config) -> Config {
     if strings.contains_any(result.compiler,"/\\") { result.compiler=resolve_path(root,result.compiler) }
     return result
 }
-save_project :: proc(root:string,p:^Project) -> string {
+save_project :: proc(root:string,p:^Project,owner:=Project_Root{}) -> string {
     if p.exploration_source!="" && path_is_within(resolve_path(root,p.exploration_source),root) { return "Use the exploration workspace to save exploration metadata" }
-    return write_project_file(project_path(root),p)
+    return write_project_file(project_path(root),p,owner)
 }
-write_project_file :: proc(path:string,p:^Project) -> string {
+write_project_file :: proc(path:string,p:^Project,owner:=Project_Root{}) -> string {
     if p.version!=FORMAT_VERSION { return "Unsupported project version" }
     root:=absolute_path(filepath.dir(filepath.dir(path)))
     data,e:=marshal_project(p,root); if e!=nil { return fmt.aprintf("Cannot encode project: %v",e) }
-    return write_project_document(path,data,nil)
+    return write_project_document(path,data,nil,owner=owner)
 }
 // Publish only complete files, including when two editor instances save.
-write_metadata_file :: proc(path:string,data:[]u8,replace_existing:=true,require_new:=false) -> string {
-    tmp,err:=stage_metadata_file(path,data,context.temp_allocator)
+write_metadata_file :: proc(path:string,data:[]u8,replace_existing:=true,require_new:=false,owner:=Project_Root{}) -> string {
+    tmp,err:=stage_metadata_file(path,data,context.temp_allocator,owner)
     if err!="" { return err }
-    defer os.remove(tmp)
-    return publish_staged_metadata(tmp,path,replace_existing,require_new)
+    defer remove_metadata(tmp,owner)
+    return publish_staged_metadata(tmp,path,replace_existing,require_new,owner)
 }
-publish_staged_metadata :: proc(tmp,path:string,replace_existing,require_new:bool) -> string {
+publish_staged_metadata :: proc(tmp,path:string,replace_existing,require_new:bool,owner:=Project_Root{}) -> string {
+    parent,err:=metadata_parent(owner,path,false)
+    if err!="" { return err }
+    defer close_directory_handle(parent)
+    when ODIN_OS!=.Windows {
+        if parent!={} { return publish_metadata_at(parent,filepath.base(tmp),filepath.base(path),replace_existing,require_new) }
+    }
     if !replace_existing || require_new {
         return publish_missing_metadata(tmp,path,require_new)
     } else if rename_err:=os.rename(tmp,path); rename_err!=nil { return fmt.aprintf("Cannot replace %s: %v",path,rename_err) }
@@ -104,16 +110,31 @@ publish_staged_metadata :: proc(tmp,path:string,replace_existing,require_new:boo
 
 // Keep the temporary file beside the destination for atomic publication.
 // The caller owns it until it is renamed or removed.
-stage_metadata_file :: proc(path:string,data:[]u8,allocator:=context.allocator) -> (string,string) {
+stage_metadata_file :: proc(path:string,data:[]u8,allocator:=context.allocator,owner:=Project_Root{}) -> (string,string) {
     if err:=validate_plain_path(path); err!="" { return "",err }
     dir:=filepath.dir(path)
-    if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return "",fmt.aprintf("Cannot create %s: %v",dir,err) }
-    file,err:=os.create_temp_file(dir,".odviser-*.tmp"); if err!=nil { return "",fmt.aprintf("Cannot create a temporary file in %s: %v",dir,err) }
-    tmp:=strings.clone(os.name(file),allocator)
+    parent,failure:=metadata_parent(owner,path,true)
+    if failure!="" { return "",failure }
+    defer close_directory_handle(parent)
+    file:^os.File; tmp:string
+    when ODIN_OS!=.Windows {
+        if parent!={} {
+            name:=fmt.tprintf(".odviser-%d-%d-%d.tmp",os.get_pid(),time.now()._nsec,sync.atomic_add(&temporary_project_sequence,1))
+            file,failure=open_metadata_at(parent,name,true)
+            if failure!="" { return "",failure }
+            tmp=strings.clone(join_path(dir,name),allocator)
+        }
+    }
+    if file==nil {
+        if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return "",fmt.aprintf("Cannot create %s: %v",dir,err) }
+        err:os.Error
+        file,err=os.create_temp_file(dir,".odviser-*.tmp"); if err!=nil { return "",fmt.aprintf("Cannot create a temporary file in %s: %v",dir,err) }
+        tmp=strings.clone(os.name(file),allocator)
+    }
     written,write_err:=os.write(file,data)
     close_err:=os.close(file)
     if write_err!=nil || close_err!=nil || written!=len(data) {
-        os.remove(tmp)
+        remove_metadata(tmp,owner)
         return "",fmt.aprintf("Cannot finish writing %s",path)
     }
     return tmp,""
@@ -148,7 +169,8 @@ decode_project_file :: proc(path:string,data:[]u8,exploration:=false) -> (p:Proj
     project_identities(&p,root,false)
     return
 }
-write_generated :: proc(root:string,p:^Project,files:[]Generated_File) -> string {
+write_generated :: proc(root:string,p:^Project,files:[]Generated_File,owner:=Project_Root{}) -> string {
+    if !project_root_current(owner) { return ROOT_CHANGED }
     if p.exploration_source!="" { return "Generation is disabled for read-only exploration workspaces" }
     if err:=validate_plain_path(project_path(root)); err!="" { return err }
     // Preflight every output before writing any file.
@@ -172,7 +194,7 @@ write_generated :: proc(root:string,p:^Project,files:[]Generated_File) -> string
         found:=false; for &record in p.generated { if record.path==file.path || record.path==relative { record.path=relative; record.content_hash=hash.fnv64a(transmute([]u8)file.content); found=true; break } }
         if !found { append(&p.generated,Generated_Record{relative,hash.fnv64a(transmute([]u8)file.content)}) }
         mappings,_:=json.marshal(file.mappings[:],{pretty=true}); _=os.write_entire_file(cat(file.path,".map.json"),mappings)
-    }; return save_project(root,p)
+    }; return save_project(root,p,owner)
 }
 parse_parameters :: proc(p:^Project,text:string) -> ([dynamic]Parameter,string) {
     result:[dynamic]Parameter

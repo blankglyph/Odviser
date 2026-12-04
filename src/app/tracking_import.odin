@@ -216,7 +216,7 @@ tracking_import :: proc(a:^Editor,path:string,save:=true)->bool {
     if save {
         dest,path_err:=tracking_path(a); if path_err!="" { set_status(a,"%s",path_err); return false }
         if !e.same_path(dest,path) {
-            if err:=e.write_project_document(dest,data,&state.revision); err!="" {
+            if err:=e.write_project_document(dest,data,&state.revision,owner=a.persistence.owner); err!="" {
                 state.conflict=true
                 set_status(a,"Tracking import failed. %s",err)
                 return false

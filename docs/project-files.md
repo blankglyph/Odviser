@@ -60,6 +60,10 @@ Local compiler paths, entry packages, working directories and exclusions travel 
 
 Save the workspace before copying the project, and include its `.odviser` folder. Version 2 of both workspace files stores project-local source bookmarks relative to the opened folder. Active tabs, unopened tabs, and saved navigation resolve those bookmarks against the new location. A missing local file stays unavailable even if the original project still exists.
 
+Close the project before moving or renaming its folder. While it is open, Odviser retains a directory handle for that session. If the folder disappears or another folder takes its place, Odviser refuses to save into the old location, even if the replacement contains identical documents. Restore the original folder at its original location and retry Save to keep unsaved changes. Reopening the replacement starts a new session and can require discarding unsaved edits.
+
+The handle is never serialized. Each copy gets its own identity when opened. Removing the cache or recreating `.odviser` leaves the project folder identity intact. Existing document revision checks still protect files removed or changed after opening.
+
 ## Upgrading during alpha
 
 Back up `.odviser` before upgrading. Cross-version migration is unsupported. Opening a project does not scan other locations for old files.

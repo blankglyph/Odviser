@@ -87,5 +87,8 @@ prepare_diagnostic_outputs :: proc(a:^Editor)->string {
 write_diagnostic :: proc(a:^Editor,path:string,data:[]u8,report:=false)->string {
     destination:=e.absolute_path(path)
     if err:=editor_output_error(a,destination,report); err!="" { return err }
+    if a.root!="" && e.path_is_within(e.metadata_dir(a.root),destination) {
+        return e.write_metadata_file(destination,data,owner=a.persistence.owner)
+    }
     return e.write_metadata_file(destination,data)
 }

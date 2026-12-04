@@ -91,6 +91,10 @@ index_snapshot_current :: proc(a:^Editor,job:^e.Job,handoff:bool) -> bool {
         if changed>0 { restart_changed_index(a); return false }
         scanned=true
     }
+    if (handoff || scanned) && job.owner.handle!={} && !e.project_root_current(job.owner) {
+        refresh_index(a)
+        return false
+    }
     if !index_settings_current(a,job) { return false }
     if e.guard_changed(&job.source_guard) || handoff && !scanned && job.source_guard.incomplete {
         start_source_scan(a,&job.catalog)

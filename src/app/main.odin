@@ -308,15 +308,19 @@ store_view :: proc(a:^Editor) {
 }
 save_editor :: proc(a:^Editor,include_workspace:=true) -> string {
     if a.protected_project { return "Cannot replace unreadable project metadata. Restore read access and reopen the project." }
+    if !e.project_root_current(a.persistence.owner) {
+        a.persistence.document_failed=true
+        return e.ROOT_CHANGED
+    }
     store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}
     err:string
     if a.explore_only {
-        err=e.save_exploration_project(a.root,&a.project,&a.persistence.revision)
+        err=e.save_exploration_project(a.root,&a.project,&a.persistence.revision,a.persistence.owner)
     }
-    else { err=e.save_project(a.root,&a.project) }
+    else { err=e.save_project(a.root,&a.project,a.persistence.owner) }
     a.persistence.document_failed=err!=""
     if err!="" {
-        a.persistence.session_only= !metadata_writable(a.root)
+        a.persistence.session_only= !metadata_writable(a.root,a.persistence.owner)
         return err
     }
     a.dirty=false; a.persistence.session_only=false; a.persistence.view_snapshot_pending=false
@@ -478,18 +482,19 @@ editor_index_config :: proc(a:^Editor) -> (e.Config,string) {
 start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     discard_catalog_export(a)
     if a.index_job!=nil && a.persistence.session_only && !a.protected_project {
-        a.persistence.session_only= !metadata_writable(a.root)
+        a.persistence.session_only= !metadata_writable(a.root,a.persistence.owner)
     }
     e.destroy_job(a.index_job); a.index_job=nil
     a.index_completion_until=0
     a.pending_index_edit={}
     a.cache_result_reported=false
     context.allocator=context.temp_allocator
+    if a.persistence.owner.handle!={} && !e.project_root_current(a.persistence.owner) { a.status=e.ROOT_CHANGED; return }
     config,err:=editor_index_config(a)
     if err!="" { set_status(a,"%s",err); return }
     cache:=editor_index_cache_path(a)
     a.persistence.index_failed=cache=="" && a.local_root!=""
-    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,read_only_cache=a.persistence.session_only)
+    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker
@@ -514,7 +519,7 @@ generate_project :: proc(a:^Editor,write:bool) -> bool {
     mem.dynamic_arena_free_all(&a.generated_arena); previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.generated_arena)
     a.files,a.diagnostics=e.generate(&a.project,a.root); context.allocator=previous
     if len(a.diagnostics)>0 { a.status="Graph validation failed; select a diagnostic below"; a.source_tab=1; return false }
-    if write { store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}; err:=e.write_generated(a.root,&a.project,a.files[:]); if err!="" { a.status=err; return false }; a.dirty=false }
+    if write { store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}; err:=e.write_generated(a.root,&a.project,a.files[:],a.persistence.owner); if err!="" { a.status=err; return false }; a.dirty=false }
     a.status="Generated ordinary Odin and source mappings"; a.source_tab=0; return true
 }
 start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
@@ -523,7 +528,7 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
     if a.process_job!=nil && !e.job_done(a.process_job) { a.status="A process is running; use Stop first"; return }
     if !generate_project(a,true) { return }; e.destroy_job(a.process_job)
     maps:[dynamic]e.Source_Map; for f in a.files { append(&maps,..f.mappings[:]) }
-    a.process_job=e.start_job(kind,a.root,a.project.config,maps[:],run); a.process_reported=false; a.status="Compiler running..."; a.source_tab=2
+    a.process_job=e.start_job(kind,a.root,a.project.config,maps[:],run,owner=a.persistence.owner); a.process_reported=false; a.status="Compiler running..."; a.source_tab=2
 }
 inspect_project_catalog :: proc(folder:string) -> (catalog:e.Catalog,err:string) {
     if err=validate_project_open(folder); err!="" { return }

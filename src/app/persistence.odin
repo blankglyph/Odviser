@@ -8,6 +8,7 @@ import gfx "../desktop"
 // The project document, workspace and rebuildable caches can each have
 // different permissions. A cache error must never mark the document saved.
 Project_Persistence :: struct {
+    owner:e.Project_Root,
     revision:e.Exploration_Revision,
     workspace_revisions:[2][32]u8, // authored and exploration workspaces are separate files
     session_only,document_failed,workspace_failed,workspace_dirty:bool,
@@ -34,16 +35,11 @@ check_project_documents :: proc(root:string) -> (denied:bool,message:string) {
 
 // Check the actual directory used for atomic publication, including ACLs
 // and read-only mounts. Do not create a probe anywhere outside .odviser.
-metadata_writable :: proc(root:string) -> bool {
+metadata_writable :: proc(root:string,owner:e.Project_Root) -> bool {
     context.allocator=context.temp_allocator
     if !os.is_directory(root) || e.validate_project_metadata(root)!="" { return false }
-    dir:=e.metadata_dir(root)
-    if !os.is_directory(dir) && os.make_directory_all(dir)!=nil { return false }
-    file,err:=os.create_temp_file(dir,".odviser-write-*.tmp")
-    if err!=nil { return false }
-    path:=strings.clone(os.name(file))
-    os.close(file)
-    return os.remove(path)==nil
+    path,err:=e.stage_metadata_file(e.project_path(root),nil,owner=owner)
+    return err=="" && e.remove_metadata(path,owner)
 }
 
 persistence_notice :: proc(a:^Editor) -> string {

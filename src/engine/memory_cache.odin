@@ -320,7 +320,7 @@ memory_wire_snapshot :: proc(w:^Memory_Wire,idx:^Cleanup_Index,o:^Memory_Overvie
     memory_wire_value(w,o,overview_plan,0)
 }
 
-save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overview,stop:^bool=nil) -> bool {
+save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overview,stop:^bool=nil,owner:=Project_Root{}) -> bool {
     if path=="" { return false }
     heap:=runtime.heap_allocator()
     scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
@@ -331,8 +331,8 @@ save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     bytes:=w.writer.body[:]; body:=bytes[size_of(Memory_Cache_Header):]
     header:=Memory_Cache_Header{MEMORY_CACHE_MAGIC,MEMORY_CACHE_REVISION,key,u64(len(body)),xxhash.XXH64(body)}
     copy(bytes,mem.ptr_to_bytes(&header))
-    if ensure_cache_ignore(filepath.dir(path))!="" { return false }
-    return write_metadata_file(path,bytes)==""
+    if ensure_cache_ignore(filepath.dir(path),owner)!="" { return false }
+    return write_metadata_file(path,bytes,owner=owner)==""
 }
 
 // Both results are published together. The caller owns the destination arena

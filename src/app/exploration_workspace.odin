@@ -59,6 +59,7 @@ load_editor_project :: proc(root:string,exploring:^bool,protected:^bool,revision
 
 prepare_editor_project :: proc(a:^Editor) -> string {
     if err:=validate_project_open(a.root); err!="" { return err }
+    a.persistence.owner=e.capture_project_root(a.root)
     p,err:=load_editor_project(a.root,&a.explore_only,&a.protected_project,&a.persistence.revision)
     if a.explore_only {
         if err!="" { return err }

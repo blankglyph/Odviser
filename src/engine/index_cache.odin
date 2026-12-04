@@ -354,14 +354,15 @@ save_index_cache_in_arena :: proc(s:^Index_State,path:string,signature:u64) -> s
     for output in ([]string{lock_path,path,cat(path,".changes"),cat(path,".records")}) {
         if err:=validate_plain_path(output); err!="" { return err }
     }
-    if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return fmt.aprintf("Cannot create %s: %v",dir,err) }
-    lock,err:=os.open(lock_path,{.Read,.Write,.Create}); if err!=nil { return fmt.aprintf("Cannot open index lock: %v",err) }
+    owner:Project_Root
+    if s.job!=nil { owner=s.job.owner }
+    lock,err:=open_metadata_lock(lock_path,owner); if err!="" { return err }
     defer os.close(lock)
     if !lock_metadata_file(lock) { return "Cannot lock index cache" }
-    if err:=ensure_cache_ignore(dir); err!="" { return err }
+    if err:=ensure_cache_ignore(dir,owner); err!="" { return err }
     // Another writer may have created or replaced the base during this job.
     if cache:=load_index_cache(path,signature,s.cache); cache!=nil {
-        return save_index_changes(s,cache,path,blocks)
+        return save_index_changes(s,cache,path,blocks,owner)
     }
     size:=24
     for block,b in blocks { size+=24+len(s.builds[b].source.path)+len(block) }
@@ -373,12 +374,12 @@ save_index_cache_in_arena :: proc(s:^Index_State,path:string,signature:u64) -> s
         cw_i64(&snapshot,source.size); cw_u64(&snapshot,source.hash)
         cw_u32(&snapshot,len(block)); append(&snapshot.body,..block)
     }
-    if err:=write_metadata_file(path,snapshot.body[:]); err!="" { return err }
+    if err:=write_metadata_file(path,snapshot.body[:],owner=owner); err!="" { return err }
     // A mismatched base digest already invalidates any old manifest. Remove the
     // obsolete sidecars only after the replacement has been published.
     changes:=cat(path,".changes")
-    if err:=os.remove(changes); err!=nil && err!=.Not_Exist { return fmt.aprintf("Cannot remove old index changes: %v",err) }
-    clean_index_records(cat(path,".records"),nil)
+    if !remove_metadata(changes,owner) { return "Cannot remove old index changes." }
+    clean_index_records(cat(path,".records"),nil,owner)
     return ""
 }
 

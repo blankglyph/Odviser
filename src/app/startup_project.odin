@@ -145,7 +145,7 @@ when ODIN_TEST {
         mem.dynamic_arena_init(&a.view_arena); defer mem.dynamic_arena_destroy(&a.view_arena)
         mem.dynamic_arena_init(&a.generated_arena); defer mem.dynamic_arena_destroy(&a.generated_arena)
         defer release_document_arena(a)
-        defer { e.destroy_job(a.index_job); e.destroy_syntax_store(&a.syntax_store); delete(a.status_owned,runtime.heap_allocator()) }
+        defer { e.destroy_job(a.index_job); e.release_project_root(&a.persistence.owner); e.destroy_syntax_store(&a.syntax_store); delete(a.status_owned,runtime.heap_allocator()) }
         if !testing.expect(t,!restore_startup_project(a) && same_path(a.root,example) && prepare_editor_project(a)=="") { return }
         testing.expect(t,a.explore_only && same_path(a.root,example))
         e.annotation(&a.project,"main").notes="A local note"
@@ -208,7 +208,7 @@ when ODIN_TEST {
         mem.dynamic_arena_init(&a.view_arena); defer mem.dynamic_arena_destroy(&a.view_arena)
         mem.dynamic_arena_init(&a.generated_arena); defer mem.dynamic_arena_destroy(&a.generated_arena)
         defer release_document_arena(a)
-        defer { e.destroy_job(a.index_job); e.destroy_syntax_store(&a.syntax_store); delete(a.status_owned,runtime.heap_allocator()) }
+        defer { e.destroy_job(a.index_job); e.release_project_root(&a.persistence.owner); e.destroy_syntax_store(&a.syntax_store); delete(a.status_owned,runtime.heap_allocator()) }
         if !testing.expect(t,prepare_editor_project(a)=="" && a.explore_only && same_path(a.root,local)) { return }
         if !testing.expect(t,open_project_directory(a,game),a.status) { return }
         expect_selected_catalog(t,a,game,"Game_Marker")
@@ -230,6 +230,7 @@ when ODIN_TEST {
             main_menu_run(a,.ProjectAccess)
             testing.expect(t,a.explore_only && read_project_access(translator).writable,"The disabled command preserves the project setting")
         }
+        e.destroy_job(a.index_job); a.index_job=nil; e.release_project_root(&a.persistence.owner)
         if !testing.expect(t,restore_startup_project(a) && prepare_editor_project(a)=="") { return }
         refresh_index(a); expect_selected_catalog(t,a,translator,"Translator_Marker")
         testing.expect(t,os.exists(translator_cache) && os.exists(game_cache))
@@ -255,7 +256,7 @@ when ODIN_TEST {
         mem.dynamic_arena_init(&a.view_arena); defer mem.dynamic_arena_destroy(&a.view_arena)
         mem.dynamic_arena_init(&a.generated_arena); defer mem.dynamic_arena_destroy(&a.generated_arena)
         defer release_document_arena(a)
-        defer { e.destroy_job(a.index_job) }
+        defer { e.destroy_job(a.index_job); e.release_project_root(&a.persistence.owner) }
         defer delete(a.status_owned,runtime.heap_allocator())
         if !testing.expect(t,prepare_editor_project(a)=="" && same_path(a.root,first)) { return }
         if !testing.expect(t,open_project_directory(a,second) && same_path(a.root,second),a.status) { return }
@@ -299,6 +300,7 @@ when ODIN_TEST {
         reopened,_:=os.read_entire_file(catalog_path,context.allocator)
         testing.expect(t,string(reopened)==string(current),"Reopening the project keeps the saved catalog")
         b:=new(Editor); b.local_root=local; b.settings_root=a.settings_root
+        defer e.release_project_root(&b.persistence.owner)
         testing.expect(t,restore_startup_project(b) && prepare_editor_project(b)=="" && same_path(b.root,second))
     }
 
@@ -395,6 +397,7 @@ when ODIN_TEST {
             !os.exists(e.join_path(source,"build")),"Remembering exploration never writes into its source tree")
 
         if !testing.expect(t,os.write_entire_file(preference,"invalid JSON")==nil) { return }
+        defer e.release_project_root(&b.persistence.owner)
         testing.expect(t,!restore_startup_project(b) && prepare_editor_project(b)=="" && same_path(b.root,demo) && b.explore_only,"Invalid saved JSON returns to the read-only demo")
     }
 }
