@@ -263,7 +263,6 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
         // saved node positions over edits made in another tab.
         selection,projection:=a.view_selection,a.view_selection_projection
         source,line,pane:=a.source_location,a.source_scroll,a.source_tab
-        tab.location.options=projection_options(a)
         if !restore_navigation(a,tab.location) {
             path:=tab.location.body_source.file
             if path=="" { path=tab.location.visual_code_root_source.file }

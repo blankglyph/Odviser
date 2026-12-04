@@ -20,7 +20,7 @@ capture_navigation :: proc(a:^Editor,g:^e.Graph,tab_bookmark:=false,entered_scop
         body_source=a.body_source,
         visual_code_root_key=a.visual_code_root_key,
         visual_code_root_source=a.visual_code_root_source,
-        relation_kind=a.relation_kind,options=projection_options(a),group_by_file=a.group_by_file,
+        relation_kind=a.relation_kind,
         pan=g.pan,zoom=g.zoom,
     }
     // An inactive tab owns these editor keys. Caller history outlives its view.
@@ -100,6 +100,9 @@ restore_recursive_caller :: proc(a:^Editor,previous:Nav_Location) {
 }
 
 restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
+    // Bookmarks own the destination and camera. The active workspace owns
+    // visibility and the current tab owns grouping, depth and edge filters.
+    // Recompute the key and projection together, including on Back.
     switch previous.kind {
     case .Authored:
         a.view_mode=.VisualCode
@@ -131,11 +134,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
         if entry==nil || !e.ensure_entry_syntax(a.catalog,entry) || entry.body==nil { a.status="The caller procedure is no longer indexed."; return false }
         open_body(a,entry,true)
     case .CallPath:
-        a.group_by_file=previous.group_by_file
         a.view_mode=.Relationships
-        a.include_dependencies=previous.options.include_dependencies
-        a.include_tests=previous.options.include_tests
-        a.show_inactive=previous.options.include_inactive
         if !open_call_query(a,previous.call_query) { return false }
         if previous.call_site.file!="" {
             for link,site in a.call_map.sites {
@@ -146,15 +145,9 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
         a.view_mode=.Relationships
         if a.catalog==nil { a.status="Wait for indexing before returning to the map."; return false }
         store_view(a)
-        a.group_by_file=previous.group_by_file
         a.relation_kind=previous.relation_kind
         a.relation_focus=previous.relation_focus
         a.relation_overview=previous.kind==.Overview
-        a.include_dependencies=previous.options.include_dependencies
-        a.include_tests=previous.options.include_tests
-        a.show_inactive=previous.options.include_inactive
-        a.relation_depth=previous.options.depth
-        a.relationship_filters=previous.options.relationship_filters
         a.view_key=relationship_view_key(a)
         mem.dynamic_arena_free_all(&a.view_arena)
         old:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
@@ -174,7 +167,18 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
     if e.scope_by_id(g,a.scope)==nil && g.root_scope!=0 { a.scope=g.root_scope }
     a.selected=previous.selected
     clear(&a.selection)
-    for id in previous.selection { if e.node_by_id(g,id)!=nil { a.selection[id]=true } }
+    // Relationship node IDs follow projection order. Changing visibility can
+    // assign the old ID to an entirely different declaration.
+    if relation_view(a) && previous.view_key!=a.view_key {
+        a.selected=0
+        if previous.selected!=0 && previous.entry_key!="" {
+            for node in g.nodes {
+                if node.callee==previous.entry_key { a.selected=node.id; break }
+            }
+        }
+    } else {
+        for id in previous.selection { if e.node_by_id(g,id)!=nil { a.selection[id]=true } }
+    }
     if a.selected!=0 && e.node_by_id(g,a.selected)!=nil { a.selection[a.selected]=true }
     else { a.selected=0 }
     g.pan=previous.pan; g.zoom=previous.zoom
