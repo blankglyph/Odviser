@@ -191,6 +191,8 @@ Open the included control-flow examples with layouts and exports saved under `bu
 
 Every project, including bundled demos, stores browsing state and analysis caches in its own `.odviser` folder. **File → Save** or **Ctrl+S** saves the layout and source catalog. **Edit → Settings → Odviser metadata folder** shows the exact path.
 
+If Odviser cannot write to `.odviser`, the status bar shows **Session only**. Source, Visual Code, Relationships and Memory still work. Odviser can use readable caches and keeps new analysis in memory. It never moves project data elsewhere. Restore write access and use **Save** to retry. If notes or layouts cannot be saved when switching projects or closing, choose **Stay** to keep editing or **Discard changes** to leave. A cache warning alone does not prevent saving or leaving.
+
 
 
 The **Source Explorer** shows folders, Odin files, and declarations in a collapsible tree. Under a file, two connected nodes mark a procedure, a plus on that icon marks an overload group, and a cube marks a type. An inward arrow marks an import, an outward arrow marks a foreign declaration, a hash marks a constant, and braces mark a global. Click a disclosure arrow to expand or collapse its row. Click a filename to preview its source or a declaration to inspect its signature and location.

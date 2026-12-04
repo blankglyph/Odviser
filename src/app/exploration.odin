@@ -205,6 +205,7 @@ current_catalog_signature :: proc(a:^Editor,canonical_root:string) -> (u64,strin
     context.allocator=context.temp_allocator
     config,err:=editor_index_config(a)
     if err!="" { return 0,err }
+    if a.persistence.scope_unreadable { return 0,"Cannot verify analysis exclusions for catalog export." }
     resolved:=e.resolved_config(a.root,config)
     return e.analysis_signature(e.index_cache_signature(canonical_root,&resolved),&resolved),""
 }

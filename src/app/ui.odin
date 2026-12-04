@@ -159,8 +159,8 @@ draw_bordered_tab :: proc(ctx:^ui.Context,r:ui.Rect,label:string,selected,focuse
 }
 
 button :: proc(ctx:^ui.Context,label:string) -> bool { return .SUBMIT in ui.button(ctx,label) }
-field :: proc(ctx:^ui.Context,label:string,text:^Text_Buffer) {
-    row(ctx,18); ui.caption(ctx,label); row(ctx,26); _=ui.textbox(ctx,text.bytes[:],&text.length)
+field :: proc(ctx:^ui.Context,label:string,text:^Text_Buffer) -> bool {
+    row(ctx,18); ui.caption(ctx,label); row(ctx,26); return .CHANGE in ui.textbox(ctx,text.bytes[:],&text.length)
 }
 ui_id :: proc(ctx:^ui.Context,id:$T) { when T==string { ui.push_id(ctx,id) } else { ui.push_id(ctx,uintptr(id)) } }
 parameters_text :: proc(list:[]e.Parameter) -> string {
@@ -607,10 +607,15 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
         else if shown>16 { row(ctx,45); ui.text(ctx,"Open All neighbors to explore the remaining relationships.") }
     }
     annotation:=e.annotation(&a.project,entry.key)
-    if a.inspect_id!=e.Id(0xffffffffffffffff) { text_set(&a.edit_notes,annotation.notes); text_set(&a.edit_tags,annotation.tags); a.inspect_id=e.Id(0xffffffffffffffff) }
+    if a.inspect_id!=e.Id(0xffffffffffffffff) || a.edit_annotation_key!=entry.key {
+        text_set(&a.edit_notes,annotation.notes); text_set(&a.edit_tags,annotation.tags)
+        a.edit_annotation_key=strings.clone(entry.key); a.inspect_id=e.Id(0xffffffffffffffff)
+    }
     row(ctx); if .CHANGE in ui.checkbox(ctx,"Favorite",&annotation.favorite) { a.dirty=true }
-    field(ctx,"Tags",&a.edit_tags); field(ctx,"Notes",&a.edit_notes); row(ctx)
-    if button(ctx,"Save annotation") { annotation.tags=own_text(&a.edit_tags); annotation.notes=own_text(&a.edit_notes); a.dirty=true; a.status=save_editor(a,include_workspace=false); if a.status=="" { a.status="Annotation saved to the local workspace" } }
+    if field(ctx,"Tags",&a.edit_tags) { annotation.tags=own_text(&a.edit_tags); a.dirty=true }
+    if field(ctx,"Notes",&a.edit_notes) { annotation.notes=own_text(&a.edit_notes); a.dirty=true }
+    row(ctx)
+    if button(ctx,"Save annotation") { a.status=save_editor(a,include_workspace=false); if a.status=="" { a.status="Annotation saved to the local workspace" } }
 }
 variable_inspector :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
     ctx:=&a.ui
@@ -1007,7 +1012,9 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
             row(ctx,18); ui.label(ctx,"Odviser metadata folder")
             context.allocator=context.temp_allocator
             row(ctx,65); ui.text(ctx,e.metadata_dir(a.root))
-            row(ctx,50); ui.text(ctx,"Save records your layout, notes, and source catalog in this folder.")
+            message:=persistence_notice(a)
+            if message=="" { message="Save records your layout, notes, and source catalog in this folder." }
+            row(ctx,50); ui.text(ctx,message)
         }
         if !a.explore_only { field(ctx,"Compiler executable",&a.compiler) }
         field(ctx,"Odin root (core/vendor imports)",&a.odin_root)
@@ -1114,6 +1121,7 @@ splitters :: proc(a:^Editor,w,h:f32) {
         a.splitter=panel_splitter_at(a,press,w,h)
         // Double-clicking the Memory overview's divider restores its default split.
         if a.splitter==.Bottom && cleanup_tab_active(a) && gfx.mouse_click_count(.LEFT)==2 {
+            a.persistence.workspace_dirty=true
             a.memory_details_share[a.cleanup_review.page]=0; a.splitter=.None; return
         }
         switch a.splitter {
@@ -1125,6 +1133,7 @@ splitters :: proc(a:^Editor,w,h:f32) {
     }
     if a.splitter==.None { return }
     mouse:=gfx.release_position(.LEFT) if gfx.mouse_released(.LEFT) else gfx.mouse_position()
+    a.persistence.workspace_dirty=true
     switch a.splitter {
     case .Explorer: a.left_width=clamp(mouse.x+a.splitter_offset,220,max(220,w-a.right_width-GRAPH_SIDEBAR_MIN_CANVAS))
     case .Inspector: a.right_width=clamp(w-mouse.x+a.splitter_offset,250,max(250,w-a.left_width-GRAPH_SIDEBAR_MIN_CANVAS))
@@ -1206,11 +1215,12 @@ ui_frame :: proc(a:^Editor) {
         if i>=0 && i<len(a.recent_projects) { status=a.recent_projects[i].root }
     }
     if a.ui.autoscroll.target!=nil { status="Move farther from the marker to scroll faster. Click or press Esc to stop." }
+    if notice:=persistence_notice(a); notice!="" { status=fmt.tprintf("%s  |  %s",notice,status) }
     colors:=&a.ui.style.colors
     gfx.rect_i(0,i32(h-24),i32(w),24,transmute(gfx.Color)colors[.CHROME])
     gfx.rect_i(0,i32(h-24),i32(w),1,transmute(gfx.Color)colors[.BORDER])
     draw_text(short_text(status,175),12,h-20,14,transmute(gfx.Color)colors[.SECONDARY_TEXT])
-    if a.dirty { draw_text("unsaved",w-75,h-20,14,transmute(gfx.Color)colors[.ACCENT]) }
+    if a.dirty || a.persistence.workspace_dirty { draw_text("unsaved",w-75,h-20,14,transmute(gfx.Color)colors[.ACCENT]) }
     profile_mark(a,.Render)
     gfx.end_frame(); profile_mark(a,.Present)
 }

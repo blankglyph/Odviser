@@ -107,7 +107,10 @@ service_index_job :: proc(a:^Editor) {
     }
     if !a.cache_result_reported && e.job_done(job) {
         a.cache_result_reported=true
-        if job.cache_error!="" { set_status(a,"Indexed source. Could not save the index cache. %s",job.cache_error) }
+        if job.cache_error!="" {
+            a.persistence.index_failed=true
+            set_status(a,"Indexed source. Could not save the index cache. %s",job.cache_error)
+        }
     }
 }
 

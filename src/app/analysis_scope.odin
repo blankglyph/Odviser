@@ -16,12 +16,17 @@ analysis_scope_path :: proc(workspace:string) -> string {
     return e.join_path(e.metadata_dir(workspace),"analysis-exclusions.json")
 }
 
-read_analysis_scope :: proc(root:string,fallback:e.Analysis_Exclusions) -> (e.Analysis_Exclusions,string) {
+read_analysis_scope :: proc(root:string,fallback:e.Analysis_Exclusions,unavailable:^bool=nil) -> (e.Analysis_Exclusions,string) {
+    if unavailable!=nil { unavailable^=false }
     if root=="" { return fallback,"" }
     path:=analysis_scope_path(root)
     if err:=e.validate_plain_path(path); err!="" { return {},err }
     data,err:=os.read_entire_file(path,context.allocator)
     if err==.Not_Exist { return fallback,"" }
+    if unavailable!=nil && err!=nil && (err==.Permission_Denied || !os.is_directory(e.metadata_dir(root))) {
+        unavailable^=true
+        return fallback,""
+    }
     if err!=nil { return {},fmt.aprintf("Cannot read analysis exclusions: %v",err) }
     scope:e.Analysis_Exclusions
     if json.unmarshal(data,&scope)!=nil { return {},fmt.aprintf("Invalid analysis exclusions file: %s",path) }

@@ -136,6 +136,20 @@ set_window_size :: proc(w,h:i32) {
 }
 window_handle :: proc() -> rawptr { return sdl.GetPointerProperty(sdl.GetWindowProperties(state.window),sdl.PROP_WINDOW_WIN32_HWND_POINTER,nil) }
 request_close :: proc() { state.quit=true }
+close_requested :: proc() -> bool { return state.quit }
+cancel_close :: proc() { state.quit=false }
+
+confirm_discard_changes :: proc(reason:string) -> bool {
+    if state.window==nil { return false }
+    message:=strings.concatenate({"Odviser couldn't save your changes.\n\n",reason,"\n\nStay to retry Save, or discard the unsaved changes and continue."},context.temp_allocator)
+    buttons:=[2]sdl.MessageBoxButtonData{
+        {flags={.RETURNKEY_DEFAULT,.ESCAPEKEY_DEFAULT},buttonID=0,text="Stay"},
+        {buttonID=1,text="Discard changes"},
+    }
+    choice:i32
+    return sdl.ShowMessageBox({flags={.WARNING},window=state.window,title="Unsaved changes",
+        message=strings.clone_to_cstring(message,context.temp_allocator),numbuttons=2,buttons=raw_data(&buttons)},&choice) && choice==1
+}
 focused :: proc() -> bool { return state.focused }
 input_cancelled :: proc()->bool { return state.cancelled }
 seconds :: proc() -> f64 { return f64(sdl.GetTicksNS())/1e9 }

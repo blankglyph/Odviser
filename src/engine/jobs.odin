@@ -30,14 +30,14 @@ Job :: struct {
     // The file cache is optional. preview_ready publishes the catalog; an editor
     // with a syntax store can subsequently request individual files or a full pass.
     cache_path,cache_error: string,
-    preview_ready,ignore_index_cache: bool,
+    preview_ready,ignore_index_cache,read_only_cache: bool,
     syntax: Catalog_Syntax,
     syntax_store:^Syntax_Store, full_syntax_requested:bool, syntax_inputs:[dynamic]Pending_Syntax,
     // Scan: the sources a catalog was built from, and how many no longer match.
     sources: []Catalog_Source,
     changed_sources: int,
 }
-start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil) -> ^Job {
+start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false) -> ^Job {
     context.allocator=runtime.default_context().allocator
     j:=new(Job); mem.dynamic_arena_init(&j.arena)
     previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&j.arena)
@@ -46,6 +46,7 @@ start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=
     j.config=resolved_config(j.root,config)
     map_data,_:=json.marshal(mappings); _=json.unmarshal(map_data,&j.mappings)
     j.cache_path=strings.clone(cache_path); j.ignore_index_cache=ignore_index_cache; j.syntax_store=syntax_store
+    j.read_only_cache=read_only_cache
     j.sources=make([]Catalog_Source,len(sources))
     for source,i in sources { j.sources[i]=source; j.sources[i].path=strings.clone(source.path) }
     context.allocator=previous

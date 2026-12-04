@@ -67,9 +67,17 @@ validate_screenshot :: proc(a:^Editor) -> string {
     if err:=os.make_directory_all(filepath.dir(path)); err!=nil && !os.is_directory(filepath.dir(path)) { return fmt.aprintf("Cannot create screenshot directory: %v",err) }
     return ""
 }
-load_editor_project :: proc(root:string,exploring:^bool) -> (p:e.Project,err:string) {
+load_editor_project :: proc(root:string,exploring:^bool,protected:^bool) -> (p:e.Project,err:string) {
     exploring^=exploring^ || project_requires_exploration(root)
-    if err=e.validate_plain_path(e.project_path(root)); err!="" { return }
+    if exploring^ {
+        denied,message:=check_project_documents(root)
+        if message!="" { return {},message }
+        if denied {
+            protected^=true
+            p=e.new_project(); p.exploration_source="."
+            return
+        }
+    } else if err=e.validate_plain_path(e.project_path(root)); err!="" { return }
     p,err=e.load_project(root)
     if exploring^ {
         initial:=&p if err=="" && p.exploration_source=="" else nil
@@ -82,7 +90,7 @@ load_editor_project :: proc(root:string,exploring:^bool) -> (p:e.Project,err:str
 
 prepare_editor_project :: proc(a:^Editor) -> string {
     if err:=validate_project_open(a.root); err!="" { return err }
-    p,err:=load_editor_project(a.root,&a.explore_only)
+    p,err:=load_editor_project(a.root,&a.explore_only,&a.protected_project)
     if a.explore_only {
         if err!="" { return err }
         a.project=p; a.status=fmt.aprintf("Exploring source. Metadata folder: %s",e.metadata_dir(a.root))

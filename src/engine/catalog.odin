@@ -795,7 +795,8 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
     signature:=index_cache_signature(c.root,config)
     c.analysis_settings=resolved
     c.analysis_configuration=analysis_signature(signature,config)
-    s.record_queries=cache_path!="" && !inspect_only
+    write_cache:=cache_path!="" && !inspect_only && (job==nil || !job.read_only_cache)
+    s.record_queries=write_cache
     if cache_path!="" && !ignore_cache {
         index_stage(job,.Load_Cache)
         s.cache=load_index_cache(cache_path,signature)
@@ -883,7 +884,7 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
         s.published=true
         sync.mutex_lock(&job.mutex); job.preview_ready=true; sync.mutex_unlock(&job.mutex)
     }
-    if changed && cache_path!="" {
+    if changed && write_cache {
         index_stage(job,.Save)
         err:=save_index_cache(&s,cache_path,signature)
         if job!=nil { job.cache_error=err }
