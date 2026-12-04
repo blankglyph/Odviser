@@ -264,6 +264,7 @@ when ODIN_TEST {
         thread.join(a.index_job.worker)
         a.catalog=&a.index_job.catalog
         main_menu_run(a,.Save)
+        await_catalog_export(t,a)
         if !testing.expect(t,a.pending_catalog_root=="" && a.status=="Workspace and source catalog saved",a.status) { return }
         current,_:=os.read_entire_file(catalog_path,context.allocator); decoded:Exploration_Report
         testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.format_version==CATALOG_EXPORT_VERSION &&
@@ -287,6 +288,7 @@ when ODIN_TEST {
             indexing.catalog=e.build_catalog(second,&a.project.config)
             indexing.preview_ready=true; a.catalog=&indexing.catalog
             service_pending_catalog_save(a)
+            await_catalog_export(t,a)
             testing.expect(t,a.pending_catalog_root=="" && a.status=="Workspace and source catalog saved")
             current,_=os.read_entire_file(catalog_path,context.allocator)
             testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==2)

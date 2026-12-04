@@ -45,6 +45,7 @@ release_editor_workspace :: proc(a:^Editor) {
     delete(p.samples); delete(p.navigation.samples); delete(p.loading_frames)
     p^={count=p.count,output=p.output,procedure=p.procedure,memory=p.memory,navigation={procedure=p.navigation.procedure}}
     clear_editor_tabs(a)
+    discard_catalog_export(a)
     stop_source_scan(a)
     e.destroy_job(a.process_job)
     e.destroy_job(a.index_job)

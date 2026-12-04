@@ -1,8 +1,13 @@
 package main
 
+import "base:runtime"
 import "core:encoding/json"
+import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:thread"
 import e "../engine"
 
 // Public inspection format, independent of project, workspace and cache
@@ -58,13 +63,15 @@ export_source :: proc(root:string,paths:^map[string]string,loc:e.Source_Location
     return {file,loc.line,loc.column,loc.offset,loc.end_offset}
 }
 
-save_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> string {
-    if err:=validate_project_open(destination); err!="" { return err }
+stage_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> (string,string) {
+    if err:=validate_project_open(destination); err!="" { return "",err }
     if catalog==nil || !os.is_absolute_path(catalog.root) || !e.same_path(catalog.root,destination) {
-        return "Cannot export a catalog from a different source tree."
+        return "","Cannot export a catalog from a different source tree."
     }
     arena:mem.Dynamic_Arena
-    mem.dynamic_arena_init(&arena)
+    // JSON encoding rewinds its scratch allocations. The encoded bytes must
+    // survive that rewind and the path allocations made by the file writer.
+    mem.dynamic_arena_init(&arena,runtime.heap_allocator(),runtime.heap_allocator())
     defer mem.dynamic_arena_destroy(&arena)
     allocator:=context.allocator
     context.allocator=mem.dynamic_arena_allocator(&arena)
@@ -80,6 +87,8 @@ save_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> strin
     kinds:=[e.Catalog_Kind]string{.Package="Package",.Import="Import",.Procedure="Procedure",.Overload="Overload",
                                  .Type="Type",.Constant="Constant",.Global="Global",.Foreign="Foreign"}
     relations:=[e.Relation_Kind]string{.Import="Import",.Call="Call",.Type="Type",.Data="Data"}
+    // Only read fields frozen at preview publication. Deferred syntax can
+    // attach AST pointers to these entries while the report is encoded.
     for &entry,i in catalog.entries {
         report.declarations[i]={
             key=entry.key,name=entry.name,package_name=entry.package_name,package_path=entry.package_path,
@@ -102,7 +111,76 @@ save_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> strin
         }
     }
     data,err:=json.marshal(report,{pretty=true})
-    if err!=nil { return "Could not encode the source catalog." }
+    if err!=nil { return "","Could not encode the source catalog." }
     context.allocator=allocator
-    return e.write_metadata_file(e.join_path(e.metadata_dir(destination),"catalog.json"),data)
+    return e.stage_metadata_file(e.join_path(e.metadata_dir(destination),"catalog.json"),data)
+}
+
+// One explicit request can span replacement indexes. Each attempt borrows
+// exactly one immutable catalog and can only produce a private temporary file.
+Catalog_Export :: struct {
+    catalog:^e.Catalog,
+    worker:^thread.Thread,
+    guard:e.Source_Guard,
+    tmp,err:string,
+    stop,changed:bool,
+}
+
+catalog_source_check :: proc(c:^e.Catalog,guard:^e.Source_Guard=nil,stop:^bool=nil) -> (bool,string) {
+    context.allocator=context.temp_allocator
+    unreadable:string
+    changes:=e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
+        imported_directories=c.imported_directories[:],guard=guard,stop=stop,unreadable=&unreadable)
+    if unreadable!="" { return false,fmt.aprintf("Could not verify source %s.",unreadable) }
+    return changes!=0,""
+}
+
+catalog_export_worker :: proc(t:^thread.Thread) {
+    w:=(^Catalog_Export)(t.data)
+    context.allocator=context.temp_allocator
+    if w.tmp=="" {
+        path,err:=stage_exploration_catalog(w.catalog.root,w.catalog)
+        if err!="" { w.err=strings.clone(err,runtime.heap_allocator()); return }
+        w.tmp=strings.clone(path,runtime.heap_allocator())
+    }
+    if sync.atomic_load(&w.stop) { return }
+    changed,err:=catalog_source_check(w.catalog,&w.guard,&w.stop)
+    w.changed=changed
+    if err!="" { w.err=strings.clone(err,runtime.heap_allocator()) }
+}
+
+start_catalog_export :: proc(a:^Editor,c:^e.Catalog) {
+    context.allocator=runtime.heap_allocator()
+    w:=a.catalog_export
+    if w==nil {
+        w=new(Catalog_Export); a.catalog_export=w; w.catalog=c
+    } else {
+        thread.destroy(w.worker)
+        e.destroy_source_guard(&w.guard)
+    }
+    // The editor and focus scan can consume the index guard independently.
+    // Keep a separate guard across encoding, disk I/O and the final scan.
+    e.begin_source_guard(&w.guard,c.root,&c.analysis_settings)
+    w.worker=thread.create(catalog_export_worker,name="Prepare source catalog")
+    w.worker.data=w; thread.start(w.worker)
+}
+
+discard_catalog_export :: proc(a:^Editor) {
+    w:=a.catalog_export
+    if w==nil { return }
+    sync.atomic_store(&w.stop,true)
+    thread.destroy(w.worker)
+    e.destroy_source_guard(&w.guard)
+    if w.tmp!="" && e.validate_plain_path(w.tmp)=="" { os.remove(w.tmp) }
+    heap:=runtime.heap_allocator()
+    delete(w.tmp,heap); delete(w.err,heap); free(w,heap)
+    a.catalog_export=nil
+}
+
+publish_catalog_export :: proc(root,tmp:string) -> string {
+    path:=e.join_path(e.metadata_dir(root),"catalog.json")
+    if err:=e.validate_plain_path(path); err!="" { return err }
+    if err:=e.validate_plain_path(tmp); err!="" { return err }
+    if err:=os.rename(tmp,path); err!=nil { return fmt.aprintf("Cannot replace %s: %v",path,err) }
+    return ""
 }

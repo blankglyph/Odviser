@@ -93,6 +93,8 @@ Editor_Workspace :: struct {
     syntax_store:e.Syntax_Store,
     history:e.History,
     pending_catalog_root:string, // Explicit Save only. Follows replacement indexes in this workspace.
+    catalog_export:^Catalog_Export,
+    catalog_retries:int,
     persistence:Project_Persistence,
     workspace_to_restore:^Workspace_State,
     workspace_memory_to_restore:Maybe(Workspace_Memory_State),
@@ -455,6 +457,7 @@ editor_index_config :: proc(a:^Editor) -> (e.Config,string) {
 }
 
 start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
+    discard_catalog_export(a)
     if a.index_job!=nil && a.persistence.session_only && !a.protected_project {
         a.persistence.session_only= !metadata_writable(a.root)
     }
