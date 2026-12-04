@@ -90,7 +90,10 @@ history_settings :: proc(a:^Editor) -> string {
 menu_history_step :: proc(a:^Editor,redo:bool) {
     before:=history_settings(a)
     if !editor_history_step(a,redo) { return }
-    if a.viewing && a.view_key!="" { _=e.apply_layout(&a.project,projected_layout_key(a),&a.view) }
+    if a.viewing && a.view_key!="" {
+        a.restored_layout={}
+        _=e.apply_layout(&a.project,projected_layout_key(a),&a.view)
+    }
     a.dirty=true; a.inspect_id=0; a.selected=0; clear(&a.selection)
     a.node_input_edit={}; a.node_name_edit={}; a.node_type_edit={}; a.node_string_edit={}
     if before!=history_settings(a) { refresh_index(a) }

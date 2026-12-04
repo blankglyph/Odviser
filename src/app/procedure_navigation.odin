@@ -6,8 +6,8 @@ import "core:mem"
 import "core:strings"
 import e "../engine"
 
-// Navigation retains identities and layout snapshots, never pointers into the
-// view arena: every nested body replaces that arena.
+// Modes, tabs and Back share the project's nodes. Bookmarks own only the
+// navigation context and never borrow storage from the replaceable view arena.
 capture_navigation :: proc(a:^Editor,g:^e.Graph,tab_bookmark:=false,entered_scope:e.Id=0) -> Nav_Location {
     allocator:=mem.dynamic_arena_allocator(&a.session_arena)
     previous:=Nav_Location{
@@ -50,12 +50,12 @@ capture_navigation :: proc(a:^Editor,g:^e.Graph,tab_bookmark:=false,entered_scop
     }
     previous.selection=make([dynamic]e.Id,allocator=allocator)
     for id,selected in a.selection { if selected { append(&previous.selection,id) } }
-    if tab_bookmark { return previous }
-    // A recursive call can open the same view key twice. Keep each caller's
-    // arrangement here rather than relying on that key's latest saved layout.
-    previous.nodes=make([dynamic]e.Node_Layout,allocator=allocator)
-    for node in g.nodes { append(&previous.nodes,e.Node_Layout{node.id,node.position,node.collapsed,node.stores_expanded}) }
     return previous
+}
+
+remember_recursive_nodes :: proc(a:^Editor,caller:^Nav_Location) {
+    caller.recursive_nodes=make([]e.Node_Layout,len(a.view.nodes),mem.dynamic_arena_allocator(&a.session_arena))
+    for node,j in a.view.nodes { caller.recursive_nodes[j]={node.id,node.position,node.collapsed,node.stores_expanded} }
 }
 
 enter_source_procedure :: proc(a:^Editor,g:^e.Graph,entry:^e.Catalog_Entry) {
@@ -70,8 +70,33 @@ enter_source_procedure :: proc(a:^Editor,g:^e.Graph,entry:^e.Catalog_Entry) {
     }
     if entry.body==nil { if entry.source.file!="" { open_source(a,entry.source) }; a.status="This declaration has no indexed body; its source is shown below."; return }
     previous:=capture_navigation(a,g)
+    // A second descent from an already restored caller starts in its private view.
+    if previous.kind==.Body && len(a.restored_layout.nodes)>0 { remember_recursive_nodes(a,&previous) }
     append(&a.navigation,previous)
     open_body(a,entry,true)
+    // Only a repeated body on the same call stack needs a private arrangement.
+    // The newly opened projection already has the latest shared layout, even
+    // for indirect recursion (A -> B -> A). Never capture scope bookmarks.
+    for i:=len(a.navigation)-1; i>=0; i-=1 {
+        caller:=&a.navigation[i]
+        if caller.kind!=.Body || caller.entered_scope!=0 || caller.view_key!=a.view_key { continue }
+        if len(caller.recursive_nodes)==0 { remember_recursive_nodes(a,caller) }
+        break
+    }
+}
+
+// Only an actual Back operation can display a private recursive frame. Its
+// initial values are a baseline for edits, never a replacement project layout.
+restore_recursive_caller :: proc(a:^Editor,previous:Nav_Location) {
+    nodes:=previous.recursive_nodes
+    if previous.kind!=.Body || previous.view_key!=a.view_key || len(nodes)==0 || len(nodes)!=len(a.view.nodes) { return }
+    for saved,i in nodes { if saved.id!=a.view.nodes[i].id { return } }
+    a.restored_layout.nodes=make(type_of(a.restored_layout.nodes),len(nodes),mem.dynamic_arena_allocator(&a.view_arena))
+    for saved,i in nodes {
+        node:=&a.view.nodes[i]
+        a.restored_layout.nodes[i]={saved,{node.id,node.position,node.collapsed,node.stores_expanded}}
+        node.position=saved.position; node.collapsed=saved.collapsed; node.stores_expanded=saved.stores_expanded
+    }
 }
 
 restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
@@ -153,7 +178,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
     if a.selected!=0 && e.node_by_id(g,a.selected)!=nil { a.selection[a.selected]=true }
     else { a.selected=0 }
     g.pan=previous.pan; g.zoom=previous.zoom
-    for saved in previous.nodes { if node:=e.node_by_id(g,saved.id); node!=nil { node.position=saved.position; node.collapsed=saved.collapsed; node.stores_expanded=saved.stores_expanded } }
+    if a.viewing { a.restored_layout={private_camera=true,pan=g.pan,zoom=g.zoom} }
     a.entry_key=previous.entry_key; a.body_entry_key=previous.body_entry_key
     a.body_source=previous.body_source
     a.visual_code_root_key=previous.visual_code_root_key; a.visual_code_root_source=previous.visual_code_root_source

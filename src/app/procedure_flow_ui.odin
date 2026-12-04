@@ -44,11 +44,7 @@ restore_parent_scope :: proc(a:^Editor,g:^e.Graph,previous:Nav_Location) {
     for id in previous.selection { if e.node_by_id(g,id)!=nil { a.selection[id]=true } }
     if a.selected!=0 && e.node_by_id(g,a.selected)!=nil { a.selection[a.selected]=true } else { a.selected=0 }
     g.pan=previous.pan; g.zoom=previous.zoom
-    // The caller's arrangement stays exact; keep any child-scope adjustments
-    // so entering that scope again uses the user's latest arrangement.
-    for saved in previous.nodes { if node:=e.node_by_id(g,saved.id); node!=nil && node.scope==previous.scope {
-        node.position=saved.position; node.collapsed=saved.collapsed; node.stores_expanded=saved.stores_expanded
-    } }
+    // Scopes share the same graph. Keep edits to both parent and child nodes.
     a.entry_key=previous.entry_key; a.catalog_selected_index=previous.catalog_selected_index
     a.source_location={}; a.inspect_id=0; a.source_scroll=0; a.source_tab=0
     a.status="Returned to the parent scope; its selection and view are restored."

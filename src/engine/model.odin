@@ -365,12 +365,38 @@ fuzzy_match_lowered :: proc(query,text:string) -> bool {
 }
 cat :: proc(parts:..string) -> string { return strings.concatenate(parts) }
 
-store_layout :: proc(p:^Project,key:string,g:^Graph) {
+// Private navigation state displayed on top of the shared layout. The caller
+// owns this baseline and discards it when the projection changes.
+Layout_Baseline :: struct {
+    private_camera:bool,
+    pan:Vec2,
+    zoom:f32,
+    nodes:[]struct { displayed,shared:Node_Layout },
+}
+
+store_layout :: proc(p:^Project,key:string,g:^Graph,restored:^Layout_Baseline=nil) {
     layout:^View_Layout
     for &existing in p.layouts { if existing.key==key { layout=&existing; break } }
-    if layout==nil { append(&p.layouts,View_Layout{key=strings.clone(key)}); layout=&p.layouts[len(p.layouts)-1] }
-    layout.pan=g.pan; layout.zoom=g.zoom; clear(&layout.nodes)
-    for n in g.nodes { append(&layout.nodes,Node_Layout{n.id,n.position,n.collapsed,n.stores_expanded}) }
+    if layout==nil { append(&p.layouts,View_Layout{key=strings.clone(key),pan=g.pan,zoom=g.zoom}); layout=&p.layouts[len(p.layouts)-1] }
+    if restored==nil || !restored.private_camera || g.pan!=restored.pan || g.zoom!=restored.zoom {
+        layout.pan=g.pan; layout.zoom=g.zoom
+        if restored!=nil { restored.private_camera=false }
+    }
+    // A recursive caller can display an older arrangement. Publish only the
+    // fields edited since Back or the last save, preserving deeper edits.
+    clear(&layout.nodes)
+    for n,i in g.nodes {
+        item:=Node_Layout{n.id,n.position,n.collapsed,n.stores_expanded}
+        if restored!=nil && i<len(restored.nodes) && restored.nodes[i].displayed.id==n.id {
+            base:=&restored.nodes[i]
+            if item.position!=base.displayed.position { base.shared.position=item.position }
+            if item.collapsed!=base.displayed.collapsed { base.shared.collapsed=item.collapsed }
+            if item.stores_expanded!=base.displayed.stores_expanded { base.shared.stores_expanded=item.stores_expanded }
+            base.displayed=item
+            item=base.shared
+        }
+        append(&layout.nodes,item)
+    }
 }
 apply_layout :: proc(p:^Project,key:string,g:^Graph) -> bool {
     for layout in p.layouts { if layout.key!=key { continue }; g.pan=layout.pan; g.zoom=clamp(layout.zoom,0.05,2.5)

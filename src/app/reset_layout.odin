@@ -14,6 +14,7 @@ restore_projected_layout :: proc(a:^Editor) -> bool {
     started:=profile_navigation_work_start(a)
     defer profile_navigation_work_end(a,.Saved_Layout,started)
     a.relationship_files={}
+    a.restored_layout={}
     remember_node_positions(&a.view)
     if relation_view(a) && a.group_by_file { apply_file_frame_positions(a) }
     return e.apply_layout(&a.project,projected_layout_key(a),&a.view)
@@ -24,6 +25,7 @@ reset_node_layout :: proc(a:^Editor) {
     if g==nil || len(g.nodes)==0 { return }
     if a.viewing { store_view(a) }
     checkpoint(a)
+    a.restored_layout={} // Reset deliberately replaces the arrangement.
     a.moving=false; a.grab=false
     clear(&a.move_positions)
     canvas_cache_prepare(a,g); defer canvas_cache_invalidate(a)

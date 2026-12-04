@@ -40,7 +40,7 @@ Nav_Location :: struct {
     pan:e.Vec2,
     zoom:f32,
     selection:[dynamic]e.Id,
-    nodes:[dynamic]e.Node_Layout,
+    recursive_nodes:[]e.Node_Layout,
 }
 Mode_View :: struct {
     valid:bool,
@@ -123,6 +123,7 @@ Editor_Workspace :: struct {
     canvas_cache:Canvas_Cache,
     scope,selected:e.Id,
     view:e.Graph,
+    restored_layout:e.Layout_Baseline,
     call_map:e.Call_Path_Map, // Rebuilt alongside view in the view arena.
     path_search:Text_Buffer,
     reset_path_search:bool,
@@ -301,7 +302,7 @@ clear_editor_history :: proc(a:^Editor) { old:=context.allocator; context.alloca
 store_view :: proc(a:^Editor) {
     if a.view_mode==.Source || !a.viewing || a.view_key=="" { return }
     context.allocator=document_allocator(a)
-    e.store_layout(&a.project,projected_layout_key(a),&a.view)
+    e.store_layout(&a.project,projected_layout_key(a),&a.view,&a.restored_layout)
     // Navigation snapshots are automatic. Actual edits mark the document
     // dirty at the point of change, even before leaving the active view.
     a.persistence.view_snapshot_pending=true
@@ -412,7 +413,10 @@ go_parent :: proc(a:^Editor) {
         }
         a.scope=scope.parent; a.selected=0; clear(&a.selection); frame_procedure_flow(a)
     }
-    else if len(a.navigation)>0 { previous:=pop(&a.navigation); _=restore_navigation(a,previous) }
+    else if len(a.navigation)>0 {
+        previous:=pop(&a.navigation)
+        if restore_navigation(a,previous) { restore_recursive_caller(a,previous) }
+    }
     else if a.viewing {
         if entry:=visual_code_entry_identity(a,a.body_entry_key,a.body_source); entry!=nil {
             open_procedure_root(a,entry)
