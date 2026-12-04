@@ -1,0 +1,68 @@
+package main
+
+import "core:os"
+import "core:strings"
+import e "../engine"
+import gfx "../desktop"
+
+// The project document, workspace and rebuildable caches can each have
+// different permissions. A cache error must never mark the document saved.
+Project_Persistence :: struct {
+    session_only,document_failed,workspace_failed,workspace_dirty:bool,
+    view_snapshot_pending:bool,
+    index_failed,memory_failed,scope_unreadable,workspace_unreadable:bool,
+}
+
+// A denied read must not be mistaken for a missing document, even if
+// permissions are restored after opening a blank session.
+metadata_read_denied :: proc(path:string) -> bool {
+    file,err:=os.open(path,{.Read})
+    if err==nil { os.close(file); return false }
+    return err==.Permission_Denied || err!=.Not_Exist && os.exists(path)
+}
+
+check_project_documents :: proc(root:string) -> (denied:bool,message:string) {
+    if err:=e.validate_project_metadata(root); err!="" { return false,err }
+    for path in ([]string{e.project_path(root),e.join_path(e.metadata_dir(root),"layout.json")}) {
+        if err:=e.validate_plain_path(path); err!="" { return false,err }
+        if metadata_read_denied(path) { denied=true }
+    }
+    return
+}
+
+// Check the actual directory used for atomic publication, including ACLs
+// and read-only mounts. Do not create a probe anywhere outside .odviser.
+metadata_writable :: proc(root:string) -> bool {
+    context.allocator=context.temp_allocator
+    if !os.is_directory(root) || e.validate_project_metadata(root)!="" { return false }
+    dir:=e.metadata_dir(root)
+    if !os.is_directory(dir) && os.make_directory_all(dir)!=nil { return false }
+    file,err:=os.create_temp_file(dir,".odviser-write-*.tmp")
+    if err!=nil { return false }
+    path:=strings.clone(os.name(file))
+    os.close(file)
+    return os.remove(path)==nil
+}
+
+persistence_notice :: proc(a:^Editor) -> string {
+    p:=&a.persistence
+    if a.protected_project { return "Session only – project metadata unreadable. Reopen after restoring access." }
+    if p.session_only && p.scope_unreadable { return "Session only – cannot access .odviser. Using default exclusions." }
+    if p.session_only { return "Session only – cannot write .odviser. Save to retry." }
+    if p.document_failed { return "Project changes not saved. Save to retry." }
+    if p.workspace_unreadable { return "Workspace unreadable. Reopen after restoring access." }
+    if p.workspace_failed { return "Workspace not saved. Save to retry." }
+    if p.scope_unreadable { return "Cannot read analysis exclusions. Using project defaults." }
+    if p.index_failed || p.memory_failed { return "Cache unavailable – analysis continues in memory." }
+    return ""
+}
+
+// A failed save leaves the editor and its jobs intact unless the user
+// explicitly elects to discard the changes. No dialog is needed for caches.
+allow_editor_leave :: proc(a:^Editor,confirm:=gfx.confirm_discard_changes) -> bool {
+    err:=save_editor_on_leave(a)
+    if err=="" { return true }
+    a.status=err
+    if !a.dirty && !a.persistence.workspace_dirty { return false }
+    return confirm(err)
+}

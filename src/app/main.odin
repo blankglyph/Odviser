@@ -93,6 +93,7 @@ Editor_Workspace :: struct {
     syntax_store:e.Syntax_Store,
     history:e.History,
     pending_catalog_root:string, // Explicit Save only. Follows replacement indexes in this workspace.
+    persistence:Project_Persistence,
     workspace_to_restore:^Workspace_State,
     workspace_memory_to_restore:Maybe(Workspace_Memory_State),
     include_dependencies,include_tests:bool,
@@ -181,6 +182,7 @@ Editor_Workspace :: struct {
     operator_query:Text_Buffer,
     params,results,package_dir,package_name:Text_Buffer,
     edit_notes,edit_tags:Text_Buffer,
+    edit_annotation_key:string,
     compiler,odin_root,entry_package,working_dir,target,roots,collections,defines,arguments:Text_Buffer,
     type_id:e.Id,
     type_is_enum:bool,
@@ -280,21 +282,42 @@ editor_history_step :: proc(a:^Editor,redo:bool) -> bool {
     append(to,current); delete(data,heap); return true
 }
 clear_editor_history :: proc(a:^Editor) { old:=context.allocator; context.allocator=runtime.default_context().allocator; e.clear_history(&a.history); context.allocator=old }
-store_view :: proc(a:^Editor) { if a.view_mode!=.Source && a.viewing && a.view_key!="" { e.store_layout(&a.project,projected_layout_key(a),&a.view); a.dirty=true } }
+store_view :: proc(a:^Editor) {
+    if a.view_mode==.Source || !a.viewing || a.view_key=="" { return }
+    e.store_layout(&a.project,projected_layout_key(a),&a.view)
+    // Navigation snapshots are automatic. Actual edits mark the document
+    // dirty at the point of change, even before leaving the active view.
+    a.persistence.view_snapshot_pending=true
+}
 save_editor :: proc(a:^Editor,include_workspace:=true) -> string {
-    if a.protected_project { return "Cannot replace an unreadable project. Open a different project directory to save." }
+    if a.protected_project { return "Cannot replace unreadable project metadata. Restore read access and reopen the project." }
     store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}
     err:string
-    if a.explore_only { err=e.save_exploration_project(a.root,&a.project) }
+    if a.explore_only {
+        denied,message:=check_project_documents(a.root)
+        if message!="" { err=message }
+        else if denied { err="Cannot replace unreadable project metadata." }
+        else { err=e.save_exploration_project(a.root,&a.project) }
+    }
     else { err=e.save_project(a.root,&a.project) }
-    if err=="" && include_workspace { err=save_editor_workspace(a) }
-    if err=="" { a.dirty=false }; return err
+    a.persistence.document_failed=err!=""
+    if err!="" {
+        a.persistence.session_only= !metadata_writable(a.root)
+        return err
+    }
+    a.dirty=false; a.persistence.session_only=false; a.persistence.view_snapshot_pending=false
+    if include_workspace { return save_editor_workspace(a) }
+    return ""
 }
 save_editor_on_leave :: proc(a:^Editor) -> string {
     err:string
-    if !a.protected_project {
-        if a.dirty { err=save_editor(a) }
-        else if !startup_run_is_automated(a) { err=save_editor_workspace(a) }
+    if a.dirty || a.persistence.view_snapshot_pending && !a.persistence.session_only {
+        failure:=save_editor(a,include_workspace=false)
+        if a.dirty { err=failure }
+    }
+    if err=="" && (a.persistence.workspace_dirty || !a.persistence.session_only && !startup_run_is_automated(a)) {
+        failure:=save_editor_workspace(a)
+        if a.persistence.workspace_dirty { err=failure }
     }
     // No more UI frames are guaranteed. Finish an explicit export before
     // the outgoing job is stopped, even if the last autosave failed.
@@ -426,12 +449,15 @@ open_relations :: proc(a:^Editor,kind:e.Relation_Kind,focus:="",keep_filters:=fa
 }
 editor_index_config :: proc(a:^Editor) -> (e.Config,string) {
     config:=a.project.config
-    scope,err:=read_analysis_scope(a.root,config.exclusions)
+    scope,err:=read_analysis_scope(a.root,config.exclusions,&a.persistence.scope_unreadable)
     config.exclusions=scope
     return config,err
 }
 
 start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
+    if a.index_job!=nil && a.persistence.session_only && !a.protected_project {
+        a.persistence.session_only= !metadata_writable(a.root)
+    }
     e.destroy_job(a.index_job); a.index_job=nil
     a.index_completion_until=0
     a.pending_index_edit={}
@@ -439,7 +465,9 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     context.allocator=context.temp_allocator
     config,err:=editor_index_config(a)
     if err!="" { set_status(a,"%s",err); return }
-    a.index_job=e.start_job(.Index,a.root,config,cache_path=editor_index_cache_path(a),ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store)
+    cache:=editor_index_cache_path(a)
+    a.persistence.index_failed=cache=="" && a.local_root!=""
+    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,read_only_cache=a.persistence.session_only)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker
@@ -675,8 +703,13 @@ main :: proc() {
     load_editor_workspace(a)
     defer release_editor_workspace(a)
     frames:=0
-    for gfx.poll() {
+    for {
         context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
+        if !gfx.poll() {
+            if allow_editor_leave(a) { break }
+            gfx.cancel_close()
+            continue
+        }
         compact_document_if_due(a)
         if a.interaction_smoke { smoke_input(a,frames) }
         if a.operator_smoke { operator_smoke_input(a,frames) }
@@ -728,7 +761,9 @@ main :: proc() {
         if a.smoke_frames>0 && frames>=a.smoke_frames { if a.interaction_smoke || a.operator_smoke || a.variable_smoke || a.string_smoke || a.read_address_smoke || a.declaration_smoke || a.sidebar_smoke || a.view_preference_smoke || a.source_view_smoke || a.type_view_smoke || a.import_view_smoke || a.branch_smoke || a.store_folding_smoke || a.store_sidebar_smoke || a.parameter_inputs_smoke || a.literals_smoke || a.explorer_smoke || a.exploration_smoke { smoke_expect(false,"Timed out waiting for smoke test") }; if a.screenshot!="" { _=capture_editor(a,a.screenshot) }; break }
         runtime.free_all(context.temp_allocator)
     }
-    if err:=save_editor_on_leave(a); err!="" { fmt.eprintln(err) }
+    if startup_run_is_automated(a) && !gfx.close_requested() {
+        if err:=save_editor_on_leave(a); err!="" { fmt.eprintln(err) }
+    }
     if !startup_run_is_automated(a) {
         if err:=save_window_placement(a.settings_root,gfx.window_placement()); err!="" { fmt.eprintln(err) }
     }

@@ -22,6 +22,7 @@ initialize_editor_workspace :: proc(a:^Editor) {
 }
 
 apply_project_defaults :: proc(a:^Editor) {
+    a.persistence.session_only=a.protected_project || a.local_root!="" && !metadata_writable(a.root)
     e.set_default_odin_root(&a.project.config)
     fill_settings(a)
     layout:=a.project.workspace
@@ -62,9 +63,9 @@ release_editor_workspace :: proc(a:^Editor) {
 
 // All entry points share project switching, including the native picker and
 // the folder browser used on other platforms.
-open_project_directory :: proc(a:^Editor,path:string) -> bool {
+open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discard_changes) -> bool {
     root:=e.absolute_path(path)
-    exploring:=false
+    exploring,protected:=false,false
     if err:=validate_project_open(root); err!="" { set_status(a,"%s",err); return false }
     // Decode into scratch memory; install_project keeps a compact copy, so
     // switching projects frees everything the previous document used.
@@ -75,18 +76,20 @@ open_project_directory :: proc(a:^Editor,path:string) -> bool {
     p:e.Project; err:string
     {
         context.allocator=mem.dynamic_arena_allocator(staging)
-        p,err=load_editor_project(root,&exploring)
+        p,err=load_editor_project(root,&exploring,&protected)
         err=strings.clone(err,session)
     }
     if err!="" { a.status=err; return false }
-    if same_path(root,a.root) && exploring==a.explore_only { a.popup=.None; return true }
-    if save_error:=save_editor_on_leave(a); save_error!="" { a.status=save_error; return false }
+    if same_path(root,a.root) && exploring==a.explore_only && !(a.protected_project && !protected) {
+        a.popup=.None; return true
+    }
+    if !allow_editor_leave(a,confirm) { return false }
 
     if !install_project(a,p) { a.status="Cannot prepare the project document"; return false }
     release_editor_workspace(a)
     ui.reset_workspace(&a.ui)
     initialize_editor_workspace(a)
-    a.root=strings.clone(root); a.explore_only=exploring
+    a.root=strings.clone(root); a.explore_only=exploring; a.protected_project=protected
     apply_project_defaults(a)
     refresh_index(a)
     load_editor_workspace(a)

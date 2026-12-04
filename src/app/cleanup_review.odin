@@ -68,6 +68,7 @@ Cleanup_Review_Build :: struct {
     progress:e.Memory_Progress,
     cache_path:string,
     cache_hit,stale,verify_only,verify_sources:bool,
+    read_only_cache,cache_failed:bool,
     arena:^mem.Dynamic_Arena,
     worker:^thread.Thread,
     index:e.Cleanup_Index,
@@ -108,9 +109,9 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
     if sync.atomic_load(&job.stop) { return }
     if job.verify_sources { verify_cleanup_sources(t) }
     if job.stale || sync.atomic_load(&job.stop) { return }
-    if !job.cache_hit && job.cache_path!="" {
+    if !job.cache_hit && job.cache_path!="" && !job.read_only_cache {
         e.memory_progress_begin(&job.progress,.Saving)
-        e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
+        job.cache_failed= !e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
     }
 }
 cleanup_review_loading_text :: proc(v:^Cleanup_Review_View)->string {
@@ -201,6 +202,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         job=new(Cleanup_Review_Build,heap); v.pending=job
         job.catalog=a.catalog; job.tests=a.include_tests; job.arena=&v.index_arena; job.verify_only=retained
         job.verify_sources=a.local_root!=""
+        job.read_only_cache=a.persistence.session_only
         job.cache_path=strings.clone(cache,heap)
         context.allocator=heap
         job.worker=thread.create(cleanup_review_worker,name="Memory overview")
@@ -221,8 +223,9 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     }
     v.pending=nil
     defer free(job,heap)
-    delete(job.cache_path,heap)
+    defer delete(job.cache_path,heap)
     if job.verify_only { v.ready=true; return }
+    a.persistence.memory_failed=job.cache_failed || job.verify_sources && job.cache_path==""
     v.index=job.index; v.overview=job.overview; v.cache_hit=job.cache_hit
     v.map_model=job.map_model
     mem.dynamic_arena_init(&v.result_arena,heap,heap)

@@ -59,6 +59,7 @@ graph_sidebar_update_layout :: proc(a:^Editor,w,h:f32) {
 
 graph_sidebar_set_open :: proc(a:^Editor,open:bool) {
     if a.graph_sidebar_open==open { return }
+    a.persistence.workspace_dirty=true
     previous_reserved_width:=max(0,a.graph_workspace.width-a.canvas.width)
     a.graph_sidebar_open=open
     graph_sidebar_apply_canvas(a,previous_reserved_width)

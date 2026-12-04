@@ -754,7 +754,7 @@ canvas_input :: proc(a:^Editor) {
         if gfx.key_pressed(.BACKSPACE) { go_parent(a); return }
         if gfx.key_pressed(.B) { a.box_armed=true }
         if gfx.key_pressed(.A) && !shift && !ctrl { for &n in g.nodes { if canvas_node_visible(a,g,&n) { a.selection[n.id]=true } } }
-        if gfx.key_pressed(.H) { if !g.read_only { checkpoint(a) }; for &n in g.nodes { if canvas_node_visible(a,g,&n) && (a.selection[n.id] || n.id==a.selected) { n.collapsed=!n.collapsed } } }
+        if gfx.key_pressed(.H) { if !g.read_only { checkpoint(a) }; for &n in g.nodes { if canvas_node_visible(a,g,&n) && (a.selection[n.id] || n.id==a.selected) { n.collapsed=!n.collapsed; a.dirty=true } } }
         if !g.read_only && shift&&gfx.key_pressed(.D) { duplicate_selected(a,g) }
         if !g.read_only && (gfx.key_pressed(.DELETE)||gfx.key_pressed(.X)) && !ctrl { checkpoint(a); ids:[dynamic]e.Id; for &n in g.nodes { if a.selection[n.id] || n.id==a.selected { append(&ids,n.id); for id in e.folded_call_stores(g,&n) { append(&ids,id) } } }; for id in ids { e.delete_node(g,id) }; clear(&a.selection); a.selected=0 }
         if gfx.key_pressed(.G) && a.selected!=0 { begin_move(a,g); a.grab=true; a.last_mouse=mouse }

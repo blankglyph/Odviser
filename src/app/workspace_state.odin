@@ -74,9 +74,21 @@ editor_workspace_path :: proc(a:^Editor) -> string {
 // Serialize tab bookmarks and source identities. The catalog, source buffers,
 // and rendered projections are rebuilt when the workspace is reopened.
 save_editor_workspace :: proc(a:^Editor) -> string {
-    if a.workspace_to_restore!=nil || len(a.tabs.items)==0 { return "" }
+    if a.workspace_to_restore!=nil || len(a.tabs.items)==0 {
+        if a.persistence.workspace_dirty { return "Cannot save panel changes until the workspace is ready." }
+        return ""
+    }
+    if a.protected_project || a.persistence.workspace_unreadable { return "Cannot replace unreadable workspace metadata." }
+    err:=write_editor_workspace(a)
+    a.persistence.workspace_failed=err!=""
+    if err=="" { a.persistence.workspace_dirty=false }
+    return err
+}
+
+write_editor_workspace :: proc(a:^Editor) -> string {
     path:=editor_workspace_path(a)
     if err:=e.validate_plain_path(path); err!="" { return err }
+    if metadata_read_denied(path) { return "Cannot replace unreadable workspace metadata." }
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena)
     defer mem.dynamic_arena_destroy(&arena)
@@ -154,7 +166,7 @@ load_editor_workspace :: proc(a:^Editor) {
     if a.protected_project || e.validate_plain_path(path)!="" { return }
     context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
     data,err:=os.read_entire_file(path,context.temp_allocator)
-    if err!=nil { return }
+    if err!=nil { a.persistence.workspace_unreadable=err==.Permission_Denied || os.exists(path); return }
     state:=new(Workspace_State)
     if json.unmarshal(data,state)!=nil || len(state.tabs)==0 { return }
     if state.version!=1 && state.version!=WORKSPACE_STATE_VERSION { return }
