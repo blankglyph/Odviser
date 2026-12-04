@@ -96,7 +96,6 @@ Editor_Workspace :: struct {
     catalog_retries:int,
     persistence:Project_Persistence,
     workspace_to_restore:^Workspace_State,
-    workspace_memory_to_restore:Maybe(Workspace_Memory_State),
     include_dependencies,include_tests:bool,
     click_node,pending_click_node:e.Id,
     node_menu:Pointer_Action_Menu,
@@ -468,8 +467,7 @@ open_relations :: proc(a:^Editor,kind:e.Relation_Kind,focus:="",keep_filters:=fa
     if a.view_mode!=.Relationships { a.status="Switch to Relationships to inspect dependencies."; return }
     if a.catalog==nil { return }; store_view(a); a.relation_kind=kind; a.relation_focus=retain_bookmark(a.relation_focus,focus); a.relation_overview=false; a.source_location={}
     if !keep_filters { a.relationship_filters=nil }
-    key:=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",kind,focus,a.include_dependencies,a.include_tests,a.show_inactive,a.relation_depth,active_relationship_filters(a))
-    a.view_key=retain_bookmark(a.view_key,key)
+    a.view_key=relationship_view_key(a)
     clear(&a.navigation); mem.dynamic_arena_free_all(&a.view_arena); old:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
     a.view=e.relationship_projection(a.catalog,kind,focus,relationship_projection_options(a))
     a.view.name=fmt.aprintf("%v relationships",kind) if a.relationship_filters==nil else "Relationships"

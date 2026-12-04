@@ -65,6 +65,7 @@ memory_scope_apply :: proc(a:^Editor,choice:e.Memory_Scope) {
         context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
         s.lookup=e.memory_evidence_index(&v.index,&s.full)
     }
+    clear_memory_reviews(&v.reviews)
     mem.dynamic_arena_free_all(&s.arena)
     context.allocator=memory_scope_allocator(v)
     reach:=e.memory_reach(&v.index,a.catalog,&s.graph,choice)
@@ -84,7 +85,7 @@ memory_scope_apply :: proc(a:^Editor,choice:e.Memory_Scope) {
     v.lookup=s.lookup; v.lookup.overview=&v.overview
     v.paths={}; v.field_alternatives={}; v.map_pick={}; v.cached_subject={}
     v.compare_paths=false; v.lifecycle_unfolded={}; v.lifecycle_reveal={}; v.lifecycle_fold={}
-    v.tracking.panel=false; v.reviews={}; v.filter_menu={}
+    v.tracking.panel=false; v.filter_menu={}
     v.selection={item= -1,site_reset= -1,path_step= -1}
     for &list in v.lists { list={filter=list.filter,saved=v.selection,restore_scroll=true} }
     memory_section_counts(v)

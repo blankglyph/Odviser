@@ -144,6 +144,7 @@ reap_cleanup_review :: proc(v:^Cleanup_Review_View) {
     if job:=v.pending; job!=nil && sync.atomic_load(&job.stop) && thread.is_done(job.worker) { clear_cleanup_review(v) }
 }
 clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
+    clear_memory_reviews(&v.reviews)
     has_results:=v.ready
     if job:=v.pending; job!=nil {
         sync.atomic_store(&job.stop,true)
@@ -162,11 +163,14 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
     }
     // Rebuilding analysis must not erase workspace preferences. Retain only
     // value fields, never rows, evidence, selections or worker-owned strings.
-    filters:[Overview_Section]Memory_List_Filter
-    for &list,section in v.lists { filters[section]=list.filter }
+    preferences:[Overview_Section]struct { filter:Memory_List_Filter, scroll:i32, restore_scroll:bool }
+    for &list,section in v.lists { preferences[section]={list.filter,list.scroll,list.restore_scroll} }
     v^={generation=v.generation+1,page=v.page,overview_section=v.overview_section,
         filter=v.filter,channel_filter=v.channel_filter,show_limits=v.show_limits,handoff_stage=v.handoff_stage}
-    for &list,section in v.lists { list.filter=filters[section] }
+    for &list,section in v.lists {
+        p:=&preferences[section]
+        list.filter=p.filter; list.scroll=p.scroll; list.restore_scroll=p.restore_scroll
+    }
 }
 select_cleanup_reset :: proc(v:^Cleanup_Review_View,index:int,only: int = -1) {
     v.reset=index; v.finding= -1; v.only=only
@@ -272,7 +276,6 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     v.path_step= -1
     v.item= -1; v.site_reset= -1
     v.reset= -1
-    restore_workspace_memory(a)
     if cleanup_tab_active(a) && v.page==.Resets && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
 }
 cleanup_kind_title :: proc(kind:e.Cleanup_Kind) -> string {

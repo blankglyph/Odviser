@@ -130,7 +130,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
         a.show_inactive=previous.options.include_inactive
         a.relation_depth=previous.options.depth
         a.relationship_filters=previous.options.relationship_filters
-        a.view_key=previous.view_key
+        a.view_key=relationship_view_key(a)
         mem.dynamic_arena_free_all(&a.view_arena)
         old:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
         if previous.kind==.Overview {

@@ -19,6 +19,11 @@ when ODIN_TEST {
         testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),"package demo\noriginal :: proc() {}\n")==nil)
         a:=switch_test_open(t,home,root)
         ensure_editor_tab(a)
+        hold_catalog_index(a,gate)
+        return a
+    }
+
+    hold_catalog_index :: proc(a:^Editor,gate:^bool) {
         e.destroy_job(a.index_job)
         heap:=runtime.default_context().allocator
         j:=new(e.Job,heap); a.index_job=j
@@ -35,7 +40,6 @@ when ODIN_TEST {
             e.job_worker(worker)
         })
         j.worker.data=state; thread.start(j.worker)
-        return a
     }
 
     catalog_save_path :: proc(root:string) -> string { return e.join_path(e.metadata_dir(root),"catalog.json") }
