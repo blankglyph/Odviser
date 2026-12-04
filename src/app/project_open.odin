@@ -13,19 +13,10 @@ import ui "../ui"
 
 // All entry points share project switching, including the native picker and
 // the folder browser used on other platforms.
-open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Project_Selection=nil) -> bool {
+open_project_directory :: proc(a:^Editor,path:string) -> bool {
     root:=e.absolute_path(path)
     exploring:=false
-    workspace: string
-    if saved_selection!=nil {
-        choice:=normalize_startup_project(a.local_root,saved_selection^)
-        if !same_path(root,choice.root) || !startup_project_selection_valid(a.local_root,choice) {
-            a.status=fmt.aprintf("Cannot reopen the saved location: %s",root); return false
-        }
-        workspace=workspace_for_selection(a,choice)
-        exploring=uses_detached_workspace(a.local_root,root,workspace)
-    }
-    if !os.is_directory(root) { a.status=fmt.aprintf("Folder not found: %s",root); return false }
+    if err:=validate_project_open(a.local_root,root); err!="" { set_status(a,"%s",err); return false }
     // Decode into scratch memory; install_project keeps a compact copy, so
     // switching projects frees everything the previous document used.
     heap:=runtime.default_context().allocator
@@ -35,11 +26,11 @@ open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Pr
     p:e.Project; err:string
     {
         context.allocator=mem.dynamic_arena_allocator(staging)
-        p,err=load_editor_project(a,&root,&workspace,&exploring)
+        p,err=load_editor_project(root,&exploring)
         err=strings.clone(err,session)
     }
     if err!="" { a.status=err; return false }
-    if same_path(root,a.root) && exploring==a.explore_only && same_path(workspace,a.workspace_root) { a.popup=.None; return true }
+    if same_path(root,a.root) && exploring==a.explore_only { a.popup=.None; return true }
     if save_error:=save_editor_on_leave(a); save_error!="" { a.status=save_error; return false }
 
     // Retire jobs before exposing another project: an old indexing result or
@@ -58,7 +49,7 @@ open_project_directory :: proc(a:^Editor,path:string,saved_selection:^Startup_Pr
     mem.dynamic_arena_free_all(&a.generated_arena)
     mem.dynamic_arena_free_all(&a.view_arena)
     if !install_project(a,p) { a.status="Cannot prepare the project document"; return false }
-    a.root=strings.clone(root); a.workspace_root=strings.clone(workspace); a.explore_only=exploring
+    a.root=strings.clone(root); a.explore_only=exploring
     a.dirty=false; a.protected_project=false; a.viewing=false
     a.view_mode=a.preferred_view_mode; a.visual_code_selection_unavailable=false; a.mode_views={}; a.visual_code_root_key=""; a.visual_code_root_source={}; a.body_entry_key=""; a.body_source={}
     a.source_location={}; clear_source_text(a); a.view_key=""; a.entry_key=""; a.catalog_selected_index=-1

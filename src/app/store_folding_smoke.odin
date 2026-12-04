@@ -84,7 +84,7 @@ store_folding_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
             smoke_expect(len(e.folded_call_stores(g,call))==2 && !e.flow_node_visible(g,e.node_by_id(g,s.left)) && !e.flow_node_visible(g,e.node_by_id(g,s.right)),"Adjacent multi-result Stores fold into attached rows")
             node,socket:=e.flow_socket_endpoint(g,s.call,s.then_socket,true); smoke_expect(node==s.right && socket==e.execution_output_socket(e.node_by_id(g,s.right)),"Displayed Call.then resolves to the last Store.then")
             raw_node,raw_socket:=e.flow_socket_endpoint(g,s.call,s.raw,true); smoke_expect(raw_node==s.call && raw_socket==s.raw,"Original raw call outputs remain separately addressable")
-            smoke_expect(capture_editor(a,e.join_path(a.root,"folded-authored.png")),"Folded authored screenshot is local")
+            smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"folded-authored.png")),"Folded authored screenshot is local")
         case 5: smoke_expect(call.stores_expanded && e.flow_node_visible(g,e.node_by_id(g,s.left)) && e.flow_node_visible(g,e.node_by_id(g,s.right)),"Native Expand assignments reveals real ordered Store nodes")
         case 9: smoke_expect(!call.stores_expanded,"Native Undo restores folded assignment display")
         case 12: smoke_expect(call.stores_expanded,"Native Redo restores expansion")
@@ -102,7 +102,7 @@ store_folding_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         if step>=20 {
             sync.mutex_lock(&a.process_job.mutex); output:=strings.clone(strings.to_string(a.process_job.output)); sync.mutex_unlock(&a.process_job.mutex)
             if a.process_job.exit_code!=0 { fmt.eprintln(output) }; smoke_expect(a.process_job.exit_code==0 && strings.contains(output,"native-fold-result: 9"),"Folded display preserves generated Store sequence and runtime value")
-            smoke_expect(capture_editor(a,e.join_path(a.root,"folded-source.png")),"Source folding screenshot is local")
+            smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"folded-source.png")),"Source folding screenshot is local")
             s.done=true; fmt.println("Store folding smoke passed: multi-result attached rows, raw outputs, final Store execution proxy, native expand/collapse, authored and source undo/redo, row selection/name editing, saved source layout, compile/run."); return true
         }
     }

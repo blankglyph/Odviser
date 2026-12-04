@@ -52,7 +52,7 @@ For scattered test files, enable **Source Explorer → Filters → Exclude test 
 
 The first analysis saves the static findings and their evidence graph in the background. Reopening the tab or restarting Odviser reuses them after checking the indexed sources and build configuration. Editing, adding, or removing an indexed Odin file triggers a fresh analysis. Changing the target or defines does too. The **Include tests** setting has its own snapshot for each choice.
 
-Detached workspaces keep the snapshot in `.odviser/cache`. For an external project opened in place, Odviser keeps it under its own `build/memory-cache` directory. A missing or damaged snapshot is rebuilt on the next open.
+The project’s `.odviser/cache` holds the snapshot. Odviser rebuilds a missing or damaged snapshot on the next open.
 
 ### Follow ownership through a channel
 

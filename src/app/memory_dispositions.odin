@@ -38,10 +38,10 @@ memory_digest :: proc(s:string)->string {
     digest:[32]u8; sha2.final(&state,digest[:]); return string(hex.encode(digest[:]))
 }
 memory_output_path :: proc(a:^Editor,leaf:string)->(string,string) {
-    if a.workspace_root=="" || a.local_root=="" || a.root=="" { return "","No configured Odviser workspace." }
-    if err:=e.validate_exploration_workspace(a.local_root,a.root,a.workspace_root); err!="" { return "",err }
-    path:=e.join_path(e.metadata_dir(a.workspace_root),leaf)
-    if err:=e.validate_local_output(a.local_root,path); err!="" { return "",err }
+    if a.protected_project || a.root=="" { return "","No configured Odviser workspace." }
+    if err:=e.validate_project_metadata(a.root); err!="" { return "",err }
+    path:=e.join_path(e.metadata_dir(a.root),leaf)
+    if err:=e.validate_plain_path(path); err!="" { return "",err }
     return path,""
 }
 memory_review_directory :: proc(a:^Editor)->(string,string) {
@@ -199,7 +199,7 @@ memory_review_scan :: proc(a:^Editor,anchor:string) {
 }
 memory_reviews_load :: proc(a:^Editor) {
     v:=&a.cleanup_review; r:=&v.reviews
-    if r.loaded || a.workspace_root=="" || a.local_root=="" { return }
+    if r.loaded || a.root=="" { return }
     context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
     r.loaded=true
     dir,err:=memory_review_directory(a)
@@ -210,7 +210,7 @@ memory_reviews_load :: proc(a:^Editor) {
     for file in files {
         if !strings.has_suffix(file.name,".json") { continue }
         path:=e.join_path(dir,file.name)
-        if e.validate_local_output(a.local_root,path)!="" { r.load_error="A saved review has an unsafe path."; continue }
+        if e.validate_plain_path(path)!="" { r.load_error="A saved review has an unsafe path."; continue }
         bytes,read_err:=os.read_entire_file(path,context.temp_allocator)
         record:Memory_Disposition
         if read_err!=nil || json.unmarshal(bytes,&record)!=nil || record.version!=1 ||
@@ -238,7 +238,7 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
     record:=Memory_Disposition{1,e.canonical_path(a.root),anchor,key,strings.clone(reason),strings.clone(memory_warning_title(&v.overview,w)),
                               memory_list_place(a,w.site.entry).file,decl.name,w.site.source.line,len(r.candidates[key]),intentional}
     path:=e.join_path(dir,memory_review_name(record.source_root,key))
-    if e.validate_local_output(a.local_root,path)!="" { a.status="Invalid review destination."; return false }
+    if e.validate_plain_path(path)!="" { a.status="Invalid review destination."; return false }
     existing:=os.exists(path)
     if existing {
         bytes,read_err:=os.read_entire_file(path,context.temp_allocator); saved:Memory_Disposition

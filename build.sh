@@ -70,13 +70,10 @@ printf 'Compiling and linking %s (%s)...\n' "$task_output" "$task_mode"
 odin build src/app "-out:$task_output" "$@"
 printf 'Built %s\n' "$task_output"
 if [ "$task_test" = true ]; then
+    unset TMPDIR
     printf '%s\n' 'Running acceptance tests...'
-    # The test workers share this parent when creating their own fixtures.
-    mkdir -p build/acceptance
     odin test tests -out:build/acceptance-tests
     printf '%s\n' 'Running app tests...'
-    mkdir -p build/index-cache-editor-tests build/memory-cache-tests build/memory-report-tests \
-        build/startup-project-tests build/workspace-state-tests
     odin test src/app -out:build/app-tests
     printf '%s\n' 'Running ui tests...'
     odin test src/ui -out:build/ui-tests
@@ -117,7 +114,8 @@ if [ "$task_package" = true ]; then
 Odviser for Linux x64
 
 Extract the archive into a writable folder and run ./Odviser. The bundled
-demo opens on first launch, and Odviser stores local data in that folder.
+demo opens on first launch. Each project saves its data in its .odviser
+folder. App preferences and Open Recent live in the OS user settings directory.
 The archive includes SDL3 and SDL3_ttf. Use a glibc-based Linux system with
 its desktop and graphics libraries installed.
 

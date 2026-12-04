@@ -2,7 +2,6 @@ package main
 
 import "core:fmt"
 import "core:mem"
-import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:thread"
@@ -611,7 +610,7 @@ memory_overview_refresh_waits_for_cached_syntax :: proc(t:^testing.T) {
 
     root:=e.absolute_path("tests/fixtures/memory_overview")
     config:=e.Config{odin_root=ODIN_ROOT}
-    workspace:=e.join_path(e.absolute_path("build"),"memory-overview-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
+    workspace:=e.temporary_project_path("test")
     cache:=e.index_cache_path(workspace)
     catalog:=e.build_catalog(root,&config,cache_path=cache)
 

@@ -213,7 +213,7 @@ branch_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 59: smoke_expect(!a.dirty,"Native Save persists branch customization")
     case 62:
         smoke_expect(len(n.branch_arms)==3 && n.branch_arms[1].condition_socket==s.second_condition && e.socket_by_id(n,s.second_condition,false).default_value=="true","Save/reopen retains clause structure and condition defaults")
-        branch_smoke_expect_routes(a); smoke_expect(capture_editor(a,e.join_path(a.root,"branch-customization.png")),"Authored branch screenshot saved")
+        branch_smoke_expect_routes(a); smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"branch-customization.png")),"Authored branch screenshot saved")
     case 68: smoke_expect(current_scope(a,g)==s.second_scope,"Native Enter tree opens the selected elseif scope")
     case 73: smoke_expect(current_scope(a,g)==g.root_scope,"Back returns to the enclosing visible branch trees")
     }
@@ -224,7 +224,7 @@ branch_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         source:=e.node_by_id(g,s.source_branch); smoke_expect(g.read_only && source!=nil && source.kind==.Branch && len(source.branch_arms)==3,"Parsed source if/elseif/else uses one read-only standardized Branch")
         smoke_expect(a.selected==s.source_branch && len(source.branch_arms)==3,"Disabled source Add else if does not mutate projection or selection")
         for arm in source.branch_arms { smoke_expect(canvas_scope_visible(a,g,arm.scope),"Source branch bodies appear as visible node trees") }
-        smoke_expect(capture_editor(a,e.join_path(a.root,"source-branches.png")),"Source branch screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"source-branches.png")),"Source branch screenshot saved")
         s.done=true; fmt.println("Branch smoke passed: direct arm paths and shared continuation, False bypass insertion, N sidebar, native add/remove elseif clauses, typed conditions, stable socket IDs, undo/redo, nonempty removal guard, save/reopen, branch navigation, selected-arm runtime, read-only source branches."); return true
     }
     return false

@@ -7,7 +7,7 @@ The parcel depot calls `dispatch()` after checking its vans. Find that call in `
 [Build Odviser](../../README.md#build-and-launch) and run the following from the repository root. If you already have the [caller tutorial](../../demos/control-flow/README.md#find-who-calls-dispatch) open, use the same window. On Linux, use `./build/Odviser` with the same arguments.
 
 ```powershell
-./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
+./build/Odviser.exe --explore demos/control-flow
 ```
 
 1. Double-click the filename **loops.odin** in **Source Explorer** to open the whole file. Choose **Source** above the workspace and **Outline** on the right.

@@ -25,7 +25,7 @@ when ODIN_TEST {
         write(t,unit_test,"package fixture\ncheck_item :: proc() { p:=new(int); _=p }")
 
         a:=path_test_editor(source,ready=false); a.project=e.new_project(); a.local_root=local
-        a.workspace_root=source; a.explore_only=true; a.include_tests=true
+        a.explore_only=true; a.include_tests=true
         mem.dynamic_arena_init(&a.session_arena)
         defer {
             path_test_close(a); e.destroy_job(a.index_job); e.destroy_syntax_store(&a.syntax_store)
@@ -79,7 +79,7 @@ when ODIN_TEST {
         testing.expect(t,v.cache_hit && lookup(a,"check_item")<0 && a.include_tests)
         set_analysis_exclusion(a,"",false); await_reindexed_memory(t,a)
         testing.expect(t,lookup(a,"check_item")>=0 && lookup(a,"leak")>=0)
-        testing.expect(t,os.exists(analysis_scope_path(local,source,source)) && !os.exists(e.join_path(source,".odviser","analysis-exclusions.json")))
-        testing.expect(t,!os.exists(e.index_cache_path(source)))
+        testing.expect(t,os.exists(e.join_path(source,".odviser","analysis-exclusions.json")))
+        testing.expect(t,os.exists(e.index_cache_path(source)))
     }
 }

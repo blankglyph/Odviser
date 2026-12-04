@@ -135,11 +135,11 @@ string_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 61:
         source:=e.node_by_id(g,s.source_literal)
         smoke_expect(g.read_only && e.string_node(source) && source.name=="String" && source.value=="source \"quoted\" \\ path","A source String field is populated with the decoded code value")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"source-string.png")),"Source String field screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"source-string.png")),"Source String field screenshot saved")
     case 69: smoke_expect(!a.dirty,"Save retains the authored String after inspecting source")
     case 72:
         smoke_expect(!g.read_only && n!=nil && n.value==STRING_SMOKE_VALUE,"The authored String reopens after source inspection")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"strings.png")),"Authored String field screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"strings.png")),"Authored String field screenshot saved")
     case 75,76,77,79,80:
         expected:=widget_rect(string_value_rect(a,g,n))
         aligned:=false

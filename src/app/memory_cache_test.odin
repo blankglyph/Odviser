@@ -2,7 +2,6 @@ package main
 
 import "base:runtime"
 import "core:encoding/json"
-import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:testing"
@@ -11,7 +10,7 @@ import e "../engine"
 
 when ODIN_TEST {
     memory_cache_test_workspace :: proc() -> string {
-        return e.absolute_path(e.join_path("build","memory-cache-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec)))
+        return e.temporary_project_path("test")
     }
 
     await_reindexed_memory :: proc(t:^testing.T,a:^Editor) {
@@ -50,8 +49,10 @@ when ODIN_TEST {
     memory_cache_restores_caller_specific_findings_and_graph_witnesses :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        a:=path_test_editor("tests/fixtures/memory_call_fates",ready=false); defer path_test_close(a)
-        a.local_root=e.absolute_path("."); a.workspace_root=memory_cache_test_workspace(); a.explore_only=true
+        project:=memory_cache_test_workspace()
+        copy_test_project("tests/fixtures/memory_call_fates",project)
+        a:=path_test_editor(project,ready=false); defer path_test_close(a)
+        a.local_root=e.absolute_path("."); a.explore_only=true
         v:=&a.cleanup_review
         await_memory_review(a)
         if !testing.expect(t,v.ready && !v.cache_hit && len(v.overview.warnings)>0) { return }
@@ -69,7 +70,7 @@ when ODIN_TEST {
         dismiss_cleanup_review(v); a.include_tests=false; await_memory_review(a)
         testing.expect(t,v.ready && v.cache_hit)
 
-        path:=e.memory_cache_path(a.workspace_root,false)
+        path:=e.memory_cache_path(a.root,false)
         data,err:=os.read_entire_file(path,context.allocator)
         if !testing.expect(t,err==nil && len(data)>0) { return }
         data[len(data)-1]~=1
@@ -98,10 +99,10 @@ when ODIN_TEST {
         a:=path_test_editor(source,ready=false)
         // Exercise the ordinary external-project picker layout using two
         // sibling directories inside Odviser. Only the source is in-place.
-        a.local_root=e.join_path(root,"Odviser"); a.workspace_root=source; a.explore_only=true
+        a.local_root=e.join_path(root,"Odviser"); a.explore_only=true
         testing.expect(t,os.make_directory_all(a.local_root)==nil)
         cache:=editor_memory_cache_path(a)
-        testing.expect(t,cache!="" && e.path_is_within(a.local_root,cache) && !e.path_is_within(source,cache))
+        testing.expect(t,cache==e.memory_cache_path(source,false))
         a.project=project; a.catalog^=e.build_catalog(source,&project.config)
         mem.dynamic_arena_init(&a.session_arena)
         defer {
@@ -113,7 +114,7 @@ when ODIN_TEST {
         if !testing.expect(t,len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Released) { return }
         dismiss_cleanup_review(v); await_memory_review(a)
         if !testing.expect(t,v.cache_hit) { return }
-        testing.expect(t,os.exists(cache) && !os.exists(e.memory_cache_path(source,false)))
+        testing.expect(t,os.exists(cache) && !os.exists(e.join_path(a.local_root,"build","memory-cache")))
         stat,_:=os.stat(path,context.allocator)
         testing.expect(t,os.write_entire_file(path,after)==nil)
         testing.expect(t,os.chtimes(path,stat.access_time,stat.modification_time)==nil)

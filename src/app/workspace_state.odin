@@ -67,7 +67,7 @@ Workspace_State :: struct {
 }
 
 editor_workspace_path :: proc(a:^Editor) -> string {
-    if a.explore_only { return e.join_path(e.metadata_dir(a.workspace_root),"exploration-workspace.json") }
+    if a.explore_only { return e.join_path(e.metadata_dir(a.root),"exploration-workspace.json") }
     return e.join_path(e.metadata_dir(a.root),"workspace.json")
 }
 
@@ -76,9 +76,7 @@ editor_workspace_path :: proc(a:^Editor) -> string {
 save_editor_workspace :: proc(a:^Editor) -> string {
     if a.workspace_to_restore!=nil || len(a.tabs.items)==0 { return "" }
     path:=editor_workspace_path(a)
-    if a.explore_only {
-        if err:=e.validate_exploration_workspace(a.local_root,a.root,a.workspace_root); err!="" { return err }
-    } else if err:=e.validate_plain_path(path); err!="" { return err }
+    if err:=e.validate_plain_path(path); err!="" { return err }
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena)
     defer mem.dynamic_arena_destroy(&arena)

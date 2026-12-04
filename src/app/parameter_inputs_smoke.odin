@@ -140,12 +140,12 @@ parameter_inputs_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 48: smoke_expect(len(g.links)==6 && e.incoming(g,s.returned,parameter_inputs_socket(g,s.returned,false,0,.Execution).id)==nil,"Undo removes the native execution wire")
     case 51:
         smoke_expect(len(g.links)==7 && generate_project(a,false),"Redo restores native wiring and generation")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"compact-parameter-inputs.png")),"Compact authored wiring screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"compact-parameter-inputs.png")),"Compact authored wiring screenshot stays local")
     case 53:
         smoke_expect(!compact_flow(a) && len(g.links)==7,"Clearing Compact restores the standard cards with their connections")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"parameter-inputs.png")),"Authored Input wiring screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"parameter-inputs.png")),"Authored Input wiring screenshot stays local")
     case 58:
-        if a.dirty { fmt.eprintln("Parameter Save status:",a.status,"focus:",a.ui.focus_id); _=capture_editor(a,e.join_path(a.root,"parameter-save-failure.png")) }
+        if a.dirty { fmt.eprintln("Parameter Save status:",a.status,"focus:",a.ui.focus_id); _=capture_editor(a,e.join_path(e.metadata_dir(a.root),"parameter-save-failure.png")) }
         smoke_expect(!a.dirty,"Native Save persists direct typed parameter wires")
     case 62:
         smoke_expect(len(g.params)==2 && len(g.links)==7,"Save/reopen preserves procedure signature and wiring")
@@ -161,7 +161,7 @@ parameter_inputs_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         for link in g.links { if link.from_node!=root_entry || link.broken { continue }; socket:=e.socket_by_id(e.node_by_id(g,root_entry),link.from_socket,true); if socket!=nil && socket.kind==.Value && (socket.name=="a" || socket.name=="b") { direct+=1 } }
         smoke_expect(g.read_only && reads==0 && direct==4,"Generated source arithmetic projects four direct Inputs wires with no nearby parameter Read cards")
         smoke_expect(strings.has_prefix(a.view_key,"body:v13:"),"Parameter projection uses a fresh saved-layout version")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"source-parameter-inputs.png")),"Source projection Input wiring screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"source-parameter-inputs.png")),"Source projection Input wiring screenshot stays local")
     }
     if s.source_opened && !s.far_opened && frame==s.source_frame+9 {
         selected:=e.node_by_id(g,a.selected); direct:=false
@@ -173,7 +173,7 @@ parameter_inputs_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         for n in g.nodes { if n.kind==.Read && n.name=="value" { reads+=1 } }
         for link in g.links { if link.from_node==root_entry { socket:=e.socket_by_id(e.node_by_id(g,root_entry),link.from_socket,true); if socket!=nil && socket.kind==.Value { direct+=1 } } }
         smoke_expect(g.read_only && reads==1 && direct==0,"Distant parameter use remains a nearby Read after a long execution chain")
-        smoke_expect(compact_flow(a) && capture_editor(a,e.join_path(a.root,"compact-source-flow.png")),"Indexed procedure bodies support the same Compact toggle")
+        smoke_expect(compact_flow(a) && capture_editor(a,e.join_path(e.metadata_dir(a.root),"compact-source-flow.png")),"Indexed procedure bodies support the same Compact toggle")
         s.done=true; fmt.println("Parameter Inputs smoke passed: native typed socket dragging to arithmetic and Return, Undo/Redo, save/reopen, generated compile/run => 19 9, nearby source parameter direct wires, native Next use navigation, preserved distant Read and fresh layout version."); return true
     }
     return false

@@ -5,7 +5,6 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:testing"
-import "core:time"
 import e "../engine"
 import gfx "../desktop"
 import ui "../ui"
@@ -17,14 +16,14 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
 
-    home:=e.join_path(odviser_home(),"build","workspace-state-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
+    home:=e.temporary_project_path("test")
     root:=e.join_path(home,"project")
     if !testing.expect(t,os.make_directory_all(root)==nil) { return }
     file:=e.join_path(root,"main.odin")
     if !testing.expect(t,os.write_entire_file(file,"package main\n\nhelper :: proc() {}\nmain :: proc() { helper() }\n")==nil) { return }
 
     init :: proc(a:^Editor,home,root:string) {
-        a.local_root=home; a.root=root; a.workspace_root=root
+        a.local_root=home; a.root=root
         a.canvas={0,0,1000,650}; a.graph_workspace=a.canvas
         a.selection=make(map[e.Id]bool)
         mem.dynamic_arena_init(&a.session_arena)
@@ -185,8 +184,8 @@ workspace_reopens_arena_resets_with_selected_site :: proc(t:^testing.T) {
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     home:=odviser_home()
-    root:=e.join_path(home,"build","workspace-state-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
-    source,workspace:=e.join_path(root,"source"),e.join_path(root,"workspace")
+    root:=e.temporary_project_path("test")
+    source:=e.join_path(root,"source")
     if !testing.expect(t,os.make_directory_all(source)==nil) { return }
     fixture :: `package fixture
 import "core:mem"
@@ -201,7 +200,7 @@ run :: proc() {
 
     for cache_hit in ([2]bool{false,true}) {
         a:=path_test_editor(source,ready=false)
-        a.local_root=home; a.workspace_root=workspace; a.explore_only=true
+        a.local_root=home; a.explore_only=true
         a.selection=make(map[e.Id]bool)
         mem.dynamic_arena_init(&a.session_arena)
         defer { path_test_close(a); mem.dynamic_arena_destroy(&a.session_arena) }
@@ -229,7 +228,7 @@ run :: proc() {
 @test
 window_placement_save_and_load :: proc(t:^testing.T) {
     context.allocator=context.temp_allocator
-    home:=e.join_path(odviser_home(),"build","window-placement-tests",fmt.aprintf("%d-%d",os.get_pid(),time.now()._nsec))
+    home:=e.temporary_project_path("test")
     testing.expect(t,load_window_placement(home)==nil)
     for maximized in ([2]bool{true,false}) {
         expected:=gfx.Window_Placement{width=1000,height=720,maximized=maximized}

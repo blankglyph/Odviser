@@ -16,7 +16,7 @@ when ODIN_TEST {
         context.allocator=mem.dynamic_arena_allocator(&arena)
         a:=new(Editor); a.local_root=e.absolute_path(".")
         a.root=e.join_path(a.local_root,"build","index-cache-editor-tests",fmt.aprintf("syntax-%d-%d",os.get_pid(),time.now()._nsec))
-        a.workspace_root=a.root; a.project=e.new_project(); a.project.config.odin_root=""
+        a.project=e.new_project(); a.project.config.odin_root=""
         testing.expect(t,os.make_directory_all(a.root)==nil)
         caller:=e.join_path(a.root,"caller.odin"); callee:=e.join_path(a.root,"api.odin"); other:=e.join_path(a.root,"other.odin")
         testing.expect(t,os.write_entire_file(caller,"package fixture\nmain :: proc() -> int { return get().value }\n")==nil)
@@ -91,7 +91,7 @@ when ODIN_TEST {
     editor_installs_cached_catalog_and_attaches_syntax :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        root:=e.join_path(e.absolute_path("build"),"index-cache-editor-tests",fmt.aprintf("project-%d-%d",os.get_pid(),time.now()._nsec))
+        root:=e.temporary_project_path("test")
         if !testing.expect(t,os.make_directory_all(root)==nil) { return }
         for i in 0..<12 {
             text:=fmt.tprintf("package fixture\nf_%02d :: proc() -> int {{ return %d }}\n",i,i)
@@ -99,7 +99,7 @@ when ODIN_TEST {
         }
         a:=new(Editor)
         defer delete(a.status_owned,runtime.heap_allocator())
-        a.local_root=e.absolute_path("."); a.root=root; a.workspace_root=root; a.view_mode=.Source; a.catalog_selected_index=-1
+        a.local_root=e.absolute_path("."); a.root=root; a.view_mode=.Source; a.catalog_selected_index=-1
         cache:=editor_index_cache_path(a)
         testing.expect(t,cache==e.index_cache_path(root),"authored projects inside Odviser keep the cache in their .odviser folder")
 
@@ -130,7 +130,7 @@ when ODIN_TEST {
 
         // Protected and unsaveable locations never get a cache.
         a.protected_project=true; testing.expect(t,editor_index_cache_path(a)=="")
-        a.protected_project=false; a.workspace_root=e.absolute_path(e.join_path("..","elsewhere")); testing.expect(t,editor_index_cache_path(a)=="")
+        a.protected_project=false; a.root=""; testing.expect(t,editor_index_cache_path(a)=="")
         a.catalog=nil
     }
 }

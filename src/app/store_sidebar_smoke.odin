@@ -180,7 +180,7 @@ store_sidebar_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 108:
         smoke_expect(generate_project(a,false),"Authored declaration and assignment tuples generate valid source")
         smoke_expect(!a.moving && !a.grab && !a.box_select && a.wire_node==0,"Sidebar typing does not start canvas gestures")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"store-sidebar.png")),"Store sidebar screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"store-sidebar.png")),"Store sidebar screenshot stays local")
     case 114: smoke_expect(!a.dirty,"Save persists tuple rows and wired assignment inputs")
     case 118:
         rows:=e.store_statement_members(g,s.swap_first); smoke_expect(len(rows)==2 && rows[1]==s.swap_second && e.node_by_id(g,s.swap_second).callee_id==s.second,"Reopen preserves assignment rows and storage bindings"); delete(rows)
@@ -188,14 +188,14 @@ store_sidebar_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 131:
         smoke_expect(first.type_name=="i64" && store_smoke_first_input(g,s.first).id==s.initial_socket && e.node_by_id(g,s.swap_first).type_name=="i64","Native Value type editor preserves sockets and updates bound assignment targets")
     case 138: smoke_expect(first.type_name=="i32" && e.node_by_id(g,s.swap_first).type_name=="i32","Undo restores the declaration value type and its assignment consumers")
-    case 140: smoke_expect(capture_editor(a,e.join_path(a.root,"declaration-sidebar.png")),"Declaration sidebar screenshot stays local")
+    case 140: smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"declaration-sidebar.png")),"Declaration sidebar screenshot stays local")
     }
     if s.source_first!=0 && frame>=s.source_frame+11 {
         sync.mutex_lock(&a.process_job.mutex); output:=strings.clone(strings.to_string(a.process_job.output)); sync.mutex_unlock(&a.process_job.mutex)
         if a.process_job.exit_code!=0 { fmt.eprintln(output) }
         smoke_expect(a.process_job.exit_code==0 && strings.contains(output,"native-store-result: 11 9"),"Generated multi assignment swaps the original RHS values before either write")
         rows:=e.store_statement_members(g,s.source_first); smoke_expect(g.read_only && len(rows)==2 && e.store_statement_mode(e.node_by_id(g,s.source_first))==":" && a.selected==s.source_first,"Native disabled source controls preserve the parsed typed tuple"); delete(rows)
-        smoke_expect(capture_editor(a,e.join_path(a.root,"source-store-sidebar.png")),"Read-only Store sidebar screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"source-store-sidebar.png")),"Read-only Store sidebar screenshot stays local")
         s.done=true; fmt.println("Store sidebar smoke passed: native declaration modes, preserved initializer sockets, add/remove tuple rows, name/type/default editing, Undo/Redo, assignment storage bindings, wired RHS, save/reopen, simultaneous swap compile/run, read-only source controls."); return true
     }
     return false

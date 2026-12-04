@@ -42,8 +42,8 @@ sidebar_smoke_geometry :: proc(a:^Editor,open:bool) {
     } else { smoke_expect(a.canvas==area,"Collapsed sidebar returns the entire graph workspace to the canvas") }
 }
 sidebar_smoke_capture :: proc(a:^Editor,name:string) {
-    path:=e.join_path(a.root,name)
-    smoke_expect(e.validate_local_output(a.local_root,path)=="" && capture_editor(a,path),"Sidebar screenshot stays inside its local smoke project")
+    path:=e.join_path(e.metadata_dir(a.root),name)
+    smoke_expect(capture_editor(a,path),"Sidebar screenshot stays inside its local smoke project")
 }
 
 sidebar_smoke_input :: proc(a:^Editor,frame:int) {

@@ -5,14 +5,15 @@ import "core:os"
 import gfx "../desktop"
 import e "../engine"
 
-window_placement_path :: proc(local_root:string) -> string {
-    return e.join_path(e.metadata_dir(local_root),"window.json")
+window_placement_path :: proc(settings_root:string) -> string {
+    return e.join_path(settings_root,"window.json")
 }
 
-load_window_placement :: proc(local_root:string) -> Maybe(gfx.Window_Placement) {
+load_window_placement :: proc(settings_root:string) -> Maybe(gfx.Window_Placement) {
+    if settings_root=="" { return nil }
     context.allocator=context.temp_allocator
-    path:=window_placement_path(local_root)
-    if e.validate_local_output(local_root,path)!="" { return nil }
+    path:=window_placement_path(settings_root)
+    if e.validate_plain_path(path)!="" { return nil }
     data,err:=os.read_entire_file(path,context.temp_allocator)
     if err!=nil { return nil }
     placement:gfx.Window_Placement
@@ -20,11 +21,11 @@ load_window_placement :: proc(local_root:string) -> Maybe(gfx.Window_Placement) 
     return placement
 }
 
-save_window_placement :: proc(local_root:string,placement:gfx.Window_Placement) -> string {
-    if min(placement.width,placement.height)<=0 { return "" }
+save_window_placement :: proc(settings_root:string,placement:gfx.Window_Placement) -> string {
+    if settings_root=="" || min(placement.width,placement.height)<=0 { return "" }
     context.allocator=context.temp_allocator
-    path:=window_placement_path(local_root)
-    if err:=e.validate_local_output(local_root,path); err!="" { return err }
+    path:=window_placement_path(settings_root)
+    if err:=e.validate_plain_path(path); err!="" { return err }
     data,err:=json.marshal(placement,allocator=context.temp_allocator)
     if err!=nil { return "Could not encode the window size." }
     return e.write_metadata_file(path,data)

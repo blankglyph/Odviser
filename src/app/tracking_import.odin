@@ -219,7 +219,7 @@ tracking_import :: proc(a:^Editor,path:string,save:=true)->bool {
 }
 tracking_restore :: proc(a:^Editor) {
     state:=&a.cleanup_review.tracking
-    if a.workspace_root=="" || a.local_root=="" { return }
+    if a.root=="" { return }
     v:=&a.cleanup_review
     if state.loaded && (!v.ready || v.catalog==a.catalog && v.tests==a.include_tests) { return }
     context.allocator=context.temp_allocator

@@ -2,11 +2,11 @@
 
 Odviser stores the project's access preference in `.odviser/access.json`. A missing or invalid setting defaults to read-only. A project can carry `{"writable":true}`, but authoring is currently suspended for every project. Hover over **File → Project mode** to see why. [Access setting](../src/app/project_access.odin)
 
-Read-only projects use their own `.odviser` folder for browsing state by default. Bundled examples and demos store browsing state under `build/bundled-exploration`. An explicit detached workspace uses its own `.odviser` folder. [Workspace selection](../src/app/exploration_workspace.odin) · [Documentation overview](README.md)
+Projects use their own `.odviser` folder for browsing state and analysis data, including read-only projects and bundled demos. [Project opening](../src/app/exploration_workspace.odin)
 
 ## What lives where
 
-A folder picked in the editor or passed on the command line opens at the selected path. Reopening a saved detached workspace uses its recorded source path and retains its layouts and notes.
+A folder picked in the editor or passed on the command line opens at the selected path.
 
 | Relative to | File | What to look for |
 | --- | --- | --- |
@@ -15,11 +15,14 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
-| Explored project or detached workspace | `.odviser/project.json`, `.odviser/catalog.json` | **Save** records arrangements, notes, and the source catalog. Exploration uses `.odviser/layout.json` when an authored project already owns `project.json`. |
-| Authored project, explored project, or detached workspace | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
-| Authored project, explored project, or detached workspace | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
-| Odviser checkout | `.odviser/window.json` | The windowed size and whether Odviser opens maximized. |
-| Odviser checkout | `build/last-project.json` | The ten most recently opened projects and source folders, including their exploration workspaces. The newest entry is the default at launch. |
+| Explored project | `.odviser/project.json`, `.odviser/catalog.json` | **Save** records arrangements, notes, and the source catalog. Exploration uses `.odviser/layout.json` when an authored project already owns `project.json`. |
+| Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
+| Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
+| Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
+| Project | `.odviser/cache/memory.bin` or `memory-tests.bin` | Rebuildable Memory Overview snapshots. |
+| Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-*.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
+| OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
+| OS user settings folder for Odviser | `recent-projects.json` | The ten most recently opened project paths. The newest entry is the default at launch. |
 
 The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Bundled demo walkthrough](README.md#follow-a-program-through-the-code) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
 

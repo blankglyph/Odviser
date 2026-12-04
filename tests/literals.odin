@@ -170,8 +170,10 @@ literal_byte_values_defaults_and_invalid_drafts_roundtrip_without_invalid_json :
 literals_demo_layout_runs_with_the_default_heap_allocator :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
     root:=test_root("literals-heap-layout")
-    helper:="package main\nimport \"core:fmt\"\nimport e \"../../../src/engine\"\nmain :: proc() { p:=e.literals_demo_project(); assert(len(p.graphs)==4); fmt.println(\"literal-heap-layout-ok\") }\n"
+    helper:="package main\nimport \"core:fmt\"\nimport e \"odviser:engine\"\nmain :: proc() { p:=e.literals_demo_project(); assert(len(p.graphs)==4); fmt.println(\"literal-heap-layout-ok\") }\n"
     testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),helper)==nil)
-    job:=e.start_job(.Build,root,e.new_project().config,run_after_build=true); defer e.destroy_job(job); wait_job(t,job)
+    config:=e.new_project().config
+    append(&config.collections,e.Collection{"odviser",e.absolute_path("src")})
+    job:=e.start_job(.Build,root,config,run_after_build=true); defer e.destroy_job(job); wait_job(t,job)
     testing.expectf(t,job.exit_code==0 && strings.contains(strings.to_string(job.output),"literal-heap-layout-ok"),"Layout must free temporary slices with their own allocator in CLI/default-heap contexts: %s",strings.to_string(job.output))
 }

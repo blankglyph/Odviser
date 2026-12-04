@@ -1,45 +1,19 @@
 package main
 
 import "core:strings"
-import "core:os"
 import "core:mem"
 import e "../engine"
 
-project_index_cache_path :: proc(local,source,workspace:string) -> string {
-    if !e.path_is_within(local,workspace) && os.exists(analysis_scope_path(local,source,workspace)) {
-        cache:=e.index_cache_path(hashed_workspace(e.join_path(local,"build","memory-cache"),source))
-        if e.validate_local_output(local,cache)!="" { return "" }
-        return cache
-    }
-    return e.index_cache_path(workspace)
-}
-
-// Keep the reindex triggered by an external project's local scope settings
-// in Odviser. The CLI and editor select the same catalog snapshot.
 editor_index_cache_path :: proc(a:^Editor) -> string {
-    if a.protected_project || a.workspace_root=="" || a.local_root=="" { return "" }
-    path:=project_index_cache_path(a.local_root,a.root,a.workspace_root)
-    if a.explore_only {
-        if e.validate_exploration_workspace(a.local_root,a.root,a.workspace_root)!="" { return "" }
-    } else if !e.path_is_within(a.local_root,a.workspace_root) || e.validate_local_output(a.local_root,path)!="" { return "" }
-    return path
+    if a.protected_project || a.local_root=="" || e.validate_project_metadata(a.root)!="" { return "" }
+    path:=e.index_cache_path(a.root)
+    return path if e.validate_plain_path(path)=="" else ""
 }
 
-// An external project can keep its existing exploration layout in its own
-// source folder. Keep this larger, rebuildable artifact under Odviser in
-// that case. Explicit detached workspaces retain their own snapshots.
 editor_memory_cache_path :: proc(a:^Editor) -> string {
-    if a.protected_project || a.workspace_root=="" || a.local_root=="" { return "" }
-    workspace:=a.workspace_root
-    if a.explore_only {
-        if e.validate_exploration_workspace(a.local_root,a.root,workspace)!="" { return "" }
-        if !e.path_is_within(a.local_root,workspace) {
-            workspace=hashed_workspace(e.join_path(a.local_root,"build","memory-cache"),a.root)
-        }
-    }
-    path:=e.memory_cache_path(workspace,a.include_tests)
-    if e.validate_local_output(a.local_root,path)!="" { return "" }
-    return path
+    if a.protected_project || a.local_root=="" || e.validate_project_metadata(a.root)!="" { return "" }
+    path:=e.memory_cache_path(a.root,a.include_tests)
+    return path if e.validate_plain_path(path)=="" else ""
 }
 
 // Project-wide AST analyses need every file. Individual views request the

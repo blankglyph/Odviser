@@ -158,7 +158,7 @@ explorer_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     switch s.step {
     case 0:
         smoke_expect(a.popup==.ExplorerMenu && a.explorer_context_kind==.Directory,"Right click opens directory actions")
-        smoke_expect(capture_editor(a,e.join_path(a.local_root,"build","explorer-directory-menu.png")),"Directory menu screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"explorer-directory-menu.png")),"Directory menu screenshot stays local")
     case 1:
         smoke_expect(a.popup==.ExplorerCreate && a.explorer_action==.Directory,fmt.tprintf("Directory menu opens its creation dialog (%v / %v)",a.popup,a.explorer_action))
         text_set(&a.explorer_name,"new_package")
@@ -189,7 +189,7 @@ explorer_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(ok && item.expanded==(s.step==75),"Left collapses the folder and Right reopens it")
     case 8:
         smoke_expect(a.popup==.ExplorerMenu && a.explorer_context_kind==.File,"Right click opens file declaration actions")
-        smoke_expect(capture_editor(a,e.join_path(a.local_root,"build","explorer-file-menu.png")),"File menu screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"explorer-file-menu.png")),"File menu screenshot stays local")
         for label in ([]string{"Add import...","Add procedure...","Add struct...","Add enum...","Add union...","Add type alias...","Add constant...","Add global variable...","Add foreign import...","Add Odin declaration..."}) { smoke_hover_popup_choice(a,label) }
     case 9: text_set(&a.explorer_value,"core:fmt"); text_set(&a.explorer_name,"fmt")
     case 10:
@@ -249,7 +249,7 @@ explorer_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         cnt:=ui.get_container(&a.ui,popup_title(.ExplorerMenu))
         smoke_expect(a.popup==.ExplorerMenu && cnt.rect.x>=0 && cnt.rect.y>=0 && cnt.rect.x+cnt.rect.w<=gfx.window_width() && cnt.rect.y+cnt.rect.h<=gfx.window_height(),fmt.tprintf("Bottom-right menu fits the window (popup %v, rect %v, window %dx%d, focused %v)",a.popup,cnt.rect,gfx.window_width(),gfx.window_height(),gfx.focused()))
         smoke_expect(cnt.rect.x<i32(smoke_pointer.x) && cnt.rect.y<i32(smoke_pointer.y),"Edge menus flip to the left and above the pointer")
-        smoke_expect(capture_editor(a,e.join_path(s.root,"context-menu-edge.png")),"Context-menu edge screenshot stays local")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(s.root),"context-menu-edge.png")),"Context-menu edge screenshot stays local")
     case 102: smoke_expect(a.popup==.ExplorerMenu && a.explorer_menu_keyboard && a.explorer_menu_selected==len(explorer_menu_items(a,false))-1,"Up from an unselected menu focuses its last command")
     case 104:
         cnt:=ui.get_container(&a.ui,popup_title(.ExplorerMenu))

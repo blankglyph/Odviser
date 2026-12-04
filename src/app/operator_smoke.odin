@@ -186,15 +186,15 @@ operator_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 52: smoke_expect(n.operation=="negate" && len(n.inputs)==1,"Unary dropdown choice removes the second socket")
     case 58: smoke_expect(n.operation=="subtract" && len(n.inputs)==2 && n.inputs[0].id==s.first && n.inputs[1].default_value=="8","Undo restores the full previous operator configuration")
     case 62:
-        if a.dirty { fmt.eprintln("Operator Save status:",a.status,"mouse:",gfx.mouse_position(),"focus:",a.ui.focus_id); _=capture_editor(a,e.join_path(a.root,"operator-save-failure.png")) }
+        if a.dirty { fmt.eprintln("Operator Save status:",a.status,"mouse:",gfx.mouse_position(),"focus:",a.ui.focus_id); _=capture_editor(a,e.join_path(e.metadata_dir(a.root),"operator-save-failure.png")) }
         smoke_expect(!a.dirty,"Native Save button persists socket values")
     case 65:
         smoke_expect(g.id==s.graph && n!=nil && n.operation=="subtract" && n.inputs[0].default_value=="50" && n.inputs[1].default_value=="8","Reopening preserves operator type, operation, and operand fields")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"operators.png")),"Operator screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"operators.png")),"Operator screenshot saved")
     case 77:
         smoke_expect(n.inputs[0].has_default && n.inputs[0].default_value=="xyz","Invalid native edits keep the visible draft as the stored value")
         smoke_expect(!generate_project(a,false) && len(a.diagnostics)>0,"Invalid native edits block generation instead of using an old value")
-        smoke_expect(capture_editor(a,e.join_path(a.root,"operators-invalid.png")),"Invalid input screenshot saved")
+        smoke_expect(capture_editor(a,e.join_path(e.metadata_dir(a.root),"operators-invalid.png")),"Invalid input screenshot saved")
     case 83: smoke_expect(!a.dirty,"Native Save retains an invalid unfinished draft")
     case 86: smoke_expect(n.inputs[0].default_value=="xyz" && !generate_project(a,false),"Reopening retains the visible invalid draft and validation failure")
     case 95: smoke_expect(n.inputs[0].default_value=="50" && generate_project(a,false),"Correcting an invalid native draft restores valid generation")
@@ -203,7 +203,7 @@ operator_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 110: smoke_expect(n.operation=="sqrt" && len(n.inputs)==1 && n.outputs[0].type_name=="f64","Float Math dropdown exposes floating point functions and unary inputs")
     case 117: smoke_expect(n.type_name=="i32" && n.outputs[0].type_name=="i32","Type dropdown restores the integer mathematical family")
     case 124: smoke_expect(n.operation=="subtract" && len(n.inputs)==2 && n.inputs[0].default_value=="50" && n.inputs[1].default_value=="8","Returning to Integer Math restores the stored operands")
-    case 129: smoke_expect(!a.dirty && capture_editor(a,e.join_path(a.root,"operators.png")),"Final operator configuration is saved and captured")
+    case 129: smoke_expect(!a.dirty && capture_editor(a,e.join_path(e.metadata_dir(a.root),"operators.png")),"Final operator configuration is saved and captured")
     }
     if s.started && a.process_job!=nil && a.process_reported && e.job_done(a.process_job) {
         sync.mutex_lock(&a.process_job.mutex); output:=strings.clone(strings.to_string(a.process_job.output)); sync.mutex_unlock(&a.process_job.mutex)

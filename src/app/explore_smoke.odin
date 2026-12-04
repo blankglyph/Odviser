@@ -7,8 +7,7 @@ import e "../engine"
 import gfx "../desktop"
 import ui "../ui"
 
-// The real external source is only parsed. All persistence and screenshots are
-// routed through the same validated local workspace used by the desktop app.
+// Run on a disposable source project so the smoke can save its metadata.
 exploration_smoke_frame:int=-1
 exploration_smoke_key:string
 exploration_smoke_node:e.Id
@@ -16,8 +15,8 @@ exploration_smoke_before:int
 exploration_smoke_capture:string
 
 exploration_capture :: proc(a:^Editor,name:string) {
-    path:=e.join_path(a.workspace_root,name)
-    smoke_expect(e.validate_local_output(a.local_root,path)=="","Exploration screenshot remains inside Odviser")
+    path:=e.join_path(e.metadata_dir(a.root),name)
+    smoke_expect(validate_diagnostic_output(a.local_root,path,a.root)=="","Exploration screenshot is inside the test project")
     exploration_smoke_capture=strings.clone(path)
 }
 
@@ -33,12 +32,12 @@ exploration_smoke_input :: proc(a:^Editor,frame:int) {
     offset:=frame-exploration_smoke_frame
     switch offset {
     case 2:
-        smoke_expect(a.explore_only && a.workspace_root!="","Read-only exploration has a separate workspace")
+        smoke_expect(a.explore_only && a.root!="","Read-only exploration has a project folder")
         smoke_expect(a.view_mode==.VisualCode && a.viewing && a.view.read_only && strings.has_prefix(a.view_key,"procedure-root:"),"Startup opens the separate Visual Code view")
         smoke_expect(len(a.view.nodes)==1 && len(a.view.links)==0 && a.view.nodes[0].name=="main","Default Visual Code view contains only main, without relationship neighbors")
         smoke_expect(a.catalog.file_count>0 && len(a.catalog.entries)>0,"External Odin sources indexed")
         main_menu_run(a,.Save)
-        smoke_expect(!a.dirty && os.exists(e.join_path(e.metadata_dir(a.workspace_root),"catalog.json")),"Save writes the layout and source catalog into the workspace")
+        smoke_expect(!a.dirty && os.exists(e.join_path(e.metadata_dir(a.root),"catalog.json")),"Save writes the layout and source catalog into the workspace")
         exploration_capture(a,"procedure-root.png")
         for entry in a.catalog.entries {
             if entry.kind==.Procedure && entry.active && entry.body!=nil && entry.project_source && !entry.test_file {
@@ -108,8 +107,8 @@ exploration_smoke_input :: proc(a:^Editor,frame:int) {
         exploration_capture(a,"data-type.png")
     case 26:
         smoke_expect(save_editor(a)=="","Layouts save into the local workspace")
-        saved,err:=e.load_project(a.workspace_root)
-        smoke_expect(err=="" && saved.exploration_source==a.root && len(saved.layouts)>0,"Workspace retains source reference and layouts")
+        saved,err:=e.load_project(a.root)
+        smoke_expect(err=="" && saved.exploration_source=="." && len(saved.layouts)>0,"Workspace retains source reference and layouts")
         refresh_index(a)
         smoke_expect(a.index_job!=nil && a.index_job.root==a.root,"Refresh still parses the original read-only source")
     }
@@ -130,6 +129,6 @@ exploration_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     } }
     text_set(&a.filter_package,""); open_relations(a,.Import)
     smoke_expect(save_editor(a)=="","Refreshed layouts save to local workspace")
-    fmt.printf("Exploration smoke passed: %d Odin files, %d declarations, %d relationships; separate Visual Code/relationship modes, package/procedure/data/body navigation, graph selection, export, layout save/reload, generation/build/run blocked, refresh. Source: %s. Workspace: %s.\n",a.catalog.file_count,len(a.catalog.entries),len(a.catalog.relations),a.root,a.workspace_root)
+    fmt.printf("Exploration smoke passed: %d Odin files, %d declarations, %d relationships; separate Visual Code/relationship modes, package/procedure/data/body navigation, graph selection, export, layout save/reload, generation/build/run blocked, refresh. Project: %s.\n",a.catalog.file_count,len(a.catalog.entries),len(a.catalog.relations),a.root)
     return true
 }

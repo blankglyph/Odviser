@@ -7,13 +7,14 @@ import ui "../ui"
 
 Memory_Investigation_View :: enum { Source, VisualCode }
 
-memory_investigation_path :: proc(local_root:string) -> string {
-    return e.join_path(e.metadata_dir(local_root),"memory-investigation-view.txt")
+memory_investigation_path :: proc(settings_root:string) -> string {
+    return e.join_path(settings_root,"memory-investigation-view.txt")
 }
 
-load_memory_investigation_view :: proc(local_root:string) -> Memory_Investigation_View {
-    path:=memory_investigation_path(local_root)
-    if e.validate_local_output(local_root,path)!="" { return .Source }
+load_memory_investigation_view :: proc(settings_root:string) -> Memory_Investigation_View {
+    if settings_root=="" { return .Source }
+    path:=memory_investigation_path(settings_root)
+    if e.validate_plain_path(path)!="" { return .Source }
     data,err:=os.read_entire_file(path,context.temp_allocator)
     return .VisualCode if err==nil && strings.trim_space(string(data))=="visual-code" else .Source
 }
@@ -21,9 +22,9 @@ load_memory_investigation_view :: proc(local_root:string) -> Memory_Investigatio
 set_memory_investigation_view :: proc(a:^Editor,view:Memory_Investigation_View) {
     if view==a.memory_investigation_view { return }
     a.memory_investigation_view=view
-    if a.local_root=="" || startup_run_is_automated(a) { return }
-    path:=memory_investigation_path(a.local_root)
-    err:=e.validate_local_output(a.local_root,path)
+    if a.settings_root=="" || startup_run_is_automated(a) { return }
+    path:=memory_investigation_path(a.settings_root)
+    err:=e.validate_plain_path(path)
     if err=="" {
         stored:="source\n" if view==.Source else "visual-code\n"
         err=e.write_metadata_file(path,transmute([]u8)stored)
