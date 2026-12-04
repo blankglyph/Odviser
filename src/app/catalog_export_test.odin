@@ -8,6 +8,13 @@ import "core:testing"
 import e "../engine"
 
 when ODIN_TEST {
+    save_exploration_catalog :: proc(root:string,c:^e.Catalog) -> string {
+        tmp,err:=stage_exploration_catalog(root,c)
+        if err!="" { return err }
+        defer os.remove(tmp)
+        return publish_catalog_export(root,tmp)
+    }
+
     // Check the JSON independently of the writer's types. Decoding back into
     // the same struct alone would miss renamed fields and accidental additions.
     catalog_fields :: proc(t:^testing.T,value:json.Value,names:[]string) -> json.Object {
@@ -85,7 +92,7 @@ when ODIN_TEST {
         first:=switch_test_open(t,home,old)
         index_cache_test_service(t,first); ensure_editor_tab(first)
         e.annotation(&first.project,e.cat(first.catalog.root,"::run")).notes="private note"
-        save_workspace(first); switch_test_close(first)
+        save_workspace(first); await_catalog_export(t,first); switch_test_close(first)
         check_catalog_export(t,old,"run")
         if !testing.expect(t,os.rename(old,moved)==nil) { return }
         // A stale inspection report can travel with the project. Even a v1
@@ -102,6 +109,7 @@ when ODIN_TEST {
         prior,_:=os.read_entire_file(catalog_save_path(moved),context.allocator)
         testing.expect(t,string(prior)==legacy)
         save_workspace(a)
+        await_catalog_export(t,a)
         testing.expect(t,a.status=="Workspace and source catalog saved" && !os.exists(e.metadata_dir(old)))
         check_catalog_export(t,moved,"run")
         data,_:=os.read_entire_file(catalog_save_path(moved),context.allocator)

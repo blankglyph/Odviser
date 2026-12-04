@@ -66,7 +66,9 @@ These checks do not provide a transactional snapshot of a changing filesystem. W
 
 ## Catalog export
 
-In an explored project, **Save** writes notes, layouts and workspace state immediately. If indexing is still preparing the catalog, repeated saves share one pending export. Switching projects or closing Odviser waits for that export when necessary. Ordinary autosaves leave `catalog.json` alone.
+In an explored project, **Save** writes notes, layouts and workspace state immediately. Repeated saves share one pending catalog export. Switching projects or closing Odviser waits for that export when necessary. Ordinary autosaves leave `catalog.json` alone.
+
+Odviser prepares the report in a temporary file under `.odviser`. It compares the source inventory and content hashes in the background, checks the active project and settings again, and replaces `catalog.json` only after validation succeeds. Changed inputs trigger a refresh. On filesystems with incomplete change notifications the final comparison can briefly delay publication. If changes continue through three retries, Odviser reports a failure and keeps the previous report. Changes after the final check require another **Save**.
 
 If indexing is cancelled, the index is incomplete, or the export fails, Odviser reports the error and leaves the previous export intact. A failure while switching keeps the outgoing project open. Correct the problem, refresh the index if needed, and choose **Save** to retry.
 

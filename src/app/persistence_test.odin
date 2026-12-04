@@ -66,6 +66,7 @@ when ODIN_TEST {
                          !os.exists(e.metadata_dir(a.settings_root)) && !os.exists(e.metadata_dir(other)))
         if !fixture_writable(t,root,true) { return }
         save_workspace(a)
+        await_catalog_export(t,a)
         testing.expect(t,!a.dirty && persistence_notice(a)=="" && os.exists(e.join_path(e.metadata_dir(root),"catalog.json")))
         p,msg:=load_exploration_workspace(root)
         testing.expect(t,msg=="" && e.annotation(&p,entry.key).notes=="keep me")
@@ -120,6 +121,7 @@ when ODIN_TEST {
         testing.expect(t,strings.contains(a.status,"Could not save") && !os.exists(catalog_save_path(root)))
         if !fixture_writable(t,path,true,deny_read=true) { return }
         refresh_index(a); await_reindexed_memory(t,a); save_workspace(a)
+        await_catalog_export(t,a)
         testing.expect(t,!a.persistence.scope_unreadable && os.exists(catalog_save_path(root)))
     }
 

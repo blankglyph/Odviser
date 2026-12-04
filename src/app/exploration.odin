@@ -131,12 +131,16 @@ service_pending_catalog_save :: proc(a:^Editor,leaving:=false) -> string {
     if !ready && err=="" { return "" }
     // Consume once, including failures. A later Save explicitly retries;
     // an unwritable destination must not trigger a write on every frame.
+    discard_catalog_export(a)
     a.pending_catalog_root=""
+    a.catalog_retries=0
     if err!="" {
         set_status(a,"Could not save the source catalog. %s",err)
         return a.status
     }
-    a.status="Workspace and source catalog saved"
+    if a.persistence.document_failed || a.persistence.workspace_failed || a.dirty || a.persistence.workspace_dirty {
+        a.status="Source catalog saved. Workspace changes remain unsaved."
+    } else { a.status="Workspace and source catalog saved" }
     return ""
 }
 
@@ -147,10 +151,15 @@ try_catalog_export :: proc(a:^Editor,leaving:bool) -> (completed:bool,err:string
     if !a.explore_only || a.protected_project || root!=a.root {
         return false,"The requested workspace is no longer active."
     }
-    for attempt in 0..<2 {
+    for {
+        w:=a.catalog_export
+        if w!=nil && !thread.is_done(w.worker) {
+            if !leaving { return false,"" }
+            thread.join(w.worker)
+        }
         catalog:=a.catalog
         job:=a.index_job
-        stale:=false
+        stale_syntax:=false
         if job!=nil {
             if job.kind!=.Index || job.root!=root { return false,"The index belongs to a different workspace." }
             if e.is_stopping(job) { return false,"Indexing was cancelled." }
@@ -163,7 +172,7 @@ try_catalog_export :: proc(a:^Editor,leaving:bool) -> (completed:bool,err:string
             if e.job_done(job) {
                 if job.catalog.cancelled || e.is_stopping(job) { return false,"Indexing was cancelled." }
                 if job.exit_code!=0 { return false,fmt.aprintf("Indexing failed (exit code %d).",job.exit_code) }
-                stale=job.syntax.stale
+                stale_syntax=job.syntax.stale
             }
             catalog=&job.catalog
         }
@@ -171,18 +180,45 @@ try_catalog_export :: proc(a:^Editor,leaving:bool) -> (completed:bool,err:string
         if catalog.cancelled { return false,"Indexing was cancelled." }
         if catalog.root=="" || !same_path(catalog.root,root) { return false,"The catalog belongs to a different workspace." }
         if catalog.unreadable_source!="" { return false,fmt.aprintf("Indexing could not read %s.",catalog.unreadable_source) }
+        if w!=nil && w.catalog!=catalog { return false,"The catalog changed during export." }
+        if w!=nil && w.err!="" { return false,strings.clone(w.err) }
+        stale_syntax=stale_syntax || catalog.syntax_stale
+        rebuild:=stale_syntax || w!=nil && w.changed
+        // A focus or handoff scan may already know that this snapshot is
+        // obsolete. On leave a pending scan need not block our own check.
+        if a.scan_job!=nil {
+            if e.job_done(a.scan_job) { rebuild=rebuild || a.scan_job.changed_sources>0 }
+            else if !leaving { return false,"" }
+        }
+        // Without full notification coverage, a completed comparison may
+        // have waited in the event queue. Check again immediately before
+        // validating the current configuration and publishing.
+        if !rebuild && w!=nil && w.guard.incomplete {
+            changed,check_err:=catalog_source_check(catalog)
+            if check_err!="" { return false,strings.clone(check_err) }
+            rebuild=changed
+        }
         signature,config_err:=current_catalog_signature(a,catalog.root)
         if config_err!="" { return false,config_err }
-        if !stale && !catalog.syntax_stale && catalog.analysis_configuration==signature {
-            return true,save_exploration_catalog(root,catalog)
+        rebuild=rebuild || catalog.analysis_configuration!=signature
+        if !rebuild && w==nil {
+            start_catalog_export(a,catalog)
+            if !leaving { return false,"" }
+            continue
         }
-        // A changed scope on disk or stale syntax may precede the next UI
-        // refresh. Replace only a demonstrably obsolete snapshot.
-        if attempt!=0 { break }
-        refresh_index(a,ignore_cache=stale || catalog.syntax_stale)
+        if !rebuild && !e.guard_changed(&w.guard) {
+            if job!=nil && e.is_stopping(job) { return false,"Indexing was cancelled." }
+            return true,publish_catalog_export(root,w.tmp)
+        }
+        // Count across frames as well as synchronous close/switch attempts.
+        // Recheck a notification without re-encoding or reindexing unless
+        // content or settings actually changed.
+        if a.catalog_retries>=3 { return false,"Source or settings kept changing. Save again when changes finish." }
+        a.catalog_retries+=1
+        if rebuild { refresh_index(a,ignore_cache=stale_syntax) }
+        else { start_catalog_export(a,catalog) }
         if !leaving { return false,"" }
     }
-    return false,"The index no longer matches the project settings."
 }
 
 current_catalog_signature :: proc(a:^Editor,canonical_root:string,for_export:=true) -> (u64,string) {

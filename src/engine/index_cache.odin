@@ -381,7 +381,8 @@ save_index_cache :: proc(s:^Index_State,path:string,signature:u64) -> (error:str
 // normally reads no file contents. Before serving a persisted analysis in an
 // existing session, verify content even if both size and timestamp still match.
 count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Source,job:^Job=nil,
-                             verify_content:=false,imported_directories:[]string=nil,stop:^bool=nil,guard:^Source_Guard=nil) -> int {
+                             verify_content:=false,imported_directories:[]string=nil,stop:^bool=nil,guard:^Source_Guard=nil,
+                             unreadable:^string=nil) -> int {
     resolved:=resolved_config(root,config^); config:=&resolved
     known:=make(map[string]Catalog_Source,len(sources))
     c:=Catalog{root=canonical_path(root)}
@@ -398,9 +399,16 @@ count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Sourc
     }
     state:=Index_State{catalog=&c,config=config,job=job,guard=guard}
     packages:=discover_catalog_packages(&state)
+    if unreadable!=nil && c.unreadable_source!="" { unreadable^=c.unreadable_source; return 0 }
     for directory in imported_directories {
         if state.seen[directory] { continue }; state.seen[directory]=true
-        if pkg:=analysis_catalog_directory(&state,directory,nil); pkg.found { append(&packages,pkg) }
+        pkg:=analysis_catalog_directory(&state,directory,nil)
+        // Optional imports may legitimately be absent. A directory that
+        // exists but cannot be enumerated cannot certify a complete export.
+        if unreadable!=nil && pkg.read_failed {
+            if _,err:=os.stat(directory,context.temp_allocator); err!=.Not_Exist { unreadable^=directory; return 0 }
+        }
+        if pkg.found { append(&packages,pkg) }
     }
     for source in sources {
         known[source.path]=source
@@ -417,6 +425,9 @@ count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Sourc
             if verify_content || !found && config.exclusions.tests {
                 heap:=runtime.heap_allocator()
                 data,err:=os.read_entire_file(file.fullpath,heap)
+                if err!=nil && err!=.Not_Exist && unreadable!=nil {
+                    unreadable^=file.fullpath; delete(data,heap); return 0
+                }
                 differs:=found if err!=nil else !found || source.size!=i64(len(data)) || source.hash!=hash.fnv64a(data)
                 if !found && config.exclusions.tests && err==nil && source_has_test_tag(string(data)) { differs=false }
                 delete(data,heap)

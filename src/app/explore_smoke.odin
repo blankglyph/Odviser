@@ -30,6 +30,10 @@ exploration_smoke_input :: proc(a:^Editor,frame:int) {
     // Replay its injected position through the press/release sequence.
     smoke_mouse(smoke_pointer)
     offset:=frame-exploration_smoke_frame
+    if offset==3 && a.pending_catalog_root!="" {
+        exploration_smoke_frame+=1
+        return
+    }
     switch offset {
     case 2:
         smoke_expect(a.explore_only && a.root!="","Read-only exploration has a project folder")
@@ -37,7 +41,7 @@ exploration_smoke_input :: proc(a:^Editor,frame:int) {
         smoke_expect(len(a.view.nodes)==1 && len(a.view.links)==0 && a.view.nodes[0].name=="main","Default Visual Code view contains only main, without relationship neighbors")
         smoke_expect(a.catalog.file_count>0 && len(a.catalog.entries)>0,"External Odin sources indexed")
         main_menu_run(a,.Save)
-        smoke_expect(!a.dirty && os.exists(e.join_path(e.metadata_dir(a.root),"catalog.json")),"Save writes the layout and source catalog into the workspace")
+        smoke_expect(!a.dirty && a.pending_catalog_root==a.root,"Save writes the layout and queues the source catalog")
         exploration_capture(a,"procedure-root.png")
         for entry in a.catalog.entries {
             if entry.kind==.Procedure && entry.active && entry.body!=nil && entry.project_source && !entry.test_file {
@@ -46,6 +50,7 @@ exploration_smoke_input :: proc(a:^Editor,frame:int) {
         }
         smoke_expect(exploration_smoke_key!="","Found a source procedure for navigation")
     case 3:
+        smoke_expect(os.exists(e.join_path(e.metadata_dir(a.root),"catalog.json")),"Save publishes the source catalog into the workspace")
         switch_view_mode(a,.Relationships)
         open_overview(a,exploration_smoke_key)
         if !PROJECT_AUTHORING_ENABLED { smoke_hover_menu_command(a,.File,"Project mode: Read-only") }

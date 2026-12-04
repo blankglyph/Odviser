@@ -89,19 +89,30 @@ write_project_file :: proc(path:string,p:^Project) -> string {
 }
 // Publish only complete files, including when two editor instances save.
 write_metadata_file :: proc(path:string,data:[]u8,replace_existing:=true,require_new:=false) -> string {
-    if err:=validate_plain_path(path); err!="" { return err }
-    dir:=filepath.dir(path)
-    if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return fmt.aprintf("Cannot create %s: %v",dir,err) }
-    file,err:=os.create_temp_file(dir,".odviser-*.tmp"); if err!=nil { return fmt.aprintf("Cannot create a temporary file in %s: %v",dir,err) }
-    tmp:=strings.clone(os.name(file),context.temp_allocator)
-    written,write_err:=os.write(file,data)
-    os.close(file)
+    tmp,err:=stage_metadata_file(path,data,context.temp_allocator)
+    if err!="" { return err }
     defer os.remove(tmp)
-    if write_err!=nil || written!=len(data) { return fmt.aprintf("Cannot finish writing %s",path) }
     if !replace_existing || require_new {
         return publish_missing_metadata(tmp,path,require_new)
     } else if rename_err:=os.rename(tmp,path); rename_err!=nil { return fmt.aprintf("Cannot replace %s: %v",path,rename_err) }
     return ""
+}
+
+// Keep the temporary file beside the destination for atomic publication.
+// The caller owns it until it is renamed or removed.
+stage_metadata_file :: proc(path:string,data:[]u8,allocator:=context.allocator) -> (string,string) {
+    if err:=validate_plain_path(path); err!="" { return "",err }
+    dir:=filepath.dir(path)
+    if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return "",fmt.aprintf("Cannot create %s: %v",dir,err) }
+    file,err:=os.create_temp_file(dir,".odviser-*.tmp"); if err!=nil { return "",fmt.aprintf("Cannot create a temporary file in %s: %v",dir,err) }
+    tmp:=strings.clone(os.name(file),allocator)
+    written,write_err:=os.write(file,data)
+    close_err:=os.close(file)
+    if write_err!=nil || close_err!=nil || written!=len(data) {
+        os.remove(tmp)
+        return "",fmt.aprintf("Cannot finish writing %s",path)
+    }
+    return tmp,""
 }
 load_project :: proc(root:string) -> (p:Project,err:string) {
     return load_project_file(project_path(root))
