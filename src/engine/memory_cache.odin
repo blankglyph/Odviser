@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:hash/xxhash"
 import "core:mem"
 import "core:os"
+import "core:path/filepath"
 import "core:reflect"
 import "core:strings"
 import "core:sync"
@@ -16,9 +17,9 @@ MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
 MEMORY_CACHE_MAX_FILE :: 512 * mem.Megabyte
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
 
-memory_cache_path :: proc(workspace:string,include_tests:bool) -> string {
+memory_cache_path :: proc(root:string,include_tests:bool) -> string {
     name:="memory-tests.bin" if include_tests else "memory.bin"
-    return join_path(metadata_dir(workspace),"cache",name)
+    return join_path(project_cache_dir(root),name)
 }
 
 memory_cache_key :: proc(c:^Catalog,include_tests:bool) -> u64 {
@@ -330,6 +331,7 @@ save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     bytes:=w.writer.body[:]; body:=bytes[size_of(Memory_Cache_Header):]
     header:=Memory_Cache_Header{MEMORY_CACHE_MAGIC,MEMORY_CACHE_REVISION,key,u64(len(body)),xxhash.XXH64(body)}
     copy(bytes,mem.ptr_to_bytes(&header))
+    if ensure_cache_ignore(filepath.dir(path))!="" { return false }
     return write_metadata_file(path,bytes)==""
 }
 

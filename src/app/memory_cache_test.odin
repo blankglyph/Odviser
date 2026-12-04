@@ -9,8 +9,8 @@ import "core:time"
 import e "../engine"
 
 when ODIN_TEST {
-    memory_cache_test_workspace :: proc() -> string {
-        return e.temporary_project_path("test")
+    memory_cache_test_workspace :: proc(t:^testing.T) -> string {
+        return test_project_path(t)
     }
 
     await_reindexed_memory :: proc(t:^testing.T,a:^Editor) {
@@ -49,7 +49,7 @@ when ODIN_TEST {
     memory_cache_restores_caller_specific_findings_and_graph_witnesses :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        project:=memory_cache_test_workspace()
+        project:=memory_cache_test_workspace(t)
         copy_test_project("tests/fixtures/memory_call_fates",project)
         a:=path_test_editor(project,ready=false); defer path_test_close(a)
         a.local_root=e.absolute_path("."); a.explore_only=true
@@ -57,6 +57,10 @@ when ODIN_TEST {
         await_memory_review(a)
         if !testing.expect(t,v.ready && !v.cache_hit && len(v.overview.warnings)>0) { return }
         fresh:=memory_cache_test_rows(t,v)
+        cache_dir:=e.join_path(project,".odviser","cache")
+        ignore:=e.join_path(cache_dir,".gitignore")
+        testing.expect(t,os.exists(ignore) && os.exists(e.join_path(cache_dir,"memory.bin")))
+        testing.expect(t,!os.exists(e.join_path(cache_dir,"memory-tests.bin")))
         dismiss_cleanup_review(v); await_memory_review(a)
         if !testing.expect(t,v.ready && v.cache_hit) { return }
         testing.expect(t,memory_cache_test_rows(t,v)==fresh)
@@ -67,6 +71,7 @@ when ODIN_TEST {
 
         dismiss_cleanup_review(v); a.include_tests=true; await_memory_review(a)
         testing.expect(t,v.ready && !v.cache_hit)
+        testing.expect(t,os.exists(e.join_path(cache_dir,"memory-tests.bin")))
         dismiss_cleanup_review(v); a.include_tests=false; await_memory_review(a)
         testing.expect(t,v.ready && v.cache_hit)
 
@@ -79,13 +84,18 @@ when ODIN_TEST {
         testing.expect(t,v.ready && !v.cache_hit)
         dismiss_cleanup_review(v); await_memory_review(a)
         testing.expect(t,v.ready && v.cache_hit)
+        dismiss_cleanup_review(v)
+        if !testing.expect(t,os.remove_all(cache_dir)==nil) { return }
+        await_memory_review(a)
+        testing.expect(t,v.ready && !v.cache_hit && os.exists(ignore) && os.exists(path))
+        testing.expect(t,memory_cache_test_rows(t,v)==fresh)
     }
 
     @test
     memory_cache_reindexes_external_edits_and_invalidates_build_settings :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        root:=memory_cache_test_workspace(); source:=e.join_path(root,"source")
+        root:=memory_cache_test_workspace(t); source:=e.join_path(root,"source")
         testing.expect(t,os.make_directory_all(source)==nil)
         path:=e.join_path(source,"main.odin")
         project:=e.new_project()

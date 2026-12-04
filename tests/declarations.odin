@@ -31,7 +31,7 @@ declaration_execution_allocates_zeroed_storage_before_pointer_mutation :: proc(t
     testing.expect(t,e.connect_value(&p,g,declaration,0,before,0)=="","Declaration output can supply a value consumer after its execution")
     testing.expect(t,e.connect_value(&p,g,address,0,mutate,0)==""); testing.expect(t,e.connect_value(&p,g,read,0,after,0)=="")
     for pair in ([][2]e.Id{{entry,declaration},{declaration,before},{before,mutate},{mutate,after}}) { testing.expect(t,e.connect_exec(&p,g,pair[0],pair[1])=="") }
-    root:=test_root("declaration-zero-mutation")
+    root:=test_root(t,"declaration-zero-mutation")
     files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); found:=false
     for file in files { found=found || strings.contains(file.content,"value: i32") }; testing.expect(t,found,"Generation emits an explicit zeroed typed declaration")
     store_test_run(t,&p,root,"package main\nimport \"core:fmt\"\nmutate :: proc(value:^i32) { value^ = 42 }\nreport :: proc(value:i32) { fmt.printf(\"declaration-value: %d\\n\",value) }\n","declaration-value: 0\ndeclaration-value: 42")
@@ -49,7 +49,7 @@ declaration_accepts_ordered_function_result_stores :: proc(t:^testing.T) {
     for pair in ([][2]e.Id{{entry,declaration},{declaration,before},{before,produce},{produce,store},{store,after}}) { testing.expect(t,e.connect_exec(&p,g,pair[0],pair[1])=="") }
     testing.expect(t,e.execution_next(g,produce)==store && e.execution_next(g,store)==after,"The result write executes between its producer and the following consumer")
     testing.expect(t,store_test_input(g,store).kind==.Value && e.folded_store_owner(g,store)==produce,"The ordered write folds into its call card without losing its typed initializer")
-    root:=test_root("declaration-function-store"); store_test_run(t,&p,root,"package main\nimport \"core:fmt\"\nproduce :: proc() -> i32 { return 42 }\nreport :: proc(value:i32) { fmt.printf(\"declared-store: %d\\n\",value) }\n","declared-store: 0\ndeclared-store: 42")
+    root:=test_root(t,"declaration-function-store"); store_test_run(t,&p,root,"package main\nimport \"core:fmt\"\nproduce :: proc() -> i32 { return 42 }\nreport :: proc(value:i32) { fmt.printf(\"declared-store: %d\\n\",value) }\n","declared-store: 0\ndeclared-store: 42")
 }
 
 @test
@@ -63,14 +63,14 @@ declaration_values_and_addresses_require_execution_before_use :: proc(t:^testing
         if !direct { source=read_address_fixture_read(t,&p,g,"future","i32") }
         testing.expect(t,e.connect_value(&p,g,source,0,report,0)==""); testing.expect(t,e.connect_exec(&p,g,entry,report)=="")
         if late { testing.expect(t,e.connect_exec(&p,g,report,declaration)=="") }
-        _,d:=e.generate(&p,test_root("declaration-before-use")); testing.expect(t,len(d)>0,"Neither a Read nor the declaration value can make missing or later execution available")
+        _,d:=e.generate(&p,test_root(t,"declaration-before-use")); testing.expect(t,len(d)>0,"Neither a Read nor the declaration value can make missing or later execution available")
     } }
     p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     declaration:=declaration_test_node(t,&p,g,g.root_scope,"future","i32"); address:=read_address_fixture_read(t,&p,g,"future","i32")
     testing.expect(t,e.set_read_address(g,address,true)=="")
     mutate:=e.create_call(&p,g,g.root_scope,{},0,"mutate",[]e.Parameter{{name="value",type_name="^i32"}},nil)
     testing.expect(t,e.connect_value(&p,g,address,0,mutate,0)==""); testing.expect(t,e.connect_exec(&p,g,e.scope_by_id(g,g.root_scope).entry,mutate)==""); testing.expect(t,e.connect_exec(&p,g,mutate,declaration)=="")
-    _,d:=e.generate(&p,test_root("declaration-address-before-use")); testing.expect(t,len(d)>0,"Taking an address cannot expose storage before its declaration executes")
+    _,d:=e.generate(&p,test_root(t,"declaration-address-before-use")); testing.expect(t,len(d)>0,"Taking an address cannot expose storage before its declaration executes")
 }
 
 @test
@@ -92,7 +92,7 @@ declaration_scoped_shadowing_and_loop_reinitialization_compile :: proc(t:^testin
     after:=e.create_call(&p,g,g.root_scope,{},0,"report",[]e.Parameter{{name="value",type_name="i32"}},nil); outer_read:=read_address_fixture_read(t,&p,g,"value","i32"); testing.expect(t,e.connect_value(&p,g,outer_read,0,after,0)=="")
     for pair in ([][2]e.Id{{entry,outer},{outer,mutation},{mutation,branch},{branch,loop},{loop,after}}) { testing.expect(t,e.connect_exec(&p,g,pair[0],pair[1])=="") }
     testing.expect(t,e.connect_value(&p,g,inner,0,after,0)!="","A branch declaration cannot leak into its parent scope")
-    root:=test_root("declaration-scopes-loop"); store_test_run(t,&p,root,"package main\nimport \"core:fmt\"\nmutate :: proc(value:^i32) { value^ = 42 }\nreport :: proc(value:i32) { fmt.printf(\"scoped-declaration: %d\\n\",value) }\n","scoped-declaration: 0\nscoped-declaration: 0\nscoped-declaration: 0\nscoped-declaration: 42")
+    root:=test_root(t,"declaration-scopes-loop"); store_test_run(t,&p,root,"package main\nimport \"core:fmt\"\nmutate :: proc(value:^i32) { value^ = 42 }\nreport :: proc(value:i32) { fmt.printf(\"scoped-declaration: %d\\n\",value) }\n","scoped-declaration: 0\nscoped-declaration: 0\nscoped-declaration: 0\nscoped-declaration: 42")
 }
 
 @test
@@ -122,9 +122,9 @@ declaration_raw_type_drafts_roundtrip_history_duplicates_and_readonly_protection
     for invalid in ([]string{"","bad type","i32; other: i32","i32 = 42"}) {
         testing.expect(t,e.record_declaration_type(g,declaration,invalid)!="" && e.declaration_type_error(e.node_by_id(g,declaration))!="","Invalid type drafts receive actionable validation")
         testing.expect(t,e.node_by_id(g,declaration).type_name==invalid,"The type field retains exactly what the user typed")
-        _,d:=e.generate(&p,test_root("declaration-type-draft")); testing.expect(t,len(d)>0,"An invalid declaration type blocks generation even when its node is disconnected")
+        _,d:=e.generate(&p,test_root(t,"declaration-type-draft")); testing.expect(t,len(d)>0,"An invalid declaration type blocks generation even when its node is disconnected")
     }
-    root:=test_root("declaration-draft-history"); testing.expect(t,e.save_project(root,&p)==""); loaded,err:=e.load_project(root); testing.expect(t,err==""); testing.expect(t,e.node_by_id(e.graph_by_id(&loaded,gid),declaration).type_name=="i32 = 42","Save/reopen preserves unfinished declaration type text")
+    root:=test_root(t,"declaration-draft-history"); testing.expect(t,e.save_project(root,&p)==""); loaded,err:=e.load_project(root); testing.expect(t,err==""); testing.expect(t,e.node_by_id(e.graph_by_id(&loaded,gid),declaration).type_name=="i32 = 42","Save/reopen preserves unfinished declaration type text")
     testing.expect(t,e.undo(&history,&p)); g=e.graph_by_id(&p,gid); testing.expect(t,e.node_by_id(g,declaration).type_name=="i32" && e.node_by_id(g,read).outputs[0].type_name=="^i32","Undo restores declaration and bound pointer type together")
     testing.expect(t,e.redo(&history,&p)); g=e.graph_by_id(&p,gid); testing.expect(t,e.node_by_id(g,declaration).type_name=="i32 = 42","Redo restores the raw invalid draft")
     testing.expect(t,e.record_declaration_type(g,declaration,"[3]i32")==""); testing.expect(t,e.node_by_id(g,read).type_name=="[3]i32" && e.node_by_id(g,read).outputs[0].type_name=="^[3]i32","A complete aggregate type is accepted and derives its pointer type")

@@ -47,7 +47,7 @@ set_relationship_filters :: proc(a:^Editor,filters:e.Relationship_Filter) {
 
 capture_editor :: proc(a:^Editor,path:string) -> bool {
     destination:=e.absolute_path(path)
-    if err:=validate_diagnostic_output(a.local_root,destination,a.root if a.explore_only else ""); err!="" { a.status=err; return false }
+    if err:=validate_diagnostic_output(destination,a.root if a.explore_only else ""); err!="" { a.status=err; return false }
     if err:=os.make_directory_all(filepath.dir(destination)); err!=nil && err!=.Exist { a.status="Cannot create the screenshot directory."; return false }
     if !gfx.screenshot(destination) { a.status="Could not save screenshot."; return false }
     return true
@@ -125,7 +125,7 @@ Exploration_Declaration :: struct {
 }
 Exploration_Report :: struct {
     format_version:int,
-    source_root,workspace_root,analysis:string,
+    source_root,analysis:string,
     file_count:int,
     declarations:[dynamic]Exploration_Declaration,
     relationships:[dynamic]e.Relation,
@@ -160,7 +160,7 @@ save_exploration_catalog :: proc(a:^Editor) -> string {
     allocator:=context.allocator
     context.allocator=mem.dynamic_arena_allocator(&arena)
     report:=Exploration_Report{
-        format_version=1,source_root=a.root,workspace_root=destination,
+        format_version=1,source_root=a.root,
         analysis="Static Odin AST relationships. Calls, type uses, global/constant references and imports are conservative; unresolved/conditional connections are flagged. This is not runtime data flow. Non-Odin service and native worker implementations are outside this catalog.",
         file_count=a.catalog.file_count,relationships=a.catalog.relations,diagnostics=a.catalog.diagnostics,
     }

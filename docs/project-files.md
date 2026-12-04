@@ -15,7 +15,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
-| Explored project | `.odviser/project.json`, `.odviser/catalog.json` | **Save** records arrangements, notes, and the source catalog. Exploration uses `.odviser/layout.json` when an authored project already owns `project.json`. |
+| Explored project | `.odviser/project.json`, `.odviser/catalog.json` | **Save** records arrangements, notes, and the source catalog. Exploration uses `.odviser/layout.json` when `project.json` holds anything other than exploration metadata, such as an authored project or a file from an older version, and leaves that file untouched. |
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
 | Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
@@ -24,11 +24,35 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
 | OS user settings folder for Odviser | `recent-projects.json` | The ten most recently opened project paths. The newest entry is the default at launch. |
 
+## Moving or copying a workspace
+
+Save the workspace before copying the project, and include its `.odviser` folder. Version 2 of both workspace files stores project-local source bookmarks relative to the opened folder. Active tabs, unopened tabs, and saved navigation resolve those bookmarks against the new location. A missing local file stays unavailable even if the original project still exists.
+
+Version 1 workspaces have absolute filenames and no saved project root. Odviser can reuse paths inside the opened project and external source files present in its current index. Other old source paths are skipped. To make an older workspace portable, open and save it in its original location before copying it.
+
+## Resetting the caches
+
+Close Odviser and delete only **`.odviser/cache/` inside the affected project**. Keep the rest of `.odviser` to preserve notes, layouts, workspace state, exclusions, reviews, reports, and imported observations. No cache migration is required. Either cache writer can create the directory and its local `.gitignore`.
+
+- **Source index** rebuilds on open or refresh. Odviser checks source contents even when timestamps match. It rechecks references when definitions change. A different project root, parser, cache format, or indexing configuration can require a full rebuild. The `--index` command can read the cache but never saves it.
+- **Memory Overview** rebuilds during background preload or when requested if preload is off. It verifies the source and checks the snapshot against the catalog, build settings, and test mode. Missing or invalid snapshots trigger fresh analysis. The two test modes have separate files.
+- **Session data** such as parsed syntax trees, canvas lookups, and the Explorer tree stays in RAM. Switching projects retires the previous project's analysis jobs. The saved `catalog.json` is an export for inspection. Odviser does not use it to rebuild the index.
+
+Both disk caches save automatically, independently of **Save**. A failed cache write leaves the analysis usable in memory. The editor reports index write failures in the status line. Memory snapshot writes are best effort. Neither writer redirects data to a shared cache.
+
+## App-wide settings
+
+The user settings folder is `%LOCALAPPDATA%\Odviser` on Windows, `$XDG_CONFIG_HOME/Odviser` (default `~/.config/Odviser`) on Linux, and `~/Library/Application Support/Odviser` on macOS. Odviser remembers a project when it opens, saves window placement on exit, and saves the two Memory preferences when changed. Startup tries recent folders in order, then falls back to the bundled demo or the application folder. There is no app-wide analysis cache.
+
+## Project format
+
 The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Bundled demo walkthrough](README.md#follow-a-program-through-the-code) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
 
 ## Which action writes which file?
 
 In the current build, **Save** records notes, layouts, and browsing state. The authoring behavior below is documented for development reference.
+
+If indexing is in progress, **Save** writes the layout and workspace immediately and queues the catalog export until the catalog is available. Wait for the saved confirmation before closing or switching if you need that export. On close or switch, Odviser saves dirty project state and the current workspace, skipping an empty tab set or a workspace still being restored. A save error blocks switching. On exit the editor prints the error. Metadata files are written to temporary files beside their destinations and replaced individually, so a later failure can leave earlier files saved.
 
 - **Save** records the current project, including incomplete graph edits. This lets you close a project with an invalid draft and come back to fix it. **Generate** validates the authored graphs, writes source and line maps, and saves the updated project. [Editor commands](../src/app/main.odin) · [Generated output](../src/engine/generate.odin)
 - **Create procedure** on an Explorer file creates a graph, associates it with that file, and gives it an initial Return. For a procedure with results, the editor also creates declarations to supply zero values. The creation dialog generates that destination immediately. Later Generate actions replace its managed section while preserving its handwritten prefix and suffix. [Explorer procedure creation](../src/app/explorer_authoring.odin) · [Marked sections and source preservation tests](../tests/source_authoring.odin)

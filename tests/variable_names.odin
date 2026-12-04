@@ -18,7 +18,7 @@ variable_test_read :: proc(p:^e.Project,g:^e.Graph,scope:e.Id,name:string) -> e.
 @test
 variable_store_rename_preserves_execution_bindings_and_shadowed_locals :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("variable-rename"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
+    root:=test_root(t,"variable-rename"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     entry:=e.scope_by_id(g,g.root_scope).entry
     outer:=e.create_node(&p,g,.Variable,g.root_scope,{}); e.node_by_id(g,outer).name="value"; variable_test_default(t,g,outer,"10")
     outer_read:=variable_test_read(&p,g,g.root_scope,"value"); unused_outer:=variable_test_read(&p,g,g.root_scope,"value")
@@ -49,7 +49,7 @@ variable_store_rename_preserves_execution_bindings_and_shadowed_locals :: proc(t
 @test
 variable_name_drafts_validate_unused_nodes_and_roundtrip_with_history :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("variable-draft"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
+    root:=test_root(t,"variable-draft"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     store:=e.create_node(&p,g,.Variable,g.root_scope,{}); read:=variable_test_read(&p,g,g.root_scope,"value")
     history:e.History; e.checkpoint(&history,&p)
     for invalid in ([]string{"","_","bad name","proc","matrix","typeid","or_else","bit_field"}) {
@@ -89,7 +89,7 @@ variable_use_selection_and_duplicate_binding_identity_are_independent :: proc(t:
 @test
 variable_store_name_collision_draft_preserves_explicit_reference_identity :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("variable-collision"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); entry:=e.scope_by_id(g,g.root_scope).entry
+    root:=test_root(t,"variable-collision"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); entry:=e.scope_by_id(g,g.root_scope).entry
     first:=e.create_node(&p,g,.Variable,g.root_scope,{}); e.node_by_id(g,first).name="first"; variable_test_default(t,g,first,"1")
     second:=e.create_node(&p,g,.Variable,g.root_scope,{}); e.node_by_id(g,second).name="second"; variable_test_default(t,g,second,"2")
     first_read:=variable_test_read(&p,g,g.root_scope,"first"); second_read:=variable_test_read(&p,g,g.root_scope,"second")
@@ -124,7 +124,7 @@ variable_store_rename_respects_before_definition_and_rewired_shadow_ambiguity ::
     testing.expect(t,e.record_variable_name(g,store,"later_value")=="")
     testing.expect(t,e.node_by_id(g,early_read).name=="future" && e.node_by_id(g,early_read).callee_id==0,"A Read executed before a declaration does not bind to that later Store")
     testing.expect(t,e.node_by_id(g,later_read).name=="later_value" && e.node_by_id(g,later_read).callee_id==store,"A Read after the declaration follows the Store rename")
-    _,d:=e.generate(&p,test_root("variable-before-definition")); testing.expect(t,len(d)>0,"The unresolved early Read remains a generation error")
+    _,d:=e.generate(&p,test_root(t,"variable-before-definition")); testing.expect(t,len(d)>0,"The unresolved early Read remains a generation error")
 
     shadow_gid:=e.create_graph(&p,"shadow",".","shadow"); g=e.graph_by_id(&p,shadow_gid); entry=e.scope_by_id(g,g.root_scope).entry
     outer:=e.create_node(&p,g,.Variable,g.root_scope,{}); e.node_by_id(g,outer).name="value"; variable_test_default(t,g,outer,"1")

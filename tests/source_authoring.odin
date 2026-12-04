@@ -11,7 +11,7 @@ import e "../src/engine"
 source_containers_and_empty_catalog :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    local:=e.absolute_path("."); root:=test_root("source-containers"); p:=e.new_project()
+    local:=e.absolute_path("."); root:=test_root(t,"source-containers"); p:=e.new_project()
     c:=e.build_catalog(root,&p.config)
     testing.expect(t,len(c.entries)==0 && len(c.directories)==1 && c.directories[0]==e.canonical_path(root))
     folder,err:=e.create_source_container(root,root,"empty café","",.Directory,&p)
@@ -49,7 +49,7 @@ source_containers_and_empty_catalog :: proc(t:^testing.T) {
 file_procedures_preserve_source_and_conflicts :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    local:=e.absolute_path("."); root:=test_root("file-procedures"); p:=e.new_project(); path:=e.join_path(root,"main.odin")
+    local:=e.absolute_path("."); root:=test_root(t,"file-procedures"); p:=e.new_project(); path:=e.join_path(root,"main.odin")
     original:="package main\r\n\r\nimport \"core:fmt\"\r\n\r\n// Keep this spelling.\r\nExisting :: struct { value: i32 }\r\n"
     testing.expect(t,os.write_entire_file(path,original)==nil)
     id:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,id); g.source_file="main.odin"
@@ -79,7 +79,7 @@ file_procedures_preserve_source_and_conflicts :: proc(t:^testing.T) {
 procedures_generate_into_separate_selected_files :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("procedure-files"); p:=e.new_project()
+    root:=test_root(t,"procedure-files"); p:=e.new_project()
     for target,index in ([]string{"first.odin","second.odin"}) {
         path:=e.join_path(root,target); testing.expect(t,os.write_entire_file(path,"package main\n")==nil)
         name:="first"; if index==1 { name="second" }

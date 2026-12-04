@@ -28,18 +28,12 @@ odviser_settings_directory :: proc() -> string {
     return e.join_path(directory,"Odviser")
 }
 
-validate_project_open :: proc(local,root:string) -> string {
+validate_project_open :: proc(root:string) -> string {
     if !os.is_directory(root) { return fmt.aprintf("Folder not found: %s",root) }
-    if local!="" && e.path_is_within(e.join_path(local,"build"),root) {
-        return "Open the source project outside Odviser's build directory."
-    }
     return e.validate_project_metadata(root)
 }
 
-validate_diagnostic_output :: proc(local,path,read_only_source:string) -> string {
-    if local!="" && e.path_is_within(e.join_path(local,"build"),path) {
-        return "Choose an output path outside Odviser's build directory."
-    }
+validate_diagnostic_output :: proc(path,read_only_source:string) -> string {
     if read_only_source!="" && e.path_is_within(read_only_source,path) && !e.path_is_within(e.metadata_dir(read_only_source),path) {
         return "Save diagnostics inside the project’s .odviser folder or outside the source project."
     }
@@ -55,9 +49,6 @@ load_exploration_workspace :: proc(root:string,initial:^e.Project=nil) -> (p:e.P
         p=initial^ if initial!=nil else e.new_project()
         err=""
     }
-    if p.exploration_source!="" && p.exploration_source!="." && !same_path(e.resolve_path(root,p.exploration_source),root) {
-        return p,"The exploration metadata belongs to a different source project."
-    }
     if initial!=nil {
         // Use the current authored definitions even if layouts were saved
         // against an older version of the project.
@@ -71,7 +62,7 @@ load_exploration_workspace :: proc(root:string,initial:^e.Project=nil) -> (p:e.P
 validate_screenshot :: proc(a:^Editor) -> string {
     if a.screenshot=="" { return "" }
     path:=e.absolute_path(a.screenshot)
-    if err:=validate_diagnostic_output(a.local_root,path,a.root if a.explore_only else ""); err!="" { return err }
+    if err:=validate_diagnostic_output(path,a.root if a.explore_only else ""); err!="" { return err }
     a.screenshot=strings.clone(path)
     if err:=os.make_directory_all(filepath.dir(path)); err!=nil && !os.is_directory(filepath.dir(path)) { return fmt.aprintf("Cannot create screenshot directory: %v",err) }
     return ""
@@ -85,12 +76,12 @@ load_editor_project :: proc(root:string,exploring:^bool) -> (p:e.Project,err:str
         return load_exploration_workspace(root,initial)
     }
     if err!="" && !os.exists(e.project_path(root)) { return e.new_project(),"" }
-    if err=="" { p.exploration_source=""; p.exploration_source_version=0 }
+    if err=="" { p.exploration_source="" }
     return
 }
 
 prepare_editor_project :: proc(a:^Editor) -> string {
-    if err:=validate_project_open(a.local_root,a.root); err!="" { return err }
+    if err:=validate_project_open(a.root); err!="" { return err }
     p,err:=load_editor_project(a.root,&a.explore_only)
     if a.explore_only {
         if err!="" { return err }

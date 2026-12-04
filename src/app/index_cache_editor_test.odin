@@ -15,7 +15,7 @@ when ODIN_TEST {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
         a:=new(Editor); a.local_root=e.absolute_path(".")
-        a.root=e.join_path(a.local_root,"build","index-cache-editor-tests",fmt.aprintf("syntax-%d-%d",os.get_pid(),time.now()._nsec))
+        a.root=test_project_path(t)
         a.project=e.new_project(); a.project.config.odin_root=""
         testing.expect(t,os.make_directory_all(a.root)==nil)
         caller:=e.join_path(a.root,"caller.odin"); callee:=e.join_path(a.root,"api.odin"); other:=e.join_path(a.root,"other.odin")
@@ -91,7 +91,7 @@ when ODIN_TEST {
     editor_installs_cached_catalog_and_attaches_syntax :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        root:=e.temporary_project_path("test")
+        root:=test_project_path(t)
         if !testing.expect(t,os.make_directory_all(root)==nil) { return }
         for i in 0..<12 {
             text:=fmt.tprintf("package fixture\nf_%02d :: proc() -> int {{ return %d }}\n",i,i)

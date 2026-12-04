@@ -50,7 +50,7 @@ cache_test_write :: proc(t:^testing.T,root,name,text:string) {
 catalog_discovers_bundled_sdk_packages_on_request :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("bundled-sdk"); sdk:=e.join_path(root,"tools","compiler")
+    root:=test_root(t,"bundled-sdk"); sdk:=e.join_path(root,"tools","compiler")
     cache_test_write(t,root,"app.odin","package app\nimport dep \"tools/compiler/core/dep\"\n")
     cache_test_write(t,e.join_path(sdk,"base","runtime"),"core.odin","package runtime\n")
     cache_test_write(t,e.join_path(sdk,"core","dep"),"dep.odin","package dep\n")
@@ -88,7 +88,7 @@ relation_unresolved :: proc(c:^e.Catalog,from_key,to_key:string,kind:e.Relation_
 @test
 index_cache_follows_edits_additions_deletions_and_dependent_files :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=test_root("index-cache"); root:=e.join_path(base,"source"); cache:=e.index_cache_path(e.join_path(base,"workspace"))
+    base:=test_root(t,"index-cache"); root:=e.join_path(base,"source"); cache:=e.index_cache_path(e.join_path(base,"workspace"))
     // app/main.odin never changes; its references depend on what lib declares.
     _=os.make_directory_all(e.join_path(root,"app"))
     cache_test_write(t,root,"app/main.odin",`package app
@@ -180,7 +180,7 @@ local :: proc() { lib.helper() }
 @test
 index_job_publishes_cached_catalog_before_syntax :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=test_root("index-cache-job"); root:=e.join_path(base,"source"); cache:=e.index_cache_path(e.join_path(base,"workspace"))
+    base:=test_root(t,"index-cache-job"); root:=e.join_path(base,"source"); cache:=e.index_cache_path(e.join_path(base,"workspace"))
     _=os.make_directory_all(e.join_path(root,"app"))
     for i in 0..<12 { cache_test_write(t,root,fmt.aprintf("app/file_%02d.odin",i),fmt.aprintf("package app\nf_%02d :: proc() -> int {{ return %d }}\nT_%02d :: struct {{ v: int }}\n",i,i,i)) }
     config:=e.Config{}
@@ -206,7 +206,7 @@ index_job_publishes_cached_catalog_before_syntax :: proc(t:^testing.T) {
 @test
 index_cache_recovers_one_damaged_block_and_reports_save_failures :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=test_root("index-cache-block"); root:=e.join_path(base,"src")
+    base:=test_root(t,"index-cache-block"); root:=e.join_path(base,"src")
     cache:=e.index_cache_path(base); config:=e.Config{}
     cache_test_write(t,root,"a.odin","package fixture\na :: proc() {}\n")
     cache_test_write(t,root,"b.odin","package fixture\nb :: proc() { a() }\n")
@@ -232,7 +232,7 @@ index_cache_recovers_one_damaged_block_and_reports_save_failures :: proc(t:^test
 @test
 focus_scan_counts_sources_once_across_overlapping_roots_and_imports :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=test_root("index-source-scan"); root:=e.join_path(base,"src"); dep:=e.join_path(base,"dep")
+    base:=test_root(t,"index-source-scan"); root:=e.join_path(base,"src"); dep:=e.join_path(base,"dep")
     cache_test_write(t,root,"main.odin","package fixture\nimport \"../dep\"\n")
     cache_test_write(t,root,"lib/extra.odin","package extra\n")
     cache_test_write(t,dep,"dep.odin","package dep\n")
@@ -251,7 +251,7 @@ focus_scan_counts_sources_once_across_overlapping_roots_and_imports :: proc(t:^t
 @test
 small_saves_preserve_base_and_unaffected_records :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=test_root("incremental-index"); root:=e.join_path(base,"src"); cache:=e.index_cache_path(base)
+    base:=test_root(t,"incremental-index"); root:=e.join_path(base,"src"); cache:=e.index_cache_path(base)
     cfg:=e.Config{}
     cache_test_write(t,root,"a.odin","package fixture\nfirst :: proc() { later() }\n")
     cache_test_write(t,root,"b.odin","package fixture\nsecond :: proc() {}\n")
@@ -305,7 +305,7 @@ small_saves_preserve_base_and_unaffected_records :: proc(t:^testing.T) {
 @test
 failed_incremental_save_can_retry_without_replacing_base :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    fixture:=test_root("incremental-save-retry"); root:=e.join_path(fixture,"src"); cache:=e.index_cache_path(fixture)
+    fixture:=test_root(t,"incremental-save-retry"); root:=e.join_path(fixture,"src"); cache:=e.index_cache_path(fixture)
     config:=e.Config{}
     cache_test_write(t,root,"a.odin","package fixture\na :: 1\n")
     _=e.build_catalog(root,&config,cache_path=cache)

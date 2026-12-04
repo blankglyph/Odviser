@@ -4,10 +4,116 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import e "../engine"
 import gfx "../desktop"
 import ui "../ui"
+
+@test
+workspace_copy_and_move_use_the_opened_project :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    home:=test_project_path(t)
+    original:=e.join_path(home,"original")
+    copy:=e.join_path(home,"original-copy")
+    moved:=e.join_path(home,"moved")
+    for root in ([]string{original,copy}) {
+        if !testing.expect(t,os.make_directory_all(e.metadata_dir(root))==nil) { return }
+        marker:="ORIGINAL" if root==original else "COPY"
+        for name in ([]string{"first","second"}) {
+            text:=fmt.tprintf("package sample\n%s :: proc() {} // %s\n",name,marker)
+            if !testing.expect(t,os.write_entire_file(e.join_path(root,e.cat(name,".odin")),text)==nil) { return }
+        }
+    }
+    init :: proc(root:string,explore:bool)->^Editor {
+        a:=path_test_editor(root,ready=false)
+        a.tabs.items[0].map_kind=.None; a.explore_only=explore
+        a.view_mode=.Source; a.selection=make(map[e.Id]bool)
+        mem.dynamic_arena_init(&a.session_arena)
+        return a
+    }
+    done :: proc(a:^Editor) {
+        path_test_close(a); release_source_state(a); destroy_source_outline(&a.source_outline)
+        clear_catalog_tree_expansion(&a.catalog_expanded)
+        mem.dynamic_arena_destroy(&a.session_arena)
+    }
+    for explore in ([2]bool{true,false}) {
+        a:=init(original,explore); defer done(a)
+        first:=e.unique_active_catalog_entry(a.catalog,e.cat(a.catalog.root,"::first"))
+        if !testing.expect(t,first!=nil) { return }
+        select_catalog_container(a,.File,first.source.file,first)
+        bookmark:=Nav_Location{kind=.Body,body_entry_key=first.key,body_source=first.source}
+        bookmark.call_query.origin=declaration_view_selection(first)
+        append(&a.navigation,bookmark)
+        a.mode_views[0].navigation=a.navigation
+        a.mode_views[0].source_identity.file=first.source.file
+        new_editor_tab(a)
+        open_source(a,{file=e.join_path(original,"second.odin"),line=1})
+        set_catalog_tree_expansion(&a.catalog_expanded,catalog_tree_path_key(.Directory,original),true)
+        if !testing.expect_value(t,save_editor_workspace(a),"") { return }
+        testing.expect(t,a.tabs.items[0].content.navigation[0].body_source.file==first.source.file)
+        b:=init(copy,explore); defer done(b)
+        if !testing.expect(t,os.copy_file(editor_workspace_path(b),editor_workspace_path(a))==nil) { return }
+        load_editor_workspace(b)
+        if !testing.expect(t,restore_editor_workspace(b) && len(b.tabs.items)==2) { return }
+        testing.expect(t,strings.contains(b.source_text,"COPY") && same_path(b.source_location.file,e.join_path(copy,"second.odin")))
+        testing.expect(t,b.catalog_expanded.states[catalog_tree_path_key(.Directory,copy)])
+        // Saving again must preserve the unvisited tab without changing it in memory.
+        if !testing.expect_value(t,save_editor_workspace(b),"") { return }
+        switch_editor_tab(b,0)
+        local:=e.unique_active_catalog_entry(b.catalog,e.cat(b.catalog.root,"::first"))
+        if !testing.expect(t,local!=nil && len(b.navigation)==1 && len(b.mode_views[0].navigation)==1) { return }
+        testing.expect(t,strings.contains(b.source_text,"COPY") && b.navigation[0].body_source==local.source)
+        testing.expect(t,b.navigation[0].body_entry_key==local.key && b.mode_views[0].source_identity.file==local.source.file)
+        testing.expect(t,b.mode_views[0].navigation[0].call_query.origin.entry_key==local.key)
+    }
+    if !testing.expect(t,os.rename(original,moved)==nil) { return }
+    c:=init(moved,true); defer done(c)
+    load_editor_workspace(c)
+    if !testing.expect(t,restore_editor_workspace(c)) { return }
+    testing.expect(t,strings.contains(c.source_text,"ORIGINAL") && same_path(c.source_location.file,e.join_path(moved,"second.odin")))
+}
+
+@test
+workspace_rejects_stale_source_paths :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    home:=test_project_path(t)
+    root:=e.join_path(home,"project")
+    original:=e.join_path(home,"project-original")
+    for dir in ([]string{root,original}) {
+        if !testing.expect(t,os.make_directory_all(dir)==nil) { return }
+    }
+    old:=e.join_path(original,"main.odin")
+    if !testing.expect(t,os.write_entire_file(old,"package sample\nOriginal :: 1\n")==nil) { return }
+    a:=path_test_editor(root,ready=false); defer path_test_close(a)
+    mem.dynamic_arena_init(&a.session_arena)
+    defer { release_source_state(a); destroy_source_outline(&a.source_outline); mem.dynamic_arena_destroy(&a.session_arena) }
+    tabs:=[2]Workspace_Tab_State{
+        {mode=.Source,source_file=old,source_whole_file=true,source_location={file=old},
+         selection={kind=.Container,container_kind=.File,path=old,entry_source={file=old}}},
+        {mode=.Source,source_file="../project-original/main.odin",source_whole_file=true},
+    }
+    legacy:=Workspace_State{version=1,tabs=tabs[:]}
+    data,err:=json.marshal(legacy)
+    if !testing.expect(t,err==nil && e.write_metadata_file(editor_workspace_path(a),data)=="") { return }
+    load_editor_workspace(a)
+    if !testing.expect(t,restore_editor_workspace(a)) { return }
+    testing.expect(t,a.source_text=="" && a.source_location.file=="" && a.source_view_selection.path=="" &&
+                     a.source_view_selection.entry_source.file=="")
+    switch_editor_tab(a,1)
+    testing.expect(t,a.source_text=="" && !a.source_view_content.available)
+
+    // A real dependency may still be opened outside the project. A missing
+    // local file must never fall back to that dependency's same-named file.
+    catalog:=e.Catalog{}
+    append(&catalog.sources,e.Catalog_Source{path=old})
+    paths:=Workspace_Paths{root=root,catalog=&catalog}
+    testing.expect_value(t,workspace_file(&paths,old),old)
+    testing.expect_value(t,workspace_file(&paths,"./main.odin"),e.join_path(root,"main.odin"))
+    testing.expect_value(t,workspace_file(&paths,e.join_path(root,"legacy.odin")),e.join_path(root,"legacy.odin"))
+}
 
 @test
 workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
@@ -16,7 +122,7 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
 
-    home:=e.temporary_project_path("test")
+    home:=test_project_path(t)
     root:=e.join_path(home,"project")
     if !testing.expect(t,os.make_directory_all(root)==nil) { return }
     file:=e.join_path(root,"main.odin")
@@ -184,7 +290,7 @@ workspace_reopens_arena_resets_with_selected_site :: proc(t:^testing.T) {
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     home:=odviser_home()
-    root:=e.temporary_project_path("test")
+    root:=test_project_path(t)
     source:=e.join_path(root,"source")
     if !testing.expect(t,os.make_directory_all(source)==nil) { return }
     fixture :: `package fixture
@@ -228,7 +334,7 @@ run :: proc() {
 @test
 window_placement_save_and_load :: proc(t:^testing.T) {
     context.allocator=context.temp_allocator
-    home:=e.temporary_project_path("test")
+    home:=test_project_path(t)
     testing.expect(t,load_window_placement(home)==nil)
     for maximized in ([2]bool{true,false}) {
         expected:=gfx.Window_Placement{width=1000,height=720,maximized=maximized}

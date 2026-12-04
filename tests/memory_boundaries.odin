@@ -15,7 +15,7 @@ dependency_flow_across_project_roots_and_caches :: proc(t:^testing.T) {
     tree:=e.absolute_path("tests/fixtures/memory_dependency_flow")
     for narrow in ([2]bool{false,true}) {
         root:=e.join_path(tree,"project") if narrow else tree
-        output:=test_root("dependency-flow"); cache:=e.index_cache_path(output)
+        output:=test_root(t,"dependency-flow"); cache:=e.index_cache_path(output)
         config:=e.Config{}
         cold:=e.build_catalog(root,&config,cache_path=cache)
         warm:e.Catalog; syntax:e.Catalog_Syntax
@@ -104,7 +104,7 @@ foreign_contracts_follow_linked_symbols_and_abi_after_cache_restore :: proc(t:^t
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     root:=e.absolute_path("tests/fixtures/foreign_contracts")
-    cache:=e.index_cache_path(test_root("foreign-abi"))
+    cache:=e.index_cache_path(test_root(t,"foreign-abi"))
     config:=e.Config{odin_root=ODIN_ROOT}
     cold:=e.build_catalog(root,&config,cache_path=cache)
     warm:e.Catalog; syntax:e.Catalog_Syntax

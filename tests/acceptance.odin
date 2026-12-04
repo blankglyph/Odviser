@@ -1,5 +1,7 @@
 package acceptance
 
+import "base:runtime"
+import "core:log"
 import "core:testing"
 import "core:os"
 import "core:fmt"
@@ -11,7 +13,29 @@ import "core:hash"
 import "core:mem"
 import e "../src/engine"
 
-test_root :: proc(name:string) -> string { path:=e.temporary_project_path(name); _=os.make_directory_all(path); return path }
+Temporary_Test_Project :: struct { t:^testing.T, path:string }
+// Disposable projects are removed when the test passes and kept when it fails.
+test_root :: proc(t:^testing.T,name:string) -> string {
+    path:=e.temporary_project_path(name); _=os.make_directory_all(path)
+    heap:=runtime.heap_allocator()
+    project:=new(Temporary_Test_Project,heap)
+    project^={t,strings.clone(path,heap)}
+    // The runner reads its cleanup list after the test returns, so the list
+    // cannot live in an arena the test destroys first.
+    context.allocator=heap
+    testing.cleanup(t,proc(data:rawptr) {
+        project:=(^Temporary_Test_Project)(data)
+        if testing.failed(project.t) { log.warnf("Kept the failed test's project: %s",project.path) }
+        else {
+            // The test's own allocators may already be released at this point.
+            context=runtime.default_context()
+            _=os.remove_all(project.path)
+        }
+        heap:=runtime.heap_allocator()
+        delete(project.path,heap); free(project,heap)
+    },project)
+    return path
+}
 wait_job :: proc(t:^testing.T,j:^e.Job) {
     for _ in 0..<1000 { if e.job_done(j) { return }; time.sleep(10*time.Millisecond) }
     e.stop_job(j); testing.expect(t,false,"Background job timed out")
@@ -47,7 +71,7 @@ complex_project :: proc() -> e.Project {
 @test
 demo_compile_and_run :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("demo"); p:=e.new_project(); testing.expect(t,e.create_demo_files(root,&p)=="")
+    root:=test_root(t,"demo"); p:=e.new_project(); testing.expect(t,e.create_demo_files(root,&p)=="")
     files,diagnostics:=e.generate(&p,root); testing.expect(t,len(diagnostics)==0); write_error:=e.write_generated(root,&p,files[:]); testing.expectf(t,write_error=="","%s (root=%s output=%s)",write_error,root,files[0].path)
     job:=e.start_job(.Build,root,p.config,run_after_build=true); defer e.destroy_job(job); wait_job(t,job)
     testing.expectf(t,job.exit_code==0,"%s",strings.to_string(job.output)); testing.expect(t,strings.contains(strings.to_string(job.output),"42"))
@@ -55,7 +79,7 @@ demo_compile_and_run :: proc(t:^testing.T) {
 @test
 control_flow_mutation_multiple_results :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("control-flow"); p:=complex_project()
+    root:=test_root(t,"control-flow"); p:=complex_project()
     _=os.write_entire_file(e.join_path(root,"helpers.odin"),"package main\nimport \"core:fmt\"\nprint_pair :: proc(a,b:i32) { fmt.printf(\"%d %d\\n\",a,b) }\n")
     files,d:=e.generate(&p,root); for diagnostic in d { testing.expectf(t,false,"%s",diagnostic.message) }; testing.expect(t,e.write_generated(root,&p,files[:])=="")
     job:=e.start_job(.Build,root,p.config,run_after_build=true); defer e.destroy_job(job); wait_job(t,job)
@@ -87,27 +111,27 @@ signature_updates_keep_and_break_links :: proc(t:^testing.T) {
 @test
 persistence_history_annotations :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("storage"); p:=e.demo_project(); a:=e.annotation(&p,"demo::double_value"); a.notes="Useful helper"; a.tags="math favorite"; a.favorite=true
+    root:=test_root(t,"storage"); p:=e.demo_project(); a:=e.annotation(&p,"demo::double_value"); a.notes="Useful helper"; a.tags="math favorite"; a.favorite=true
     history:e.History; e.checkpoint(&history,&p); original:=p.graphs[0].name; p.graphs[0].name="changed"; testing.expect(t,e.undo(&history,&p)); testing.expect(t,p.graphs[0].name==original); testing.expect(t,e.redo(&history,&p)); testing.expect(t,p.graphs[0].name=="changed")
     testing.expect(t,e.save_project(root,&p)==""); loaded,err:=e.load_project(root); testing.expect(t,err==""); testing.expect(t,loaded.annotations[0].notes=="Useful helper"); testing.expect(t,loaded.graphs[1].links[0].from_socket==p.graphs[1].links[0].from_socket)
 }
 @test
 generation_determinism_and_conflicts :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("conflict"); p:=e.demo_project(); files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); second,_:=e.generate(&p,root); testing.expect(t,files[0].content==second[0].content); testing.expect(t,e.write_generated(root,&p,files[:])=="")
+    root:=test_root(t,"conflict"); p:=e.demo_project(); files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); second,_:=e.generate(&p,root); testing.expect(t,files[0].content==second[0].content); testing.expect(t,e.write_generated(root,&p,files[:])=="")
     text:=e.cat(files[0].content,"\n// handwritten modification\n"); _=os.write_entire_file(files[0].path,text); testing.expect(t,e.write_generated(root,&p,files[:])!=""); data,_:=os.read_entire_file(files[0].path,context.allocator); testing.expect(t,string(data)==text)
 }
 @test
 compiler_diagnostics_select_the_call :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("diagnostic"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); id:=e.create_call(&p,g,g.root_scope,{0,0},0,"missing_procedure",nil,nil); _=e.connect_exec(&p,g,e.scope_by_id(g,g.root_scope).entry,id)
+    root:=test_root(t,"diagnostic"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); id:=e.create_call(&p,g,g.root_scope,{0,0},0,"missing_procedure",nil,nil); _=e.connect_exec(&p,g,e.scope_by_id(g,g.root_scope).entry,id)
     files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); testing.expect(t,e.write_generated(root,&p,files[:])==""); job:=e.start_job(.Check,root,p.config,files[0].mappings[:]); defer e.destroy_job(job); wait_job(t,job)
     testing.expect(t,job.exit_code!=0); found:=false; for diagnostic in job.diagnostics { found=found || diagnostic.graph==gid && diagnostic.node==id }; testing.expect(t,found)
 }
 @test
 stop_running_executable :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("stop"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); loop:=e.create_node(&p,g,.While,g.root_scope,{0,0}); _=e.connect_value(&p,g,lit(&p,g,g.root_scope,"true","bool"),0,loop,0); _=e.connect_exec(&p,g,e.scope_by_id(g,g.root_scope).entry,loop)
+    root:=test_root(t,"stop"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); loop:=e.create_node(&p,g,.While,g.root_scope,{0,0}); _=e.connect_value(&p,g,lit(&p,g,g.root_scope,"true","bool"),0,loop,0); _=e.connect_exec(&p,g,e.scope_by_id(g,g.root_scope).entry,loop)
     files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); testing.expect(t,e.write_generated(root,&p,files[:])==""); job:=e.start_job(.Build,root,p.config,run_after_build=true); defer e.destroy_job(job)
     running:=false
     for _ in 0..<500 { sync.mutex_lock(&job.mutex); running=strings.contains(strings.to_string(job.output),"--- Running ---"); sync.mutex_unlock(&job.mutex); if running || e.job_done(job) { break }; time.sleep(10*time.Millisecond) }
@@ -306,7 +330,7 @@ structured_duplication_and_saved_explorer_layout :: proc(t:^testing.T) {
     testing.expect(t,anchored,"Duplicating a body preserves its Store execution route with the remapped identity")
     e.delete_node(g,duplicate.id); testing.expect(t,len(g.nodes)==count)
     view:=g^; view.pan={17,25}; view.zoom=0.75; view.nodes[0].position={12,44}; view.nodes[0].collapsed=true; e.store_layout(&p,"fixture-body",&view)
-    root:=test_root("layout"); testing.expect(t,e.save_project(root,&p)==""); loaded,err:=e.load_project(root); testing.expect(t,err=="")
+    root:=test_root(t,"layout"); testing.expect(t,e.save_project(root,&p)==""); loaded,err:=e.load_project(root); testing.expect(t,err=="")
     view.pan={0,0}; view.zoom=1; view.nodes[0].position={0,0}; view.nodes[0].collapsed=false; testing.expect(t,e.apply_layout(&loaded,"fixture-body",&view)); testing.expect(t,view.pan==e.Vec2{17,25} && view.zoom==0.75 && view.nodes[0].collapsed)
 }
 
@@ -324,7 +348,7 @@ struct_enum_cast_and_ordered_side_effects :: proc(t:^testing.T) {
     _=e.connect_value(&p,g,cast_node,0,first,0); _=e.connect_value(&p,g,lit(&p,g,g.root_scope,"Mode.Active","Mode"),0,first,1)
     _=e.connect_value(&p,g,lit(&p,g,g.root_scope,"8","i64"),0,second,0); _=e.connect_value(&p,g,lit(&p,g,g.root_scope,"Mode.Idle","Mode"),0,second,1)
     _=e.connect_exec(&p,g,e.scope_by_id(g,g.root_scope).entry,first); _=e.connect_exec(&p,g,first,second)
-    root:=test_root("types"); _=os.write_entire_file(e.join_path(root,"helpers.odin"),"package main\nimport \"core:fmt\"\nrecord :: proc(x:i64, mode:Mode) { fmt.printf(\"%d %v\\n\",x,mode) }\n")
+    root:=test_root(t,"types"); _=os.write_entire_file(e.join_path(root,"helpers.odin"),"package main\nimport \"core:fmt\"\nrecord :: proc(x:i64, mode:Mode) { fmt.printf(\"%d %v\\n\",x,mode) }\n")
     files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); testing.expect(t,e.write_generated(root,&p,files[:])=="")
     j:=e.start_job(.Build,root,p.config,run_after_build=true); defer e.destroy_job(j); wait_job(t,j); testing.expectf(t,j.exit_code==0,"%s",strings.to_string(j.output)); testing.expect(t,strings.contains(strings.to_string(j.output),"7 Active\n8 Idle"))
 }
@@ -335,7 +359,7 @@ scope_cycles_and_signature_diagnostics :: proc(t:^testing.T) {
     p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     g.scopes[0].parent=g.root_scope; testing.expect(t,len(e.validate_graph(g))>0); g.scopes[0].parent=0
     append(&g.params,e.Parameter{name="value",type_name="UnknownType"}); e.sync_signature(&p,gid)
-    root:=test_root("signature"); files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); testing.expect(t,e.write_generated(root,&p,files[:])=="")
+    root:=test_root(t,"signature"); files,d:=e.generate(&p,root); testing.expect(t,len(d)==0); testing.expect(t,e.write_generated(root,&p,files[:])=="")
     j:=e.start_job(.Check,root,p.config,files[0].mappings[:]); defer e.destroy_job(j); wait_job(t,j); found:=false
     for diagnostic in j.diagnostics { if diagnostic.graph==gid && diagnostic.node==0 { found=true } }; testing.expect(t,found)
 }
@@ -343,7 +367,7 @@ scope_cycles_and_signature_diagnostics :: proc(t:^testing.T) {
 @test
 portable_paths_collections_and_build_tags :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("collections"); lib:=e.join_path(root,"library"); _=os.make_directory_all(lib)
+    root:=test_root(t,"collections"); lib:=e.join_path(root,"library"); _=os.make_directory_all(lib)
     _=os.write_entire_file(e.join_path(root,"main.odin"),"package main\nimport util \"tools:library\"\nConsumer :: struct { value:util.Value }\nmain :: proc() { _ = util.make_value() }\n")
     _=os.write_entire_file(e.join_path(lib,"types.odin"),"package util\nValue :: struct { x:i32 }\nmake_value :: proc() -> Value { return Value{} }\nforeign system { external_proc :: proc(x:i32) -> i32 --- }\n")
     _=os.write_entire_file(e.join_path(root,"restricted.odin"),"#+build linux\npackage main\nlinux_tagged :: 42\n")

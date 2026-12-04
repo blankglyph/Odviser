@@ -9,7 +9,7 @@ import "core:strings"
 import e "../engine"
 import ui "../ui"
 
-WORKSPACE_STATE_VERSION :: 1
+WORKSPACE_STATE_VERSION :: 2
 
 Workspace_Tab_State :: struct {
     title:string,
@@ -141,6 +141,7 @@ save_editor_workspace :: proc(a:^Editor) -> string {
             source_scroll=scroll,outline_scroll=outline,
         }
     }
+    workspace_paths(&state,a,saving=true)
     data,err:=json.marshal(state,{pretty=true,use_enum_names=true})
     if err!=nil { return "Could not encode workspace state." }
     context.allocator=allocator
@@ -155,7 +156,8 @@ load_editor_workspace :: proc(a:^Editor) {
     data,err:=os.read_entire_file(path,context.temp_allocator)
     if err!=nil { return }
     state:=new(Workspace_State)
-    if json.unmarshal(data,state)!=nil || state.version!=WORKSPACE_STATE_VERSION || len(state.tabs)==0 { return }
+    if json.unmarshal(data,state)!=nil || len(state.tabs)==0 { return }
+    if state.version!=1 && state.version!=WORKSPACE_STATE_VERSION { return }
     a.workspace_to_restore=state
     if state.left_width>0 && state.right_width>0 && state.bottom_height>0 {
         a.left_width=state.left_width; a.right_width=state.right_width; a.bottom_height=state.bottom_height
@@ -169,6 +171,11 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
     state:=a.workspace_to_restore
     if state==nil { return false }
     a.workspace_to_restore=nil
+    // Resolve even parked tabs before their outline icons can read a file.
+    {
+        context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
+        workspace_paths(state,a,saving=false)
+    }
     clear_editor_tabs(a)
     release_source_state(a)
     delete(a.source_history.entries)

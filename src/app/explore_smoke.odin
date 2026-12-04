@@ -16,7 +16,7 @@ exploration_smoke_capture:string
 
 exploration_capture :: proc(a:^Editor,name:string) {
     path:=e.join_path(e.metadata_dir(a.root),name)
-    smoke_expect(validate_diagnostic_output(a.local_root,path,a.root)=="","Exploration screenshot is inside the test project")
+    smoke_expect(validate_diagnostic_output(path,a.root)=="","Exploration screenshot is inside the test project")
     exploration_smoke_capture=strings.clone(path)
 }
 

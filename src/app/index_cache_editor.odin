@@ -4,6 +4,8 @@ import "core:strings"
 import "core:mem"
 import e "../engine"
 
+// Editors without local_root, such as most test editors, run without caches
+// so tracked fixtures stay free of generated files.
 editor_index_cache_path :: proc(a:^Editor) -> string {
     if a.protected_project || a.local_root=="" || e.validate_project_metadata(a.root)!="" { return "" }
     path:=e.index_cache_path(a.root)

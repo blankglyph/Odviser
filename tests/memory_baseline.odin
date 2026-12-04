@@ -13,7 +13,7 @@ memory_imported_production_in_test_directories :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("memory-production-layout")
+    root:=test_root(t,"memory-production-layout")
     cache:=e.index_cache_path(root)
     leak :: "strand :: proc() { q:=new(int); _=q^ }\n"
     Source :: struct { code:string, leaks,test_only:bool, active_target,production_target:string }

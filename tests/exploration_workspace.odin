@@ -10,7 +10,7 @@ import e "../src/engine"
 exploration_workspace_keeps_source_read_only :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    source:=test_root("read-only-source")
+    source:=test_root(t,"read-only-source")
     file:=e.join_path(source,"main.odin"); text:="package demo\nValue :: struct { count:i32 }\nmain :: proc() {}\n"
     testing.expect(t,os.write_entire_file(file,text)==nil)
     before,_:=os.read_entire_file(file,context.allocator)
@@ -24,7 +24,7 @@ exploration_workspace_keeps_source_read_only :: proc(t:^testing.T) {
     after,_:=os.read_entire_file(file,context.allocator)
     testing.expect(t,hash.fnv64a(before)==hash.fnv64a(after))
     testing.expect(t,!os.exists(e.join_path(source,"generated.odin")))
-    authored_root:=test_root("authored-and-explored")
+    authored_root:=test_root(t,"authored-and-explored")
     authored:=e.new_project(); testing.expect(t,e.save_project(authored_root,&authored)=="")
     original,_:=os.read_entire_file(e.project_path(authored_root),context.allocator)
     testing.expect(t,e.save_exploration_project(authored_root,&p)=="")
@@ -33,10 +33,26 @@ exploration_workspace_keeps_source_read_only :: proc(t:^testing.T) {
 }
 
 @test
+exploration_workspace_leaves_older_project_files_untouched :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"older-project-file")
+    // Older versions recorded an absolute source path, possibly from before a move.
+    older:=e.new_project(); older.exploration_source=e.join_path(test_root(t,"moved-from"),"source")
+    if !testing.expect(t,e.write_project_file(e.project_path(root),&older)=="") { return }
+    original,_:=os.read_entire_file(e.project_path(root),context.allocator)
+    sidecar:=e.join_path(e.metadata_dir(root),"layout.json")
+    testing.expect(t,e.same_path(e.exploration_project_path(root),sidecar))
+    p:=e.new_project(); testing.expect(t,e.save_exploration_project(root,&p)=="")
+    after,_:=os.read_entire_file(e.project_path(root),context.allocator)
+    testing.expect(t,string(original)==string(after) && os.exists(sidecar))
+}
+
+@test
 exploration_workspace_rejects_link_redirects :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    source:=test_root("link-source"); workspace:=test_root("link-workspace")
+    source:=test_root(t,"link-source"); workspace:=test_root(t,"link-workspace")
     link:=e.join_path(workspace,"redirect")
     // Windows can require the user's Developer Mode for symbolic-link creation.
     // When supported, verify both ancestor and final-file redirects are rejected.

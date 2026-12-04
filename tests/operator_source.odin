@@ -66,7 +66,7 @@ source_numeric_literals_adopt_operand_and_builtin_context :: proc(t:^testing.T) 
 @test
 source_incompatible_typed_operands_do_not_gain_implicit_casts :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("operator-source-incompatible")
+    root:=test_root(t,"operator-source-incompatible")
     text:="package incompatible\nincompatible :: proc(a:f32,b:f64) -> f64 { return a + b }\nincompatible_min :: proc(a:f32,b:f64) -> f64 { return min(a,b) }\n"
     testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),text)==nil)
     catalog:=e.build_catalog(root,&e.Config{target="windows_amd64"})

@@ -13,7 +13,7 @@ when ODIN_TEST {
     background_memory_cold_and_cached_opens_match_on_demand :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        local:=memory_cache_test_workspace()
+        local:=memory_cache_test_workspace(t)
         source:=e.join_path(local,"source")
         copy_test_project("tests/fixtures/memory_call_fates",source)
         expected:string
@@ -33,10 +33,13 @@ when ODIN_TEST {
             refresh_index(a)
             for _ in 0..<5000 {
                 service_index_job(a); service_memory_preload(a)
-                if v.ready || pass==1 && a.catalog!=nil && e.job_done(a.index_job) { break }
+                if (v.ready || pass==1 && a.catalog!=nil) && e.job_done(a.index_job) { break }
                 time.sleep(time.Millisecond)
             }
             testing.expect(t,!cleanup_tab_active(a) && len(a.tabs.items)==1)
+            if !testing.expect(t,e.job_done(a.index_job)) { return }
+            if !testing.expectf(t,a.index_job.cache_error=="" && os.exists(e.index_cache_path(source)),
+                                "Pass %d: index save failed: %s",pass,a.index_job.cache_error) { return }
             if pass==1 {
                 if !testing.expect(t,a.catalog!=nil && a.catalog.syntax_pending && !a.index_job.full_syntax_requested && v.pending==nil && !v.ready) { return }
                 // Keep the cached catalog but force an independent, on-demand analysis.
@@ -94,7 +97,7 @@ when ODIN_TEST {
     first_visit_rechecks_sources_edited_after_preloading :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        local:=memory_cache_test_workspace(); source:=e.join_path(local,"source")
+        local:=memory_cache_test_workspace(t); source:=e.join_path(local,"source")
         path:=e.join_path(source,"main.odin")
         if !testing.expect(t,os.make_directory_all(source)==nil) { return }
         before :: "package fixture\nrun :: proc() { p:=new(int); free(p) }"

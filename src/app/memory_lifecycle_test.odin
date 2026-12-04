@@ -57,7 +57,7 @@ memory_lifecycle_lays_out_procedures_and_opens_steps :: proc(t:^testing.T) {
     testing.expect_value(t,a.tabs.active,0)
 
     mem.dynamic_arena_init(&a.session_arena); defer mem.dynamic_arena_destroy(&a.session_arena)
-    local:=report_test_workspace()
+    local:=report_test_workspace(t)
     a.settings_root=local
     testing.expect_value(t,load_memory_investigation_view(local),Memory_Investigation_View.Source)
     // A fresh preference opens the exact step in the full source file.

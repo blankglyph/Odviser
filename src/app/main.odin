@@ -454,8 +454,8 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
     maps:[dynamic]e.Source_Map; for f in a.files { append(&maps,..f.mappings[:]) }
     a.process_job=e.start_job(kind,a.root,a.project.config,maps[:],run); a.process_reported=false; a.status="Compiler running..."; a.source_tab=2
 }
-inspect_project_catalog :: proc(local,folder:string) -> (catalog:e.Catalog,err:string) {
-    if err=validate_project_open(local,folder); err!="" { return }
+inspect_project_catalog :: proc(folder:string) -> (catalog:e.Catalog,err:string) {
+    if err=validate_project_open(folder); err!="" { return }
     p,load_err:=e.load_project_file(e.exploration_project_path(folder))
     if load_err!="" { p,load_err=e.load_project(folder); if load_err!="" { p=e.new_project() } }
     e.set_default_odin_root(&p.config)
@@ -476,9 +476,9 @@ cli :: proc(args:[]string) -> bool {
     }
     if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index") { return false }
     if len(args)<3 { fmt.eprintln("Project directory required"); os.exit(2) }
-    root:=e.absolute_path(args[2]); local_root:=odviser_home()
+    root:=e.absolute_path(args[2])
     if command=="--index" {
-        catalog,err:=inspect_project_catalog(local_root,root)
+        catalog,err:=inspect_project_catalog(root)
         if err!="" { fmt.eprintln(err); os.exit(1) }
         for entry in catalog.entries { fmt.printf("%v\t%s\t%s\n",entry.kind,entry.package_name,entry.name) }
         fmt.printf("%d declarations, %d files, %d relationships\n",len(catalog.entries),catalog.file_count,len(catalog.relations))
@@ -553,7 +553,6 @@ main :: proc() {
         else if os.args[i]=="--explorer-smoke" { a.explorer_smoke=true; a.smoke_frames=1200 }
         else if os.args[i]=="--exploration-smoke" { a.exploration_smoke=true; a.smoke_frames=3600 }
         else if os.args[i]=="--explore" && i+1<len(os.args) { explicit_project=true; a.explore_only=true; a.root=e.absolute_path(os.args[i+1]); i+=1 }
-        else if os.args[i]=="--workspace" { fmt.eprintln("Open the source project directly. Odviser stores metadata in its .odviser folder."); os.exit(2) }
         else if os.args[i]=="--screenshot" && i+1<len(os.args) { a.screenshot=os.args[i+1]; i+=1 }
         else if strings.has_prefix(os.args[i],"--") { fmt.eprintln("Unknown option or missing option value:",os.args[i]); os.exit(2) }
         else { explicit_project=true; a.root=e.absolute_path(os.args[i]) }
@@ -639,6 +638,10 @@ main :: proc() {
         p:=e.new_project(); err:=e.save_project(a.root,&p); if err!="" { fmt.eprintln(err); os.exit(1) }
     }
     if a.interaction_smoke && a.explore_only { fmt.eprintln("Use --exploration-smoke to test a read-only source tree"); os.exit(2) }
+    // A smoke's disposable project is removed after it passes, once the jobs
+    // deferred below have stopped. A failed smoke exits earlier and keeps it.
+    smoke_root:=strings.clone(a.root) if startup_uses_smoke_fixture(a) else ""
+    defer if smoke_root!="" { _=os.remove_all(smoke_root) }
     if err:=prepare_editor_project(a); err!="" { fmt.eprintln(err); os.exit(2) }
     if !install_project(a,a.project) { fmt.eprintln("Cannot prepare the project document"); os.exit(2) }
     if err:=remember_startup_project(a); err!="" { fmt.eprintln(err) }

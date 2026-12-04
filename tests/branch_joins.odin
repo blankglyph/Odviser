@@ -25,7 +25,7 @@ branches_direct_assignment_empty_else_and_nested_tail_share_one_join :: proc(t:^
     input:=e.node_by_id(g,after).inputs[0].id; count:=0; for link in g.links { if link.to_node==after && link.to_socket==input { count+=1 } }
     testing.expect(t,count==3 && e.execution_join_input_valid(g,after,input),"Three mutually exclusive exits share the same visible exec input")
     testing.expect(t,len(e.validate_graph(g))==0)
-    store_test_run(t,&p,test_root("branch-nested-join"),"package main\nimport \"core:fmt\"\nreport :: proc(value:i32) { fmt.printf(\"nested-join: %d\\n\",value) }\n","nested-join: 22")
+    store_test_run(t,&p,test_root(t,"branch-nested-join"),"package main\nimport \"core:fmt\"\nreport :: proc(value:i32) { fmt.printf(\"nested-join: %d\\n\",value) }\n","nested-join: 22")
 }
 
 @test
@@ -60,7 +60,7 @@ branches_false_bypass_keeps_fresh_continuation_in_enclosing_scope :: proc(t:^tes
     testing.expect(t,e.branch_arm_start(g,n,len(n.branch_arms)-1)==joined && e.execution_next(g,write)==joined,"True arm and False bypass both converge directly on the enclosing Store")
     store_test_chain(t,&p,g,[]e.Id{entry,initial,branch})
     testing.expect(t,len(e.validate_graph(g))==0,"Wiring False never creates an invalid scope-zero statement")
-    _,diagnostics:=e.generate(&p,test_root("branch-false-fresh-continuation")); testing.expect(t,len(diagnostics)==0,"Shared continuation remains executable")
+    _,diagnostics:=e.generate(&p,test_root(t,"branch-false-fresh-continuation")); testing.expect(t,len(diagnostics)==0,"Shared continuation remains executable")
 }
 
 @test
@@ -79,7 +79,7 @@ branches_true_store_else_direct_join_executes_once_and_roundtrips :: proc(t:^tes
         testing.expect(t,e.branch_arm_start(g,n,0)==write && e.execution_next(g,write)==joined && e.branch_arm_start(g,n,1)==joined,"True passes through Store while Else wires directly to filepath.join")
         count:=0; for link in g.links { if link.to_node==joined && link.to_socket==e.node_by_id(g,joined).inputs[0].id { count+=1 } }; testing.expect(t,count==2,"Both visible paths terminate at one shared input")
         restored:e.Project; testing.expect(t,e.restore(e.snapshot(&p),&restored)); g=e.graph_by_id(&restored,gid); testing.expect(t,len(e.validate_graph(g))==0 && e.node_by_id(g,branch).join_node==joined,"Restore preserves both reconverging paths")
-        root:=test_root(index==0 ? "branch-direct-true" : "branch-direct-false")
+        root:=test_root(t,index==0 ? "branch-direct-true" : "branch-direct-false")
         expected:="direct-join: ."; if index==1 { expected="direct-join: cache" }
         files:=store_test_run(t,&restored,root,"package main\nimport \"core:fmt\"\nfilepath_join :: proc(value:string) { fmt.printf(\"direct-join: %s\\n\",value) }\n",expected)
         calls:=0; for file in files { calls+=strings.count(file.content,"filepath_join(") }; testing.expect(t,calls==1,"Generated source contains the continuation exactly once")

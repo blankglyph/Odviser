@@ -28,7 +28,7 @@ read_address_compiles_pointer_to_actual_store_and_independent_value_read :: proc
     report:=e.create_call(&p,g,g.root_scope,{},0,"report",[]e.Parameter{{name="value",type_name="i32"}},nil)
     testing.expect(t,e.connect_value(&p,g,address,0,mutate,0)==""); testing.expect(t,e.connect_value(&p,g,value,0,report,0)=="")
     store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,store,mutate,report})
-    root:=test_root("read-address-mutation")
+    root:=test_root(t,"read-address-mutation")
     store_test_run(t,&p,root,"package main\nimport \"core:fmt\"\nmutate :: proc(value:^i32) { value^ = 42 }\nreport :: proc(value:i32) { if value!=42 { panic(\"Address must point at actual storage\") }; fmt.printf(\"read-address-result: %d\\n\",value) }\n","read-address-result: 42")
 }
 
@@ -66,7 +66,7 @@ read_address_roundtrips_history_duplicate_and_older_project_defaults :: proc(t:^
     legacy_read:=e.node_by_id(e.graph_by_id(&legacy,gid),read)
     testing.expect(t,!legacy_read.read_address && legacy_read.outputs[0].type_name=="i32","Projects without the new setting keep value Read behavior")
     history:e.History; e.checkpoint(&history,&p); testing.expect(t,e.set_read_address(g,read,true)=="")
-    root:=test_root("read-address-history"); testing.expect(t,e.save_project(root,&p)==""); loaded,error:=e.load_project(root); testing.expect(t,error=="")
+    root:=test_root(t,"read-address-history"); testing.expect(t,e.save_project(root,&p)==""); loaded,error:=e.load_project(root); testing.expect(t,error=="")
     loaded_read:=e.node_by_id(e.graph_by_id(&loaded,gid),read)
     testing.expect(t,loaded_read.read_address && loaded_read.type_name=="i32" && loaded_read.outputs[0].type_name=="^i32" && loaded_read.outputs[0].id==socket,"Save/reopen preserves address mode and socket identity")
     testing.expect(t,e.undo(&history,&p)); g=e.graph_by_id(&p,gid); testing.expect(t,!e.node_by_id(g,read).read_address && e.read_output_type(e.node_by_id(g,read))=="i32","Undo restores value mode")

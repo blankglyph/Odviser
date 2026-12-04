@@ -15,7 +15,7 @@ projected_key :: proc(g:^e.Graph,key:string) -> bool { for node in g.nodes { if 
 @test
 catalog_references_cover_data_types_callbacks_and_shadowing :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=test_root("relationships"); root:=e.join_path(base,"project"); external:=e.join_path(base,"external")
+    base:=test_root(t,"relationships"); root:=e.join_path(base,"project"); external:=e.join_path(base,"external")
     _=os.make_directory_all(root); _=os.make_directory_all(external)
     source:=`package sample
 import lib "../external"
