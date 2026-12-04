@@ -65,42 +65,6 @@ validate_project_metadata :: proc(root:string) -> string {
     return validate_plain_path(metadata_dir(root))
 }
 
-// project.json holds exploration metadata only when it is missing or was
-// written by exploration. Any other document there, including an authored
-// project, stays untouched and exploration uses layout.json instead.
-exploration_project_path :: proc(root:string) -> string {
-    primary:=project_path(root)
-    sidecar:=join_path(metadata_dir(root),"layout.json")
-    if os.exists(sidecar) { return sidecar }
-    // Callers reject an unsafe primary path before reading or writing it.
-    if !os.exists(primary) || validate_plain_path(primary)!="" { return primary }
-    context.allocator=context.temp_allocator
-    data,err:=os.read_entire_file(primary,runtime.heap_allocator())
-    defer delete(data,runtime.heap_allocator())
-    if err==nil {
-        if owner,found:=metadata_string_field(data,"exploration_source"); found && owner=="." { return primary }
-    }
-    return sidecar
-}
-// The writer puts ownership fields before the potentially large graph or catalog.
-metadata_string_field :: proc(data:[]u8,field:string) -> (string,bool) {
-    parser:=json.make_parser(data)
-    if !json.allow_token(&parser,.Open_Brace) { return "",false }
-    for parser.curr_token.kind==.String {
-        key,err:=json.parse_object_key(&parser,context.temp_allocator)
-        if err!=nil || json.parse_colon(&parser)!=nil { return "",false }
-        value,value_err:=json.parse_value(&parser)
-        if value_err!=nil { return "",false }
-        if key==field { s,ok:=value.(json.String); return string(s),ok }
-        if !json.allow_token(&parser,.Comma) { break }
-    }
-    return "",false
-}
-save_exploration_project :: proc(root:string,p:^Project) -> string {
-    if err:=validate_project_metadata(root); err!="" { return err }
-    p.exploration_source="."
-    return write_project_file(exploration_project_path(root),p)
-}
 resolved_config :: proc(root:string,c:Config) -> Config {
     data,_:=json.marshal(c); result:Config; _=json.unmarshal(data,&result)
     for &path in result.exclusions.paths {
@@ -124,7 +88,7 @@ write_project_file :: proc(path:string,p:^Project) -> string {
     return write_metadata_file(path,data)
 }
 // Publish only complete files, including when two editor instances save.
-write_metadata_file :: proc(path:string,data:[]u8,replace_existing:=true) -> string {
+write_metadata_file :: proc(path:string,data:[]u8,replace_existing:=true,require_new:=false) -> string {
     if err:=validate_plain_path(path); err!="" { return err }
     dir:=filepath.dir(path)
     if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return fmt.aprintf("Cannot create %s: %v",dir,err) }
@@ -134,8 +98,8 @@ write_metadata_file :: proc(path:string,data:[]u8,replace_existing:=true) -> str
     os.close(file)
     defer os.remove(tmp)
     if write_err!=nil || written!=len(data) { return fmt.aprintf("Cannot finish writing %s",path) }
-    if !replace_existing {
-        return publish_missing_metadata(tmp,path)
+    if !replace_existing || require_new {
+        return publish_missing_metadata(tmp,path,require_new)
     } else if rename_err:=os.rename(tmp,path); rename_err!=nil { return fmt.aprintf("Cannot replace %s: %v",path,rename_err) }
     return ""
 }
@@ -145,13 +109,21 @@ load_project :: proc(root:string) -> (p:Project,err:string) {
 load_project_file :: proc(path:string) -> (p:Project,err:string) {
     data,e:=os.read_entire_file(path,runtime.heap_allocator()); if e!=nil { return new_project(),fmt.aprintf("Cannot read project: %v",e) }
     defer delete(data,runtime.heap_allocator())
-    if j:=json.unmarshal(data,&p); j!=nil { return p,fmt.aprintf("Invalid project JSON: %v",j) }
+    return decode_project_file(path,data)
+}
+decode_project_file :: proc(path:string,data:[]u8,exploration:=false) -> (p:Project,err:string) {
+    flags:json.Unmarshal_Flags
+    if exploration { flags={.Disallow_Unknown_Fields,.Disallow_Integer_Wrap} }
+    if j:=json.unmarshal(data,&p,spec=.JSON if exploration else json.DEFAULT_SPECIFICATION,flags=flags); j!=nil {
+        return p,fmt.aprintf("Invalid project JSON: %v",j)
+    }
     restore_literal_bytes(&p)
     if !normalize_project(&p) { return p,"Unsupported project version; source and project were left intact" }
     root:=absolute_path(filepath.dir(filepath.dir(path)))
-    // Some older layouts explicitly identify the previous source tree.
-    // Rebase only that tree, without consulting files at the old location.
-    if os.is_absolute_path(p.exploration_source) && !same_path(p.exploration_source,root) {
+    // Normalize legacy absolute keys even at the original location (native
+    // separators or drive casing can differ from the catalog). Never read
+    // the old tree to resolve a moved document.
+    if os.is_absolute_path(p.exploration_source) {
         project_identities(&p,p.exploration_source,true)
     }
     project_identities(&p,root,false)

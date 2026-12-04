@@ -6,8 +6,11 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 
-publish_missing_metadata :: proc(tmp,path:string) -> string {
-    if err:=os.link(tmp,path); err!=nil && err!=.Exist { return fmt.aprintf("Cannot restore %s: %v",path,err) }
+publish_missing_metadata :: proc(tmp,path:string,require_new:bool) -> string {
+    if err:=os.link(tmp,path); err!=nil {
+        if err==.Exist && !require_new { return "" }
+        return fmt.aprintf("Cannot restore %s: %v",path,err)
+    }
     return ""
 }
 

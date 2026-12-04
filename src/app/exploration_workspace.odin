@@ -40,24 +40,11 @@ validate_diagnostic_output :: proc(path,read_only_source:string) -> string {
     return e.validate_plain_path(path)
 }
 
-load_exploration_workspace :: proc(root:string,initial:^e.Project=nil) -> (p:e.Project,err:string) {
-    path:=e.exploration_project_path(root)
-    if err=e.validate_plain_path(path); err!="" { return }
-    p,err=e.load_project_file(path)
-    if err!="" {
-        if os.exists(path) { return }
-        p=initial^ if initial!=nil else e.new_project()
-        err=""
-    }
-    if initial!=nil {
-        // Use the current authored definitions even if layouts were saved
-        // against an older version of the project.
-        p.graphs=initial.graphs; p.types=initial.types; p.generated=initial.generated
-        p.next_id=max(p.next_id,initial.next_id)
-    }
-    p.exploration_source="."
-    for &g in p.graphs { g.read_only=true }
-    return
+load_exploration_workspace :: proc(root:string,revision:^e.Exploration_Revision=nil) -> (e.Project,string) {
+    selected,err:=e.resolve_exploration(root)
+    if err!="" { return {},err }
+    if revision!=nil { revision^=selected.revision }
+    return selected.project,""
 }
 validate_screenshot :: proc(a:^Editor) -> string {
     if a.screenshot=="" { return "" }
@@ -67,7 +54,7 @@ validate_screenshot :: proc(a:^Editor) -> string {
     if err:=os.make_directory_all(filepath.dir(path)); err!=nil && !os.is_directory(filepath.dir(path)) { return fmt.aprintf("Cannot create screenshot directory: %v",err) }
     return ""
 }
-load_editor_project :: proc(root:string,exploring:^bool,protected:^bool) -> (p:e.Project,err:string) {
+load_editor_project :: proc(root:string,exploring:^bool,protected:^bool,revision:^e.Exploration_Revision=nil) -> (p:e.Project,err:string) {
     exploring^=exploring^ || project_requires_exploration(root)
     if exploring^ {
         denied,message:=check_project_documents(root)
@@ -77,12 +64,10 @@ load_editor_project :: proc(root:string,exploring:^bool,protected:^bool) -> (p:e
             p=e.new_project(); p.exploration_source="."
             return
         }
-    } else if err=e.validate_plain_path(e.project_path(root)); err!="" { return }
-    p,err=e.load_project(root)
-    if exploring^ {
-        initial:=&p if err=="" && p.exploration_source=="" else nil
-        return load_exploration_workspace(root,initial)
+        return load_exploration_workspace(root,revision)
     }
+    if err=e.validate_plain_path(e.project_path(root)); err!="" { return }
+    p,err=e.load_project(root)
     if err!="" && !os.exists(e.project_path(root)) { return e.new_project(),"" }
     if err=="" { p.exploration_source="" }
     return
@@ -90,7 +75,7 @@ load_editor_project :: proc(root:string,exploring:^bool,protected:^bool) -> (p:e
 
 prepare_editor_project :: proc(a:^Editor) -> string {
     if err:=validate_project_open(a.root); err!="" { return err }
-    p,err:=load_editor_project(a.root,&a.explore_only,&a.protected_project)
+    p,err:=load_editor_project(a.root,&a.explore_only,&a.protected_project,&a.persistence.revision)
     if a.explore_only {
         if err!="" { return err }
         a.project=p; a.status=fmt.aprintf("Exploring source. Metadata folder: %s",e.metadata_dir(a.root))

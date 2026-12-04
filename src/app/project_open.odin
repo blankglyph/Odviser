@@ -66,6 +66,7 @@ release_editor_workspace :: proc(a:^Editor) {
 open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discard_changes) -> bool {
     root:=e.absolute_path(path)
     exploring,protected:=false,false
+    revision:e.Exploration_Revision
     if err:=validate_project_open(root); err!="" { set_status(a,"%s",err); return false }
     // Decode into scratch memory; install_project keeps a compact copy, so
     // switching projects frees everything the previous document used.
@@ -76,11 +77,12 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
     p:e.Project; err:string
     {
         context.allocator=mem.dynamic_arena_allocator(staging)
-        p,err=load_editor_project(root,&exploring,&protected)
+        p,err=load_editor_project(root,&exploring,&protected,&revision)
         err=strings.clone(err,session)
     }
     if err!="" { a.status=err; return false }
-    if same_path(root,a.root) && exploring==a.explore_only && !(a.protected_project && !protected) {
+    if same_path(root,a.root) && exploring==a.explore_only && !(a.protected_project && !protected) &&
+       (!a.persistence.revision.loaded || revision==a.persistence.revision) {
         a.popup=.None; return true
     }
     if !allow_editor_leave(a,confirm) { return false }
@@ -90,6 +92,7 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
     ui.reset_workspace(&a.ui)
     initialize_editor_workspace(a)
     a.root=strings.clone(root); a.explore_only=exploring; a.protected_project=protected
+    a.persistence.revision=revision
     apply_project_defaults(a)
     refresh_index(a)
     load_editor_workspace(a)

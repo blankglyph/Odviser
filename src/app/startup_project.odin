@@ -266,7 +266,8 @@ when ODIN_TEST {
         main_menu_run(a,.Save)
         if !testing.expect(t,a.pending_catalog_root=="" && a.status=="Workspace and source catalog saved",a.status) { return }
         current,_:=os.read_entire_file(catalog_path,context.allocator); decoded:Exploration_Report
-        testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==1 && same_path(decoded.source_root,second))
+        testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.format_version==CATALOG_EXPORT_VERSION &&
+                         decoded.file_count==1 && decoded.source_root==e.canonical_path(second))
 
         {
             // Save during indexing keeps the existing catalog until the new one is ready.

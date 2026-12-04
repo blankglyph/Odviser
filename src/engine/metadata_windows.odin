@@ -4,10 +4,12 @@ import "core:fmt"
 import "core:os"
 import win "core:sys/windows"
 
-publish_missing_metadata :: proc(tmp,path:string) -> string {
+publish_missing_metadata :: proc(tmp,path:string,require_new:bool) -> string {
     if win.MoveFileExW(win.utf8_to_wstring(tmp),win.utf8_to_wstring(path),0) { return "" }
     code:=win.GetLastError()
-    if code==win.ERROR_ALREADY_EXISTS || code==win.ERROR_FILE_EXISTS { return "" }
+    if code==win.ERROR_ALREADY_EXISTS || code==win.ERROR_FILE_EXISTS {
+        return "Metadata appeared while saving. Reopen the project." if require_new else ""
+    }
     return fmt.aprintf("Cannot restore %s (Windows error %d)",path,code)
 }
 

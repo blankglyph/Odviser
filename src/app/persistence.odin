@@ -8,6 +8,7 @@ import gfx "../desktop"
 // The project document, workspace and rebuildable caches can each have
 // different permissions. A cache error must never mark the document saved.
 Project_Persistence :: struct {
+    revision:e.Exploration_Revision,
     session_only,document_failed,workspace_failed,workspace_dirty:bool,
     view_snapshot_pending:bool,
     index_failed,memory_failed,scope_unreadable,workspace_unreadable:bool,

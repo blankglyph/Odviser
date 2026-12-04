@@ -3,7 +3,6 @@ package main
 import "core:os"
 import "core:path/filepath"
 
-import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:strings"
@@ -118,21 +117,6 @@ reload_relationship_view :: proc(a:^Editor) {
     if a.relation_overview { open_overview(a,focus) } else { open_relations(a,a.relation_kind,focus,keep_filters=true) }
 }
 
-// AST pointers deliberately stay out of the portable inspection report.
-Exploration_Declaration :: struct {
-    key,name,package_name,package_path,kind,signature,members,documentation,restrictions:string,
-    source:e.Source_Location,
-    active,conditional,test_file:bool,
-}
-Exploration_Report :: struct {
-    format_version:int,
-    source_root,analysis:string,
-    file_count:int,
-    declarations:[dynamic]Exploration_Declaration,
-    relationships:[dynamic]e.Relation,
-    diagnostics:[dynamic]e.Diagnostic,
-}
-
 save_workspace :: proc(a:^Editor) {
     if err:=save_editor(a); err!="" { a.status=err; return }
     if !a.explore_only { a.status="Project saved"; return }
@@ -208,30 +192,4 @@ current_catalog_signature :: proc(a:^Editor,canonical_root:string) -> (u64,strin
     if a.persistence.scope_unreadable { return 0,"Cannot verify analysis exclusions for catalog export." }
     resolved:=e.resolved_config(a.root,config)
     return e.analysis_signature(e.index_cache_signature(canonical_root,&resolved),&resolved),""
-}
-
-save_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> string {
-    if err:=validate_project_open(destination); err!="" { return err }
-    arena:mem.Dynamic_Arena
-    mem.dynamic_arena_init(&arena)
-    defer mem.dynamic_arena_destroy(&arena)
-    allocator:=context.allocator
-    context.allocator=mem.dynamic_arena_allocator(&arena)
-    report:=Exploration_Report{
-        format_version=1,source_root=destination,
-        analysis="Static Odin AST relationships. Calls, type uses, global/constant references and imports are conservative; unresolved/conditional connections are flagged. This is not runtime data flow. Non-Odin service and native worker implementations are outside this catalog.",
-        file_count=catalog.file_count,relationships=catalog.relations,diagnostics=catalog.diagnostics,
-    }
-    for entry in catalog.entries {
-        append(&report.declarations,Exploration_Declaration{
-            key=entry.key,name=entry.name,package_name=entry.package_name,package_path=entry.package_path,
-            kind=fmt.aprintf("%v",entry.kind),signature=entry.signature,members=entry.members,
-            documentation=entry.documentation,restrictions=entry.restrictions,source=entry.source,
-            active=entry.active,conditional=entry.conditional,test_file=entry.test_file,
-        })
-    }
-    data,err:=json.marshal(report,{pretty=true,use_enum_names=true})
-    if err!=nil { return "Could not encode the source catalog." }
-    context.allocator=allocator
-    return e.write_metadata_file(e.join_path(e.metadata_dir(destination),"catalog.json"),data)
 }

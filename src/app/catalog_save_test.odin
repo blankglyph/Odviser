@@ -43,10 +43,10 @@ when ODIN_TEST {
         data,err:=os.read_entire_file(catalog_save_path(root),context.allocator)
         report:Exploration_Report
         if !testing.expect(t,err==nil && json.unmarshal(data,&report)==nil) { return }
-        testing.expect(t,same_path(report.source_root,root) && report.file_count==1)
+        testing.expect(t,report.format_version==2 && report.source_root==e.canonical_path(root) && report.file_count==1)
         found:=false
         for entry in report.declarations {
-            if entry.name==name && entry.active && e.path_is_within(root,entry.source.file) { found=true }
+            if entry.name==name && entry.active && entry.project_source && e.path_is_within(root,entry.source.file) { found=true }
         }
         testing.expectf(t,found,"Missing declaration %s from %s",name,root)
     }
