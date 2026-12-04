@@ -1,6 +1,7 @@
 package desktop
 
 import "base:runtime"
+import "core:math"
 import "core:strings"
 import sdl "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
@@ -100,6 +101,9 @@ draw_text :: proc(f:Font,s:string,p:Vector2,height:f32,c:Color) {
     if run.text!=nil {
         flush()
         _=ttf.SetTextColor(run.text,c.r,c.g,c.b,c.a)
-        _=ttf.DrawRendererText(run.text,p.x*state.scale,p.y*state.scale)
+        // Cached glyphs are rasterized in physical pixels. Fractional origins
+        // can distort them as the canvas pans, so round after display scaling.
+        x,y:=math.round(p.x*state.scale),math.round(p.y*state.scale)
+        _=ttf.DrawRendererText(run.text,x,y)
     }
 }
