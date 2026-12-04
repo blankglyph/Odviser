@@ -296,10 +296,7 @@ save_editor :: proc(a:^Editor,include_workspace:=true) -> string {
     store_view(a); a.project.workspace={a.left_width,a.right_width,a.bottom_height,a.active_graph}
     err:string
     if a.explore_only {
-        denied,message:=check_project_documents(a.root)
-        if message!="" { err=message }
-        else if denied { err="Cannot replace unreadable project metadata." }
-        else { err=e.save_exploration_project(a.root,&a.project,&a.persistence.revision) }
+        err=e.save_exploration_project(a.root,&a.project,&a.persistence.revision)
     }
     else { err=e.save_project(a.root,&a.project) }
     a.persistence.document_failed=err!=""

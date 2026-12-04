@@ -30,14 +30,17 @@ project_relative_name :: proc(root,path:string) -> string {
 }
 
 project_identities :: proc(p:^Project,root:string,saving:bool) {
-    for &item in p.annotations { item.key=declaration_identity(root,item.key,saving) }
-    for &layout in p.layouts { layout.key=layout_identity(root,layout.key,saving) }
+    // Declarations in the same package share a path. Reuse its conversion
+    // only within this root and direction, never across project switches.
+    paths:=make(map[string]string,context.temp_allocator)
+    for &item in p.annotations { item.key=declaration_identity(root,item.key,saving,&paths) }
+    for &layout in p.layouts { layout.key=layout_identity(root,layout.key,saving,&paths) }
     for &decl in p.types { decl.package_dir=project_relative_name(root,decl.package_dir) }
     for &record in p.generated { record.path=project_relative_name(root,record.path) }
     for &g in p.graphs {
         g.package_dir=project_relative_name(root,g.package_dir)
         for &node in g.nodes {
-            node.callee=declaration_identity(root,node.callee,saving)
+            node.callee=declaration_identity(root,node.callee,saving,&paths)
             node.source.file=project_identity_path(root,node.source.file,saving)
         }
     }
@@ -68,10 +71,15 @@ project_identity_path :: proc(root,path:string,saving:bool) -> string {
 
 // Package, import and foreign keys use canonical separators. Anonymous
 // procedures are keyed by the parser's native file.fullpath and token offset.
-declaration_identity :: proc(root,key:string,saving:bool) -> string {
+declaration_identity :: proc(root,key:string,saving:bool,paths:^map[string]string=nil) -> string {
     split:=strings.index(key,"::")
     if split<=0 { return key }
-    path:=project_identity_path(root,key[:split],saving)
+    path:string; found:bool
+    if paths!=nil { path,found=paths^[key[:split]] }
+    if !found {
+        path=project_identity_path(root,key[:split],saving)
+        if paths!=nil { paths^[key[:split]]=path }
+    }
     if path==key[:split] { return key }
     if !saving && !strings.has_prefix(key[split:],"::@proc:") { path=canonical_path(path) }
     return cat(path,key[split:])
@@ -91,7 +99,7 @@ projection_file_identity :: proc(root,file:string) -> string {
 // A call path stores two triples (declaration, source filename, offset).
 // Locate separators from the declaration suffix and .odin filename so drive
 // letters and the offset in a nested procedure key are not field separators.
-call_layout_endpoint :: proc(root,text:string,saving:bool) -> (string,string,bool) {
+call_layout_endpoint :: proc(root,text:string,saving:bool,paths:^map[string]string) -> (string,string,bool) {
     split:=strings.index(text,"::")
     if split<=0 { return "","",false }
     name:=split+2
@@ -106,12 +114,12 @@ call_layout_endpoint :: proc(root,text:string,saving:bool) -> (string,string,boo
     offset:=file[ext+1:]
     separator:=strings.index_byte(offset,':')
     if separator<=0 { return "","",false }
-    entry:=declaration_identity(root,text[:end],saving)
+    entry:=declaration_identity(root,text[:end],saving,paths)
     source:=project_identity_path(root,file[:ext],saving)
     return cat(entry,":",source,":",offset[:separator+1]),offset[separator+1:],true
 }
 
-layout_identity :: proc(root,key:string,saving:bool) -> string {
+layout_identity :: proc(root,key:string,saving:bool,paths:^map[string]string=nil) -> string {
     call:=strings.has_prefix(key,"relationships:path:v")
     fields:=0
     if call { fields=4 }
@@ -132,15 +140,15 @@ layout_identity :: proc(root,key:string,saving:bool) -> string {
     }
     prefix:=key[:len(key)-len(rest)]
     if call {
-        first,tail,ok:=call_layout_endpoint(root,rest,saving)
+        first,tail,ok:=call_layout_endpoint(root,rest,saving,paths)
         if !ok { return key }
         if strings.has_prefix(tail,"::") { return cat(prefix,first,tail) } // no target
-        second,options,valid:=call_layout_endpoint(root,tail,saving)
+        second,options,valid:=call_layout_endpoint(root,tail,saving,paths)
         if !valid { return key }
         return cat(prefix,first,second,options)
     }
     if strings.has_prefix(key,"relationships:") || strings.has_prefix(key,"overview:") {
-        return cat(prefix,declaration_identity(root,rest,saving))
+        return cat(prefix,declaration_identity(root,rest,saving,paths))
     }
     at:=strings.last_index(rest,"::")
     if at<=0 { return key }

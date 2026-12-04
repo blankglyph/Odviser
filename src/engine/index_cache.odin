@@ -310,12 +310,19 @@ encode_index_record :: proc(s:^Index_State,build:^Index_File_Build,relations:[]R
     return block.body[:]
 }
 
-save_index_cache :: proc(s:^Index_State,path:string,signature:u64) -> (error:string) {
+save_index_cache :: proc(s:^Index_State,path:string,signature:u64) -> string {
     owner:=context.allocator
     arena:mem.Dynamic_Arena; heap:=runtime.default_context().allocator
     mem.dynamic_arena_init(&arena,heap,heap); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    defer { if error!="" { error=strings.clone(error,owner) } }
+    // The editor can report this failure long after the worker returns.
+    // Clone before returning, while the scratch storage is still alive.
+    err:=save_index_cache_in_arena(s,path,signature)
+    if err!="" { return strings.clone(err,owner) }
+    return ""
+}
+
+save_index_cache_in_arena :: proc(s:^Index_State,path:string,signature:u64) -> string {
     // Imports precede the reference relations, which are in file/entry order.
     first_relation:=len(s.catalog.relations)
     for info in s.infos { first_relation-=info.relation_count }

@@ -10,7 +10,7 @@ import e "../engine"
 // must not become a directory, even in a different or still-unsaved project.
 reserved_project_output :: proc(name:string,report:bool)->bool {
     switch name {
-    case "project.json","layout.json","access.json","workspace.json","exploration-workspace.json",
+    case "project.json","layout.json","project.lock","access.json","workspace.json","exploration-workspace.json",
          "analysis-exclusions.json","analysis-exclusions.json.lock","tracking-snapshot.json",
          "catalog.json","cache","memory-reviews","build": return true
     case "memory-overview.json","memory-filtered.json","memory-selected.json",

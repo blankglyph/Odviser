@@ -43,7 +43,7 @@ when ODIN_TEST {
         loaded,err:=load_exploration_workspace(root)
         testing.expect(t,err=="" && len(loaded.annotations)==50 && loaded.annotations[49].notes=="Reviewed")
         for name in ([]string{"layout.json","workspace.json","exploration-workspace.json","analysis-exclusions.json",
-            "analysis-exclusions.json.lock","tracking-snapshot.json","catalog.json","access.json","memory-reviews/v2-example.json",
+            "project.lock","analysis-exclusions.json.lock","tracking-snapshot.json","catalog.json","access.json","memory-reviews/v2-example.json",
             "memory-reviews/reviews.lock","cache/index.bin","cache/index.bin.records/data","cache/index.bin.lock",
             "cache/memory.bin","build/program.exe","memory-overview.json","memory-selected.md","memory-filtered.json",".odviser-active.tmp"}) {
             path:=e.join_path(e.metadata_dir(root),name)

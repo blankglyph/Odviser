@@ -85,13 +85,16 @@ write_project_file :: proc(path:string,p:^Project) -> string {
     if p.version!=FORMAT_VERSION { return "Unsupported project version" }
     root:=absolute_path(filepath.dir(filepath.dir(path)))
     data,e:=marshal_project(p,root); if e!=nil { return fmt.aprintf("Cannot encode project: %v",e) }
-    return write_metadata_file(path,data)
+    return write_project_document(path,data,nil)
 }
 // Publish only complete files, including when two editor instances save.
 write_metadata_file :: proc(path:string,data:[]u8,replace_existing:=true,require_new:=false) -> string {
     tmp,err:=stage_metadata_file(path,data,context.temp_allocator)
     if err!="" { return err }
     defer os.remove(tmp)
+    return publish_staged_metadata(tmp,path,replace_existing,require_new)
+}
+publish_staged_metadata :: proc(tmp,path:string,replace_existing,require_new:bool) -> string {
     if !replace_existing || require_new {
         return publish_missing_metadata(tmp,path,require_new)
     } else if rename_err:=os.rename(tmp,path); rename_err!=nil { return fmt.aprintf("Cannot replace %s: %v",path,rename_err) }
