@@ -7,6 +7,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:strings"
+import "core:thread"
 import e "../engine"
 import gfx "../desktop"
 
@@ -135,36 +136,92 @@ Exploration_Report :: struct {
 save_workspace :: proc(a:^Editor) {
     if err:=save_editor(a); err!="" { a.status=err; return }
     if !a.explore_only { a.status="Project saved"; return }
-    a.save_catalog_pending=true
-    a.status="Workspace saved. The source catalog will save when indexing finishes."
+    a.pending_catalog_root=a.root
+    a.status="Workspace saved. Source catalog export pending."
     service_pending_catalog_save(a)
 }
 
-service_pending_catalog_save :: proc(a:^Editor) {
-    if !a.save_catalog_pending || a.catalog==nil && !e.job_done(a.index_job) { return }
-    a.save_catalog_pending=false
-    if err:=save_exploration_catalog(a); err!="" {
-        set_status(a,"Workspace saved. Could not save the source catalog. %s",err)
-    } else {
-        a.status="Workspace and source catalog saved"
+service_pending_catalog_save :: proc(a:^Editor,leaving:=false) -> string {
+    if a.pending_catalog_root=="" { return "" }
+    ready,err:=try_catalog_export(a,leaving)
+    if !ready && err=="" { return "" }
+    // Consume once, including failures. A later Save explicitly retries;
+    // an unwritable destination must not trigger a write on every frame.
+    a.pending_catalog_root=""
+    if err!="" {
+        set_status(a,"Could not save the source catalog. %s",err)
+        return a.status
     }
+    a.status="Workspace and source catalog saved"
+    return ""
 }
 
-save_exploration_catalog :: proc(a:^Editor) -> string {
-    if a.catalog==nil || a.catalog.cancelled { return "No source catalog is available." }
-    destination:=a.root
-    if err:=e.validate_project_metadata(destination); err!="" { return err }
+// Publication makes declarations and relationships immutable. Export directly
+// from the job, without installing tabs, requesting ASTs or starting Memory.
+try_catalog_export :: proc(a:^Editor,leaving:bool) -> (completed:bool,err:string) {
+    root:=a.pending_catalog_root
+    if !a.explore_only || a.protected_project || root!=a.root {
+        return false,"The requested workspace is no longer active."
+    }
+    for attempt in 0..<2 {
+        catalog:=a.catalog
+        job:=a.index_job
+        stale:=false
+        if job!=nil {
+            if job.kind!=.Index || job.root!=root { return false,"The index belongs to a different workspace." }
+            if e.is_stopping(job) { return false,"Indexing was cancelled." }
+            if !e.job_preview_ready(job) {
+                if !leaving { return false,"" }
+                if job.worker==nil { return false,"The index worker is unavailable." }
+                thread.join(job.worker)
+                if !e.job_preview_ready(job) { return false,"Indexing ended without a catalog." }
+            }
+            if e.job_done(job) {
+                if job.catalog.cancelled || e.is_stopping(job) { return false,"Indexing was cancelled." }
+                if job.exit_code!=0 { return false,fmt.aprintf("Indexing failed (exit code %d).",job.exit_code) }
+                stale=job.syntax.stale
+            }
+            catalog=&job.catalog
+        }
+        if catalog==nil { return false,"No source catalog is available." }
+        if catalog.cancelled { return false,"Indexing was cancelled." }
+        if catalog.root=="" || !same_path(catalog.root,root) { return false,"The catalog belongs to a different workspace." }
+        if catalog.unreadable_source!="" { return false,fmt.aprintf("Indexing could not read %s.",catalog.unreadable_source) }
+        signature,config_err:=current_catalog_signature(a,catalog.root)
+        if config_err!="" { return false,config_err }
+        if !stale && !catalog.syntax_stale && catalog.analysis_configuration==signature {
+            return true,save_exploration_catalog(root,catalog)
+        }
+        // A changed scope on disk or stale syntax may precede the next UI
+        // refresh. Replace only a demonstrably obsolete snapshot.
+        if attempt!=0 { break }
+        refresh_index(a,ignore_cache=stale || catalog.syntax_stale)
+        if !leaving { return false,"" }
+    }
+    return false,"The index no longer matches the project settings."
+}
+
+current_catalog_signature :: proc(a:^Editor,canonical_root:string) -> (u64,string) {
+    context.allocator=context.temp_allocator
+    config,err:=editor_index_config(a)
+    if err!="" { return 0,err }
+    resolved:=e.resolved_config(a.root,config)
+    return e.analysis_signature(e.index_cache_signature(canonical_root,&resolved),&resolved),""
+}
+
+save_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> string {
+    if err:=validate_project_open(destination); err!="" { return err }
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena)
     defer mem.dynamic_arena_destroy(&arena)
     allocator:=context.allocator
     context.allocator=mem.dynamic_arena_allocator(&arena)
     report:=Exploration_Report{
-        format_version=1,source_root=a.root,
+        format_version=1,source_root=destination,
         analysis="Static Odin AST relationships. Calls, type uses, global/constant references and imports are conservative; unresolved/conditional connections are flagged. This is not runtime data flow. Non-Odin service and native worker implementations are outside this catalog.",
-        file_count=a.catalog.file_count,relationships=a.catalog.relations,diagnostics=a.catalog.diagnostics,
+        file_count=catalog.file_count,relationships=catalog.relations,diagnostics=catalog.diagnostics,
     }
-    for entry in a.catalog.entries {
+    for entry in catalog.entries {
         append(&report.declarations,Exploration_Declaration{
             key=entry.key,name=entry.name,package_name=entry.package_name,package_path=entry.package_path,
             kind=fmt.aprintf("%v",entry.kind),signature=entry.signature,members=entry.members,

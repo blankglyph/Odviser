@@ -94,6 +94,14 @@ index_key_signature :: proc(s:^Index_State,key:string) -> Index_Key_Signature {
     return {exists=true,active=target.active,conditional=target.conditional,unique=s.symbol_counts[key]==1,kind=target.kind}
 }
 
+analysis_signature :: proc(index_signature:u64,config:^Config) -> u64 {
+    result:=index_signature
+    for setting in ([3]string{config.compiler,config.entry_package,config.working_directory}) {
+        result=index_order_append(result,setting)
+    }
+    return result
+}
+
 index_cache_signature :: proc(root:string,config:^Config) -> u64 {
     b:strings.Builder; strings.builder_init(&b,context.temp_allocator)
     fmt.sbprintf(&b,"%d\x00%s\x00%s\x00%v\x00%v\x00%s\x00%s\x00%s\x00",
