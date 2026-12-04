@@ -10,7 +10,7 @@ import gfx "../desktop"
 Project_Persistence :: struct {
     revision:e.Exploration_Revision,
     session_only,document_failed,workspace_failed,workspace_dirty:bool,
-    view_snapshot_pending:bool,
+    view_snapshot_pending,workspace_reset:bool,
     index_failed,memory_failed,scope_unreadable,workspace_unreadable:bool,
 }
 
@@ -54,6 +54,8 @@ persistence_notice :: proc(a:^Editor) -> string {
     if p.workspace_unreadable { return "Workspace unreadable. Reopen after restoring access." }
     if p.workspace_failed { return "Workspace not saved. Save to retry." }
     if p.scope_unreadable { return "Cannot read analysis exclusions. Using project defaults." }
+    if p.revision.reset { return "Old exploration metadata skipped. Saving starts a new layout." }
+    if p.workspace_reset { return "Invalid or outdated workspace. Saving replaces it with the current tabs." }
     if p.index_failed || p.memory_failed { return "Cache unavailable – analysis continues in memory." }
     return ""
 }

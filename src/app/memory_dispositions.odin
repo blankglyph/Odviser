@@ -52,28 +52,15 @@ memory_review_directory :: proc(a:^Editor)->(string,string) {
 memory_review_name :: proc(key:string)->string {
     return fmt.aprintf("v2-%s.json",key[:32])
 }
-legacy_memory_review_name :: proc(source,key:string)->string {
-    root:=source
-    when ODIN_OS==.Windows { root=strings.to_lower(source,context.temp_allocator) }
-    return fmt.aprintf("%s.json",memory_digest(fmt.tprintf("%s\x00%s",root,key))[:32])
-}
-memory_hex_digest :: proc(value:string,size:=64)->bool {
-    if len(value)!=size { return false }
+memory_hex_digest :: proc(value:string)->bool {
+    if len(value)!=64 { return false }
     for c in value { if !(c>='0' && c<='9' || c>='a' && c<='f') { return false } }
     return true
 }
 valid_memory_review :: proc(record:Memory_Disposition,name:string)->bool {
     if !memory_hex_digest(record.fingerprint) || !memory_hex_digest(record.anchor) ||
        record.instances<=0 || strings.trim_space(record.reason)=="" { return false }
-    switch record.version {
-    case 1:
-        // Verify the old naming convention using the recorded root,
-        // never treating it as a location from which to read a file.
-        return record.source_root!="" && name==legacy_memory_review_name(record.source_root,record.fingerprint)
-    case 2:
-        return record.source_root=="." && name==memory_review_name(record.fingerprint)
-    }
-    return false
+    return record.version==2 && record.source_root=="." && name==memory_review_name(record.fingerprint)
 }
 
 // Display paths can contain ../ for external dependencies. Their identity
@@ -238,10 +225,8 @@ memory_reviews_load :: proc(a:^Editor) {
     if !os.exists(dir) { return }
     files,io_err:=os.read_directory_by_path(dir,-1,context.temp_allocator)
     if io_err!=nil { r.load_error="Could not read saved memory reviews."; return }
-    legacy:=make(map[string]Memory_Disposition,context.temp_allocator)
-    conflicts:=make(map[string]bool,context.temp_allocator)
     for file in files {
-        if !strings.has_suffix(file.name,".json") { continue }
+        if !strings.has_prefix(file.name,"v2-") || !strings.has_suffix(file.name,".json") { continue }
         path:=e.join_path(dir,file.name)
         if e.validate_plain_path(path)!="" { r.load_error="A saved review has an unsafe path."; continue }
         bytes,read_err:=os.read_entire_file(path,context.temp_allocator)
@@ -249,22 +234,7 @@ memory_reviews_load :: proc(a:^Editor) {
         if read_err!=nil || json.unmarshal(bytes,&record)!=nil || !valid_memory_review(record,file.name) {
             r.load_error="A saved review is unreadable or has an unsupported version."; continue
         }
-        key:=record.fingerprint
-        if record.version==1 {
-            // A portable decision, including a reopened finding or a damaged
-            // replacement, always supersedes the original file.
-            if os.exists(e.join_path(dir,memory_review_name(key))) { continue }
-            if old,ok:=legacy[key]; ok && (old.intentional!=record.intentional || old.reason!=record.reason ||
-               old.instances!=record.instances || old.anchor!=record.anchor) { conflicts[key]=true }
-            legacy[key]=record
-        } else if record.intentional { r.records[key]=record }
-    }
-    for key,record in legacy {
-        if conflicts[key] {
-            r.load_error="Conflicting older reviews found. Review the finding again to choose a decision."
-            continue
-        }
-        if record.intentional { r.records[key]=record }
+        if record.intentional { r.records[record.fingerprint]=record }
     }
     for _,record in r.records { memory_review_scan(a,record.anchor) }
 }

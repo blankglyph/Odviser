@@ -29,9 +29,6 @@ workspace_file :: proc(p:^Workspace_Paths,file:string) -> string {
     } else if !os.is_absolute_path(file) {
         candidate:=e.join_path(p.root,file)
         if e.path_is_within(p.root,candidate) { result=candidate }
-    } else if e.path_is_within(p.root,file) {
-        // Version 1 saved absolute filenames, without recording the old root.
-        result=file
     } else if p.catalog!=nil {
         // Keep real dependencies. Never open an old project's file just
         // because it still exists at the path in a copied workspace.

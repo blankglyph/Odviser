@@ -10,7 +10,7 @@ import e "../engine"
 import sample "../../tests/fixtures/memory_runtime"
 
 @test
-memory_legacy_conflicts_and_changed_multiplicity_do_not_auto_accept :: proc(t:^testing.T) {
+memory_changed_multiplicity_and_invalid_reviews_do_not_auto_accept :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     base:=report_test_workspace(t)
@@ -21,18 +21,13 @@ memory_legacy_conflicts_and_changed_multiplicity_do_not_auto_accept :: proc(t:^t
     if !testing.expect(t,i>=0) { return }
     key:=memory_review_key(a,i)
     dir,_:=memory_review_directory(a)
-    for name in ([]string{"first","second"}) {
-        owner:=e.canonical_path(e.join_path(base,name))
-        record:=Memory_Disposition{version=1,source_root=owner,anchor=memory_review_anchor(a,i),
-                                   fingerprint=key,instances=1,reason=name,intentional=true}
-        bytes,_:=json.marshal(record)
-        testing.expect_value(t,e.write_metadata_file(e.join_path(dir,legacy_memory_review_name(owner,key)),bytes),"")
-    }
+    old:=e.join_path(dir,"0123456789abcdef0123456789abcdef.json")
+    testing.expect_value(t,e.write_metadata_file(old,[]u8{'{'}),"")
     b:=report_test_open(root,root); defer report_test_close(b)
     report_test_select(t,b)
     item:=b.cleanup_review.item
     _,accepted:=memory_disposition(b,item)
-    testing.expect(t,!accepted && strings.contains(b.cleanup_review.reviews.load_error,"Conflicting"))
+    testing.expect(t,!accepted && b.cleanup_review.reviews.load_error=="" && report_test_text(t,old)=="{")
     if !testing.expect(t,memory_save_disposition(b,item,"Chosen after review",true)) { return }
     record,ok:=memory_disposition(b,item)
     if !testing.expect(t,ok) { return }
@@ -136,54 +131,29 @@ memory_reviews_and_tracking_follow_project_copies :: proc(t:^testing.T) {
 }
 
 @test
-legacy_memory_decisions_and_runs_survive_moving :: proc(t:^testing.T) {
+memory_ignores_old_names_but_allows_explicit_snapshot_import :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=report_test_workspace(t); old:=e.join_path(base,"old"); moved:=e.join_path(base,"moved")
-    snapshot:=sample.observe("legacy",false)
-    key,legacy_leaf:string
-    {
-        a:=report_test_open(TRACKING_FIXTURE,old); defer report_test_close(a)
-        i:=tracking_test_warning(a,"skipped")
-        if !testing.expect(t,i>=0) { return }
-        key=strings.clone(memory_review_key(a,i))
-        root:=e.canonical_path(old)
-        record:=Memory_Disposition{version=1,source_root=root,anchor=memory_review_anchor(a,i),fingerprint=key,
-            intentional=true,instances=1,reason="Legacy reason",file="workload.odin",procedure="skipped"}
-        dir,_:=memory_review_directory(a)
-        data,_:=json.marshal(record)
-        legacy_leaf=legacy_memory_review_name(root,key)
-        testing.expect_value(t,e.write_metadata_file(e.join_path(dir,legacy_leaf),data),"")
-        when ODIN_OS==.Windows { root=strings.to_lower(root) }
-        name:=fmt.aprintf("tracking-%s.json",memory_digest(root)[:32])
-        bytes,_:=json.marshal(snapshot)
-        testing.expect_value(t,e.write_metadata_file(e.join_path(e.metadata_dir(old),name),bytes),"")
-    }
-    if !testing.expect(t,os.rename(old,moved)==nil) { return }
-    {
-        b:=report_test_open(moved,moved); defer report_test_close(b)
-        memory_reviews_load(b); tracking_restore(b)
-        item:=tracking_test_warning(b,"skipped"); d,ok:=memory_disposition(b,item)
-        testing.expect(t,ok && d.reason=="Legacy reason")
-        o:=b.cleanup_review.tracking.overlay
-        testing.expect(t,o!=nil && o.snapshot.run=="legacy" && o.matched==4)
-        testing.expect(t,memory_save_disposition(b,item,d.reason,false))
-        dir,_:=memory_review_directory(b)
-        testing.expect(t,os.exists(e.join_path(dir,legacy_leaf)) && os.exists(e.join_path(dir,memory_review_name(key))))
-    }
-    snapshot.run="second legacy"
-    bytes,_:=json.marshal(snapshot)
-    testing.expect_value(t,e.write_metadata_file(e.join_path(e.metadata_dir(moved),"tracking-0123456789abcdef0123456789abcdef.json"),bytes),"")
-    {
-        b:=report_test_open(moved,moved); defer report_test_close(b)
-        memory_reviews_load(b); tracking_restore(b)
-        _,accepted:=memory_disposition(b,tracking_test_warning(b,"skipped"))
-        testing.expect(t,!accepted && len(b.cleanup_review.reviews.records)==0,"An older decision must not revive a reopened finding")
-        testing.expect(t,b.cleanup_review.tracking.overlay==nil && strings.contains(b.status,"Multiple older"))
-        snapshot.run="explicit"
-        testing.expect(t,tracking_import(b,tracking_test_write(t,base,snapshot)))
-    }
-    c:=report_test_open(moved,moved); defer report_test_close(c)
-    tracking_restore(c); o:=c.cleanup_review.tracking.overlay
-    testing.expect(t,o!=nil && o.snapshot.run=="explicit" && o.matched==4)
+    root:=report_test_workspace(t)
+    a:=report_test_open(TRACKING_FIXTURE,root); defer report_test_close(a)
+    i:=tracking_test_warning(a,"skipped")
+    if !testing.expect(t,i>=0) { return }
+    key:=memory_review_key(a,i)
+    owner:=e.canonical_path(root)
+    record:=Memory_Disposition{version=1,source_root=owner,anchor=memory_review_anchor(a,i),fingerprint=key,
+        intentional=true,instances=1,reason="Old decision",file="workload.odin",procedure="skipped"}
+    dir,_:=memory_review_directory(a)
+    data,_:=json.marshal(record)
+    when ODIN_OS==.Windows { owner=strings.to_lower(owner) }
+    old:=e.join_path(dir,fmt.aprintf("%s.json",memory_digest(fmt.tprintf("%s\x00%s",owner,key))[:32]))
+    testing.expect_value(t,e.write_metadata_file(old,data),"")
+    run:=e.join_path(e.metadata_dir(root),fmt.aprintf("tracking-%s.json",memory_digest(owner)[:32]))
+    bytes,_:=json.marshal(sample.observe("previous",false))
+    testing.expect_value(t,e.write_metadata_file(run,bytes),"")
+    b:=report_test_open(root,root); defer report_test_close(b)
+    memory_reviews_load(b); tracking_restore(b)
+    _,ok:=memory_disposition(b,tracking_test_warning(b,"skipped"))
+    testing.expect(t,!ok && b.cleanup_review.reviews.load_error=="" && b.cleanup_review.tracking.overlay==nil)
+    testing.expect(t,tracking_import(b,run) && b.cleanup_review.tracking.overlay.matched==4)
+    testing.expect(t,report_test_text(t,old)==string(data) && report_test_text(t,run)==string(bytes))
 }

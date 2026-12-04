@@ -4,7 +4,7 @@ In **Memory overview → Runtime observations**, enter the path to a snapshot an
 
 Odviser keeps the active run in the project's `.odviser/tracking-snapshot.json`. Importing another snapshot switches runs. An invalid replacement leaves the previous run available. Opening a procedure after restarting Odviser restores the snapshot and checks its source against the current catalog. The whole-overview Markdown report includes unmatched records. Filtered and selected reports include records at the source sites in that selection. A separate runtime section identifies the checkpoint and its observations.
 
-If the current file is absent, Odviser looks for the old snapshot named for the current folder. After a move, it can also restore a single older `tracking-<hash>.json` file. If several remain and none matches the folder, choose the desired file in **Runtime observations**. An explicit import saves the chosen run under the new name and leaves the older files intact.
+Only `tracking-snapshot.json` restores automatically. To use a supported run from an older `tracking-<hash>.json` file, choose it in **Runtime observations**. Import saves the selected run under the current name and leaves the older file intact.
 
 Markdown and JSON both export the active snapshot. In JSON, `runtime_observations.total_records` counts the whole run. Its `observations` list contains the records included in this report. A selected path can have zero matches from a nonempty run. Static-only JSON omits `runtime_observations`. [Verification](memory-verification.md)
 

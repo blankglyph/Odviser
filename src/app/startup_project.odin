@@ -317,7 +317,7 @@ when ODIN_TEST {
     }
 
     @test
-    exploration_opens_a_layout_saved_for_another_path :: proc(t:^testing.T) {
+    exploration_resets_an_absolute_owner_on_save :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
         root:=test_project_path(t)
@@ -325,7 +325,13 @@ when ODIN_TEST {
         e.annotation(&layout,"main").notes="kept after the move"
         if !testing.expect(t,e.write_project_file(e.join_path(e.metadata_dir(root),"layout.json"),&layout)=="") { return }
         p,err:=load_exploration_workspace(root)
-        testing.expect(t,err=="" && p.exploration_source=="." && e.annotation(&p,"main").notes=="kept after the move",err)
+        testing.expect(t,err=="" && p.exploration_source=="." && len(p.annotations)==0,err)
+        selection,_:=e.resolve_exploration(root)
+        testing.expect(t,selection.revision.reset)
+        e.annotation(&p,"main").notes="new note"
+        testing.expect_value(t,e.save_exploration_project(root,&p,&selection.revision),"")
+        saved,msg:=load_exploration_workspace(root)
+        testing.expect(t,!selection.revision.reset && msg=="" && e.annotation(&saved,"main").notes=="new note")
     }
 
     @test

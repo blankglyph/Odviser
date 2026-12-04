@@ -14,11 +14,14 @@ prepare_disk_identities :: proc(p:^Project,root:string) {
     p.config.loaded_packages=slice.clone_to_dynamic(p.config.loaded_packages[:])
     p.config.library_roots=slice.clone_to_dynamic(p.config.library_roots[:])
     p.config.collections=slice.clone_to_dynamic(p.config.collections[:])
+    p.config.exclusions.paths=slice.clone(p.config.exclusions.paths)
+    p.config.entry_package=project_relative_name(root,p.config.entry_package)
+    p.config.working_directory=project_relative_name(root,p.config.working_directory)
     project_identities(p,root,true)
 }
 
 // Authored declarations and generated-file hashes already use unprefixed
-// paths relative to the project. Normalize only legacy absolute local paths.
+// paths relative to the project. Leave external paths unchanged.
 project_relative_name :: proc(root,path:string) -> string {
     if os.is_absolute_path(path) && path_is_within(root,path) {
         if rel,ok:=relative_path(root,path); ok { return rel }
@@ -41,6 +44,9 @@ project_identities :: proc(p:^Project,root:string,saving:bool) {
     for &path in p.config.loaded_packages { path=project_identity_path(root,path,saving) }
     for &path in p.config.library_roots { path=project_identity_path(root,path,saving) }
     for &c in p.config.collections { c.path=project_identity_path(root,c.path,saving) }
+    for &path in p.config.exclusions.paths { path=project_identity_path(root,path,saving) }
+    // An explicit local executable must stay distinct from a command on PATH.
+    p.config.compiler=project_identity_path(root,p.config.compiler,saving)
     p.config.odin_root=project_identity_path(root,p.config.odin_root,saving)
 }
 
