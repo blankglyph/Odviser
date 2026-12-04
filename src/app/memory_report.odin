@@ -250,7 +250,7 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
     b:=Memory_Report_Builder{a=a}
     b.analysis_scope=strings.clone(memory_scope_label(a,v.scope.projection.reach.scope))
     b.version=1; b.source_root=a.root; b.target=strings.clone(memory_report_target(a)); b.configuration=a.project.config
-    b.configuration.exclusions=a.catalog.analysis_settings.exclusions
+    b.configuration.exclusions=e.disk_analysis_exclusions(a.root,a.catalog.analysis_settings.exclusions)
     b.configuration.defines={}; append(&b.configuration.defines,..a.catalog.build_defines); b.configuration.target=a.catalog.build_target
     b.include_tests=a.include_tests; b.scope=scope; b.section=v.overview_section; b.selected_step= -1
     if scope!=.Overview { b.search=strings.clone(string(f.bytes[:f.length])); b.group=f.group; b.level=f.level; b.intentional_only=f.intentional_only }

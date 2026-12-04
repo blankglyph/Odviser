@@ -3,6 +3,7 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:sync"
 import e "../engine"
 
 editor_source_exclusion :: proc(a:^Editor,path:string,directory:=false) -> e.Exclusion_Reason {
@@ -33,6 +34,9 @@ read_analysis_scope :: proc(root:string,fallback:e.Analysis_Exclusions,unavailab
     return scope,""
 }
 
+// POSIX record locks are process-wide. Serialize local edits through close too.
+analysis_scope_mutex:sync.Mutex
+
 // An empty target selects the test-file rule. Reload under the lock so two
 // windows editing different paths preserve each other's choices.
 save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string {
@@ -43,6 +47,7 @@ save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string 
     if err:=e.validate_project_metadata(a.root); err!="" { return err }
     path:=analysis_scope_path(a.root)
     lock_path:=e.cat(path,".lock")
+    sync.mutex_lock(&analysis_scope_mutex); defer sync.mutex_unlock(&analysis_scope_mutex)
     lock,err:=e.open_metadata_lock(lock_path,a.persistence.owner)
     if err!="" { return err }
     defer os.close(lock)
@@ -50,21 +55,18 @@ save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string 
     scope,message:=read_analysis_scope(a.root,a.project.config.exclusions)
     if message!="" { return message }
     if target=="" { scope.tests=exclude } else {
+        resolved:=e.resolve_path(a.root,target)
         paths:[dynamic]string; found:=false
         for rule in scope.paths {
-            if e.same_path(e.resolve_path(a.root,rule),target) {
+            if rule!="" && e.same_path(e.resolve_path(a.root,rule),resolved) {
                 found=true; if !exclude { continue }
             }
             append(&paths,rule)
         }
-        if exclude && !found {
-            rule:=e.canonical_path(target)
-            if e.path_is_within(a.root,target) { rule,_=e.relative_path(a.root,target) }
-            append(&paths,rule)
-        }
+        if exclude && !found { append(&paths,e.canonical_path(resolved)) }
         scope.paths=paths[:]
     }
-    data,encode_error:=json.marshal(scope,{pretty=true})
+    data,encode_error:=json.marshal(e.disk_analysis_exclusions(a.root,scope),{pretty=true})
     if encode_error!=nil { return "Cannot encode analysis exclusions." }
     return e.write_metadata_file(path,data,owner=a.persistence.owner)
 }

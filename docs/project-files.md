@@ -58,6 +58,8 @@ Notes, tags, favorites, and saved graph positions follow project-local declarati
 
 Local compiler paths, entry packages, working directories and exclusions travel with the project. External paths still refer to their original locations. A bare compiler command such as `odin` still uses the system search path.
 
+Until the first exclusion edit, Odviser uses the rules in the project document. Each edit, including a change to **Exclude test files from analysis**, saves the complete rule set in `.odviser/analysis-exclusions.json`. This file takes precedence when reopening the project. Project documents, exclusion settings and Memory report configurations store local rules relative to the project root (for example, `./archive`). Absolute external rules stay absolute.
+
 Save the workspace before copying the project, and include its `.odviser` folder. Version 2 of both workspace files stores project-local source bookmarks relative to the opened folder. Active tabs, unopened tabs, and saved navigation resolve those bookmarks against the new location. A missing local file stays unavailable even if the original project still exists.
 
 Close the project before moving or renaming its folder. While it is open, Odviser retains a directory handle for that session. If the folder disappears or another folder takes its place, Odviser refuses to save into the old location, even if the replacement contains identical documents. Restore the original folder at its original location and retry Save to keep unsaved changes. Reopening the replacement starts a new session and can require discarding unsaved edits.
