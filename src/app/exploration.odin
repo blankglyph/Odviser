@@ -1,7 +1,6 @@
 package main
 
 import "core:os"
-import "core:path/filepath"
 
 import "core:fmt"
 import "core:mem"
@@ -46,11 +45,15 @@ set_relationship_filters :: proc(a:^Editor,filters:e.Relationship_Filter) {
 }
 
 capture_editor :: proc(a:^Editor,path:string) -> bool {
-    destination:=e.absolute_path(path)
-    if err:=validate_diagnostic_output(destination,a.root if a.explore_only else ""); err!="" { a.status=err; return false }
-    if err:=os.make_directory_all(filepath.dir(destination)); err!=nil && err!=.Exist { a.status="Cannot create the screenshot directory."; return false }
-    if !gfx.screenshot(destination) { a.status="Could not save screenshot."; return false }
+    if err:=editor_output_error(a,path); err!="" { set_status(a,"%s: %s",path,err); return false }
+    png:=gfx.screenshot_png()
+    if len(png)==0 { a.status="Could not encode screenshot."; return false }
+    if err:=write_diagnostic(a,path,png); err!="" { set_status(a,"%s: %s",path,err); return false }
     return true
+}
+
+capture_requested :: proc(a:^Editor) {
+    if a.screenshot!="" && !capture_editor(a,a.screenshot) { fmt.eprintln(a.status); os.exit(2) }
 }
 
 frame_relationship_view :: proc(a:^Editor,focus:string) {

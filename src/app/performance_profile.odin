@@ -4,10 +4,7 @@ import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
-import "core:path/filepath"
 import "core:slice"
-import "core:strings"
-import e "../engine"
 import gfx "../desktop"
 
 Profile_Stage :: enum { Prepare, Header, Explorer, Inspector, Source, Input, Canvas, Render, Present }
@@ -102,9 +99,8 @@ profile_end :: proc(a:^Editor) -> bool {
 write_ui_profile :: proc(a:^Editor,report:$T) {
     p:=&a.profile
     if p.output!="" {
-        path:=e.absolute_path(p.output)
-        if err:=validate_diagnostic_output(path,a.root if a.explore_only else ""); err!="" { fmt.eprintln(err); os.exit(2) }
-        _=os.make_directory_all(filepath.dir(path)); data,err:=json.marshal(report,{pretty=true})
-        if err!=nil || os.write_entire_file(path,data)!=nil { fmt.eprintln("Cannot save UI profile"); os.exit(2) }
+        data,err:=json.marshal(report,{pretty=true})
+        if err!=nil { fmt.eprintln("Cannot encode UI profile"); os.exit(2) }
+        if failure:=write_diagnostic(a,p.output,data); failure!="" { fmt.eprintln(p.output,failure); os.exit(2) }
     }
 }

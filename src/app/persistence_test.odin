@@ -73,6 +73,13 @@ when ODIN_TEST {
         restored:e.Graph
         testing.expect(t,e.apply_layout(&p,body_key,&restored) && restored.pan==e.Vec2{123,456})
         refresh_index(a); await_reindexed_memory(t,a)
+        // Memory finishes its own cache write before becoming ready, but it
+        // can use the catalog preview while the index worker is still saving.
+        if !testing.expect(t,a.index_job!=nil && a.catalog==&a.index_job.catalog) { return }
+        thread.join(a.index_job.worker)
+        testing.expect_value(t,a.index_job.exit_code,0)
+        testing.expect_value(t,a.index_job.cache_error,"")
+        testing.expect(t,!a.persistence.memory_failed)
         testing.expect(t,os.exists(editor_index_cache_path(a)) && os.exists(editor_memory_cache_path(a)))
         testing.expect(t,open_project_directory(a,other) && !a.persistence.session_only)
     }

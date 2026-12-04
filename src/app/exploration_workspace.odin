@@ -3,7 +3,6 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
-import "core:strings"
 import e "../engine"
 
 ODVISER_HOME :: #config(ODVISER_HOME, "")
@@ -33,26 +32,11 @@ validate_project_open :: proc(root:string) -> string {
     return e.validate_project_metadata(root)
 }
 
-validate_diagnostic_output :: proc(path,read_only_source:string) -> string {
-    if read_only_source!="" && e.path_is_within(read_only_source,path) && !e.path_is_within(e.metadata_dir(read_only_source),path) {
-        return "Save diagnostics inside the project’s .odviser folder or outside the source project."
-    }
-    return e.validate_plain_path(path)
-}
-
 load_exploration_workspace :: proc(root:string,revision:^e.Exploration_Revision=nil) -> (e.Project,string) {
     selected,err:=e.resolve_exploration(root)
     if err!="" { return {},err }
     if revision!=nil { revision^=selected.revision }
     return selected.project,""
-}
-validate_screenshot :: proc(a:^Editor) -> string {
-    if a.screenshot=="" { return "" }
-    path:=e.absolute_path(a.screenshot)
-    if err:=validate_diagnostic_output(path,a.root if a.explore_only else ""); err!="" { return err }
-    a.screenshot=strings.clone(path)
-    if err:=os.make_directory_all(filepath.dir(path)); err!=nil && !os.is_directory(filepath.dir(path)) { return fmt.aprintf("Cannot create screenshot directory: %v",err) }
-    return ""
 }
 load_editor_project :: proc(root:string,exploring:^bool,protected:^bool,revision:^e.Exploration_Revision=nil) -> (p:e.Project,err:string) {
     exploring^=exploring^ || project_requires_exploration(root)
@@ -88,7 +72,7 @@ prepare_editor_project :: proc(a:^Editor) -> string {
             a.status="Project loaded" if os.exists(e.project_path(a.root)) else "New project. Create a procedure or open a project directory."
         }
     }
-    return validate_screenshot(a)
+    return prepare_diagnostic_outputs(a)
 }
 validate_compiler_workspace :: proc(root:string,config:e.Config) -> string {
     for path in ([]string{root,e.resolve_path(root,config.entry_package),e.resolve_path(root,config.working_directory),e.join_path(root,".odviser","build"),e.executable_path(root)}) {

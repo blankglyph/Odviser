@@ -299,12 +299,20 @@ end_frame :: proc() {
     if now<deadline { sdl.DelayPrecise(deadline-now) }
     state.tick=sdl.GetTicksNS()
 }
-screenshot :: proc(path:string) -> bool {
-    if state.target==nil { return false }
+screenshot_png :: proc() -> []u8 {
+    if state.target==nil { return nil }
     _=sdl.SetRenderTarget(state.renderer,state.target)
     defer _=sdl.SetRenderTarget(state.renderer,nil)
     surface:=sdl.RenderReadPixels(state.renderer,nil)
-    if surface==nil { return false }
+    if surface==nil { return nil }
     defer sdl.DestroySurface(surface)
-    return sdl.SavePNG(surface,strings.clone_to_cstring(path,context.temp_allocator))
+    stream:=sdl.IOFromDynamicMem()
+    if stream==nil { return nil }
+    defer sdl.CloseIO(stream)
+    if !sdl.SavePNG_IO(surface,stream,false) { return nil }
+    size:=sdl.GetIOSize(stream)
+    if size<=0 || sdl.SeekIO(stream,0,.SEEK_SET)!=0 { return nil }
+    png:=make([]u8,size,context.temp_allocator)
+    if sdl.ReadIO(stream,raw_data(png),uint(size))!=uint(size) { return nil }
+    return png
 }
