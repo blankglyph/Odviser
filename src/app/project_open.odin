@@ -11,6 +11,55 @@ import gfx "../desktop"
 import e "../engine"
 import ui "../ui"
 
+initialize_editor_workspace :: proc(a:^Editor) {
+    a.workspace={}
+    heap:=runtime.default_context().allocator
+    a.catalog_expanded.states=make(map[string]bool,heap)
+    a.catalog_filter_expanded.states=make(map[string]bool,heap)
+    a.catalog_selected_index=-1
+    a.definition_links_enabled=true; a.group_by_file=true; a.relation_depth=1
+    a.left_width=275; a.right_width=285; a.bottom_height=210; a.graph_sidebar_width=GRAPH_SIDEBAR_WIDTH
+}
+
+apply_project_defaults :: proc(a:^Editor) {
+    e.set_default_odin_root(&a.project.config)
+    fill_settings(a)
+    layout:=a.project.workspace
+    if layout.left_width>0 { a.left_width=layout.left_width }
+    if layout.right_width>0 { a.right_width=layout.right_width }
+    if layout.bottom_height>0 { a.bottom_height=layout.bottom_height }
+    if len(a.project.graphs)>0 {
+        id:=layout.active_graph
+        if e.graph_by_id(&a.project,id)==nil { id=a.project.graphs[len(a.project.graphs)-1].id }
+        open_graph(a,id)
+        if !a.explore_only { _=generate_project(a,false) }
+    }
+}
+
+// No worker may still be reading the catalog when its job arena is released.
+release_editor_workspace :: proc(a:^Editor) {
+    // Keep command-line options, but discard samples and navigation sites
+    // that refer to the outgoing catalog.
+    p:=&a.profile
+    delete(p.samples); delete(p.navigation.samples); delete(p.loading_frames)
+    p^={count=p.count,output=p.output,procedure=p.procedure,memory=p.memory,navigation={procedure=p.navigation.procedure}}
+    clear_editor_tabs(a)
+    stop_source_scan(a)
+    e.destroy_job(a.process_job)
+    e.destroy_job(a.index_job)
+    e.destroy_syntax_store(&a.syntax_store)
+    clear_editor_history(a)
+    release_source_state(a); delete(a.source_history.entries)
+    destroy_source_outline(&a.source_outline); delete(a.source_links.targets)
+    destroy_memory_view(&a.memory_view)
+    destroy_catalog_tree_cache(&a.catalog_tree_cache)
+    clear_catalog_tree_expansion(&a.catalog_expanded); delete(a.catalog_expanded.states)
+    clear_catalog_tree_expansion(&a.catalog_filter_expanded); delete(a.catalog_filter_expanded.states)
+    clear(&a.selection)
+    mem.dynamic_arena_free_all(&a.generated_arena)
+    mem.dynamic_arena_free_all(&a.view_arena)
+}
+
 // All entry points share project switching, including the native picker and
 // the folder browser used on other platforms.
 open_project_directory :: proc(a:^Editor,path:string) -> bool {
@@ -33,62 +82,13 @@ open_project_directory :: proc(a:^Editor,path:string) -> bool {
     if same_path(root,a.root) && exploring==a.explore_only { a.popup=.None; return true }
     if save_error:=save_editor_on_leave(a); save_error!="" { a.status=save_error; return false }
 
-    // Retire jobs before exposing another project: an old indexing result or
-    // process output must never appear in the newly opened workspace.
-    clear_editor_tabs(a)
-    invalidate_catalog_tree_cache(&a.catalog_tree_cache)
-    a.save_catalog_pending=false
-    a.workspace_memory_to_restore=nil
-    a.catalog=nil
-    e.destroy_job(a.index_job); a.index_job=nil
-    e.destroy_syntax_store(&a.syntax_store)
-    e.destroy_job(a.process_job); a.process_job=nil
-    stop_source_scan(a); a.syntax_retry=false
-    clear_editor_history(a)
-    a.files=nil; a.diagnostics=nil; a.view={}; a.relationship_files={}
-    mem.dynamic_arena_free_all(&a.generated_arena)
-    mem.dynamic_arena_free_all(&a.view_arena)
     if !install_project(a,p) { a.status="Cannot prepare the project document"; return false }
+    release_editor_workspace(a)
+    ui.reset_workspace(&a.ui)
+    initialize_editor_workspace(a)
     a.root=strings.clone(root); a.explore_only=exploring
-    a.dirty=false; a.protected_project=false; a.viewing=false
-    a.view_mode=a.preferred_view_mode; a.visual_code_selection_unavailable=false; a.mode_views={}; a.visual_code_root_key=""; a.visual_code_root_source={}; a.body_entry_key=""; a.body_source={}
-    a.source_location={}; clear_source_text(a); a.view_key=""; a.entry_key=""; a.catalog_selected_index=-1
-    set_source_view_content(a,{})
-    a.source_view_selection={}
-    a.type_view={}
-    a.import_view={}
-    forget_view_selection(a)
-    a.relation_focus=""; a.relation_overview=false; a.relationship_filters=nil
-    a.active_graph=0; a.scope=0; a.selected=0; a.inspect_id=0
-    a.node_input_edit={}; a.node_name_edit={}; a.node_string_edit={}; a.node_type_edit={}; a.node_control_hover=false; a.operator_node=0
-    ui.set_focus(&a.ui,0)
-    a.ui.autoscroll={}
-    clear(&a.selection); clear(&a.navigation); clear(&a.move_positions)
-    a.moving=false; a.box_select=false; a.box_armed=false; a.grab=false
-    a.cutting=false; a.lazy=false; a.drag_catalog=false; a.splitter=.None
-    a.wire_node=0; a.wire_socket=0; a.pending_node=0; a.pending_socket=0; a.replace_id=0
-    a.tab_scroll=0; a.catalog_scroll=0; a.source_scroll=0; a.source_tab=0
-    clear_catalog_tree_expansion(&a.catalog_expanded); a.catalog_reset_scroll=true; a.catalog_filter_hash=0
-    clear_catalog_tree_expansion(&a.catalog_filter_expanded)
-    a.catalog_click_key=""; a.click_node=0; a.pending_click_node=0
-    a.catalog_browse_key=""; a.catalog_browse_directory=""
-    a.catalog_reveal_workspace=false; a.catalog_revealed_workspace={}
-    a.explorer_context_selection={}
-    a.explorer_selected_path=""; a.explorer_context_path=""; a.explorer_reveal_path=""; a.explorer_error=""
-    text_set(&a.query,""); text_set(&a.filter_package,""); text_set(&a.filter_tag,"")
-    a.hidden_catalog_kinds={}; a.favorite_only=false; a.show_inactive=false
-    e.set_default_odin_root(&a.project.config)
-    if p.workspace.left_width>0 {
-        a.left_width=p.workspace.left_width; a.right_width=p.workspace.right_width; a.bottom_height=p.workspace.bottom_height
-    }
-    if len(p.graphs)>0 {
-        id:=p.workspace.active_graph
-        if e.graph_by_id(&a.project,id)==nil { id=p.graphs[len(p.graphs)-1].id }
-        open_graph(a,id)
-    }
-    if a.preferred_view_mode!=.VisualCode { a.view_mode=a.preferred_view_mode; a.viewing=false }
-    a.framed=false; a.popup=.None
-    fill_settings(a); refresh_index(a)
+    apply_project_defaults(a)
+    refresh_index(a)
     load_editor_workspace(a)
     if err:=remember_startup_project(a); err!="" { fmt.eprintln(err) }
     return true
@@ -140,7 +140,8 @@ project_folder_ui :: proc(a:^Editor) {
         home,err:=os.user_home_dir(context.temp_allocator)
         if err==nil { browse_project_folder(a,home) }; return
     }
-    if button(ctx,"Open this folder") { _=open_project_directory(a,a.folder_path); return }
+    // Like Open Recent, switch after the active UI frame has finished.
+    if button(ctx,"Open this folder") { a.pending_recent=Startup_Project_Selection{root=a.folder_path}; close_popup(a); return }
     if a.folder_error!="" { row(ctx,50); ui.text(ctx,a.folder_error) }
     if len(a.folder_names)==0 && a.folder_error=="" { row(ctx,24); ui.label(ctx,"No subfolders. You can open this folder.") }
     for name in a.folder_names {

@@ -198,7 +198,7 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
     a.catalog_reset_scroll=false
     catalog_tree_container(a).scroll=state.explorer_scroll
     a.graph_sidebar_open=state.graph_sidebar_open
-    a.graph_sidebar_width=state.graph_sidebar_width
+    if state.graph_sidebar_width>0 { a.graph_sidebar_width=state.graph_sidebar_width }
 
     heap:=runtime.heap_allocator()
     a.tabs.items=make([dynamic]^Editor_Tab,0,len(state.tabs),heap)

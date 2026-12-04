@@ -83,7 +83,7 @@ profile_end :: proc(a:^Editor) -> bool {
         when ODIN_OS==.Windows { memory.process_peak_working_set_bytes=profile_peak_working_set() }
         report.memory=memory
         fmt.println("Memory overview:",report.memory.?)
-        delete(p.loading_frames)
+        delete(p.loading_frames); p.loading_frames=nil
     }
     totals:=make([dynamic]f64,context.temp_allocator)
     for stage in 0..<9 {
