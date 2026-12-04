@@ -5,6 +5,7 @@ import "core:mem"
 import "core:os"
 import "core:sync"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import e "../engine"
 
@@ -95,6 +96,16 @@ when ODIN_TEST {
 
     @test
     first_visit_rechecks_sources_edited_after_preloading :: proc(t:^testing.T) {
+        check_edited_preload(t,installed=true)
+    }
+
+    @test
+    first_visit_rechecks_completed_preload_before_installation :: proc(t:^testing.T) {
+        check_edited_preload(t,installed=false)
+        check_edited_preload(t,installed=false,protected=true)
+    }
+
+    check_edited_preload :: proc(t:^testing.T,installed:bool,protected:=false) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
         local:=memory_cache_test_workspace(t); source:=e.join_path(local,"source")
@@ -110,17 +121,22 @@ when ODIN_TEST {
             mem.dynamic_arena_destroy(&a.session_arena); delete(a.status_owned,runtime.heap_allocator())
         }
         a.project=e.new_project(); a.view_mode=.Source; a.tabs.items[0].map_kind=.None
-        a.local_root=local
+        a.local_root=local; a.protected_project=protected
         v:=&a.cleanup_review
-        for _ in 0..<5000 {
-            service_memory_preload(a); if v.ready { break }; time.sleep(time.Millisecond)
+        service_memory_preload(a)
+        if !testing.expect(t,v.pending!=nil) { return }
+        thread.join(v.pending.worker)
+        if installed {
+            service_memory_preload(a)
+            if !testing.expect(t,v.ready && len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Released) { return }
+        } else {
+            if !testing.expect(t,!v.ready && len(v.pending.overview.allocations)==1 && v.pending.overview.allocations[0].fate==.Released) { return }
         }
-        if !testing.expect(t,v.ready && len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Released) { return }
         stat,_:=os.stat(path,context.temp_allocator)
         if !testing.expect(t,os.write_entire_file(path,after)==nil && os.chtimes(path,stat.access_time,stat.modification_time)==nil) { return }
         a.tabs.request={kind=.MemoryOverview}; service_editor_tab_request(a)
         prepare_cleanup_review(a)
-        if !testing.expect(t,!v.ready && v.pending!=nil && v.pending.verify_only) { return }
+        if !testing.expect(t,!v.ready && v.pending!=nil && v.pending.verify_only==installed) { return }
         await_reindexed_memory(t,a)
         testing.expect(t,v.ready && !v.cache_hit && len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Unreleased)
     }

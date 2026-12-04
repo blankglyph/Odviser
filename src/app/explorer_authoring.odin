@@ -53,7 +53,7 @@ explorer_reveal :: proc(a:^Editor,path:string,kind:Catalog_Tree_Kind) {
     }
     text_set(&a.query,""); text_set(&a.filter_package,""); text_set(&a.filter_tag,""); a.hidden_catalog_kinds={}; a.favorite_only=false
     a.explorer_reveal_path=strings.clone(path)
-    refresh_index(a,restart=true)
+    refresh_index(a)
 }
 
 explorer_create_submit :: proc(a:^Editor) -> bool {

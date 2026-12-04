@@ -68,5 +68,5 @@ save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string 
 
 set_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) {
     if err:=save_analysis_exclusion(a,target,exclude); err!="" { set_status(a,"%s",err); return }
-    refresh_index(a,restart=true)
+    refresh_index(a)
 }

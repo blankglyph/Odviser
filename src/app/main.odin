@@ -422,8 +422,10 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     config.exclusions=scope
     a.index_job=e.start_job(.Index,a.root,config,cache_path=editor_index_cache_path(a),ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store)
 }
-refresh_index :: proc(a:^Editor,ignore_cache:=false,restart:=false) {
-    if !restart && a.index_job!=nil && !e.job_done(a.index_job) { a.status="Indexing is already running"; return }
+refresh_index :: proc(a:^Editor,ignore_cache:=false) {
+    // A published catalog can already have Memory results while its worker
+    // is saving. Retire all readers before start_editor_index joins that job
+    // and snapshots the latest settings, even if indexing is still underway.
     invalidate_tab_catalogs(a)
     memory_forget(&a.memory_view)
     if a.viewing { store_view(a); a.viewing=false }
