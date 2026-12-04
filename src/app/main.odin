@@ -394,7 +394,7 @@ open_body :: proc(a:^Editor,entry:^e.Catalog_Entry,keep_navigation:=false) {
         if node.kind==.Defer || node.kind==.Slice || node.kind==.Continue { version=max(version,15) }
         if node.kind==.ConditionalOperand || node.kind==.BinaryOperator || node.kind==.ImplicitSelector { version=max(version,14) }
     }
-    relative,_:=e.relative_path(a.root,entry.source.file)
+    relative:=e.projection_file_identity(a.root,entry.source.file)
     a.view_key=fmt.aprintf("body:v%d:%s::%s:%d",version,relative,entry.name,entry.source.offset)
     a.viewing=true; a.scope=a.view.root_scope; a.selected=0; a.inspect_id=0; clear(&a.selection); if !restore_projected_layout(a) { frame_procedure_flow(a) }
     set_status(a,"%s body / Double-click a call to open it. Tab returns to the parent.",entry.name)

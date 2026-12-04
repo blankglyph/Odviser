@@ -50,40 +50,22 @@ workspace_file :: proc(p:^Workspace_Paths,file:string) -> string {
     return result
 }
 
-workspace_key :: proc(p:^Workspace_Paths,key:string) -> string {
-    at:=strings.index(key,"::")
-    if at<=0 { return key }
-    path:=key[:at]
-    if p.saving {
-        if !os.is_absolute_path(path) { return key }
-        return e.cat(workspace_file(p,path),key[at:])
-    }
-    if path=="." || strings.has_prefix(path,"./") {
-        file:=workspace_file(p,path)
-        if file=="" { return "" }
-        return e.cat(e.canonical_path(file),key[at:])
-    }
-    return key
-}
-
 workspace_selection_paths :: proc(p:^Workspace_Paths,s:^View_Selection) {
-    s.entry_key=workspace_key(p,s.entry_key)
+    s.entry_key=e.declaration_identity(p.root,s.entry_key,p.saving)
+    s.view_key=e.layout_identity(p.root,s.view_key,p.saving)
     s.entry_source.file=workspace_file(p,s.entry_source.file)
     s.source.file=workspace_file(p,s.source.file)
     s.path=workspace_file(p,s.path)
 }
 
 workspace_location_paths :: proc(p:^Workspace_Paths,n:^Nav_Location) {
-    focus:=n.relation_focus
-    n.relation_focus=workspace_key(p,focus)
+    n.relation_focus=e.declaration_identity(p.root,n.relation_focus,p.saving)
     // open_call_query rebuilds this composite key from the two selections.
     if p.saving && n.kind==.CallPath { n.view_key="" }
-    if focus!="" && focus!=n.relation_focus && (n.kind==.Overview || n.kind==.Relations) {
-        n.view_key=e.replace_text(n.view_key,focus,n.relation_focus)
-    }
-    n.entry_key=workspace_key(p,n.entry_key)
-    n.body_entry_key=workspace_key(p,n.body_entry_key)
-    n.visual_code_root_key=workspace_key(p,n.visual_code_root_key)
+    n.view_key=e.layout_identity(p.root,n.view_key,p.saving)
+    n.entry_key=e.declaration_identity(p.root,n.entry_key,p.saving)
+    n.body_entry_key=e.declaration_identity(p.root,n.body_entry_key,p.saving)
+    n.visual_code_root_key=e.declaration_identity(p.root,n.visual_code_root_key,p.saving)
     n.body_source.file=workspace_file(p,n.body_source.file)
     n.visual_code_root_source.file=workspace_file(p,n.visual_code_root_source.file)
     n.call_site.file=workspace_file(p,n.call_site.file)

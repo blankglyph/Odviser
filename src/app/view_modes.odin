@@ -75,7 +75,7 @@ open_procedure_root :: proc(a:^Editor,entry:^e.Catalog_Entry=nil,keep_navigation
     a.view_key="procedure-root:v1:empty"
     if entry!=nil {
         a.visual_code_root_key=strings.clone(entry.key); a.visual_code_root_source=entry.source; a.visual_code_root_source.file=strings.clone(entry.source.file)
-        relative,_:=e.relative_path(a.root,entry.source.file)
+        relative:=e.projection_file_identity(a.root,entry.source.file)
         a.view_key=fmt.aprintf("procedure-root:v1:%s::%s:%d",relative,entry.name,entry.source.offset)
     }
     set_catalog_selected_entry(a,entry)

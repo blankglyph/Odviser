@@ -57,7 +57,7 @@ open_type_root :: proc(a:^Editor,entry:^e.Catalog_Entry,keep_navigation:=false) 
     load_type_view(a,entry)
     a.visual_code_selection_unavailable=false; a.body_entry_key=""; a.body_source={}; a.relation_focus=""; a.relation_overview=false
     a.visual_code_root_key=strings.clone(entry.key); a.visual_code_root_source=entry.source; a.visual_code_root_source.file=strings.clone(entry.source.file)
-    relative,_:=e.relative_path(a.root,entry.source.file)
+    relative:=e.projection_file_identity(a.root,entry.source.file)
     a.view_key=fmt.aprintf("type-root:v1:%s::%s:%d",relative,entry.name,entry.source.offset)
     set_catalog_selected_entry(a,entry)
     mem.dynamic_arena_free_all(&a.view_arena)

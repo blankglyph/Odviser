@@ -119,7 +119,8 @@ save_project :: proc(root:string,p:^Project) -> string {
 }
 write_project_file :: proc(path:string,p:^Project) -> string {
     if p.version!=FORMAT_VERSION { return "Unsupported project version" }
-    data,e:=marshal_project(p); if e!=nil { return fmt.aprintf("Cannot encode project: %v",e) }
+    root:=absolute_path(filepath.dir(filepath.dir(path)))
+    data,e:=marshal_project(p,root); if e!=nil { return fmt.aprintf("Cannot encode project: %v",e) }
     return write_metadata_file(path,data)
 }
 // Publish only complete files, including when two editor instances save.
@@ -146,7 +147,15 @@ load_project_file :: proc(path:string) -> (p:Project,err:string) {
     defer delete(data,runtime.heap_allocator())
     if j:=json.unmarshal(data,&p); j!=nil { return p,fmt.aprintf("Invalid project JSON: %v",j) }
     restore_literal_bytes(&p)
-    if !normalize_project(&p) { return p,"Unsupported project version; source and project were left intact" }; return
+    if !normalize_project(&p) { return p,"Unsupported project version; source and project were left intact" }
+    root:=absolute_path(filepath.dir(filepath.dir(path)))
+    // Some older layouts explicitly identify the previous source tree.
+    // Rebase only that tree, without consulting files at the old location.
+    if os.is_absolute_path(p.exploration_source) && !same_path(p.exploration_source,root) {
+        project_identities(&p,p.exploration_source,true)
+    }
+    project_identities(&p,root,false)
+    return
 }
 write_generated :: proc(root:string,p:^Project,files:[]Generated_File) -> string {
     if p.exploration_source!="" { return "Generation is disabled for read-only exploration workspaces" }

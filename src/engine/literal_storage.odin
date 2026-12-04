@@ -16,7 +16,7 @@ literal_storage_sockets :: proc(sockets:[]Socket) -> [dynamic]Socket {
 // Serialize copies, never changing the live graph. Odin strings can contain
 // bytes that are not UTF-8, while JSON strings cannot represent those bytes.
 // Optional byte arrays preserve them without changing the format version or IDs.
-marshal_project :: proc(p:^Project) -> ([]u8,json.Marshal_Error) {
+marshal_project :: proc(p:^Project,root:="") -> ([]u8,json.Marshal_Error) {
     serial:=p^
     serial.graphs=make([dynamic]Graph,len(p.graphs),context.temp_allocator); copy(serial.graphs[:],p.graphs[:])
     defer {
@@ -36,6 +36,11 @@ marshal_project :: proc(p:^Project) -> ([]u8,json.Marshal_Error) {
             node.outputs=literal_storage_sockets(node.outputs[:])
             node.archived_operator_inputs=literal_storage_sockets(node.archived_operator_inputs[:])
         }
+    }
+    // In-memory undo and document snapshots keep live catalog identities.
+    if root!="" {
+        context.allocator=context.temp_allocator
+        prepare_disk_identities(&serial,root)
     }
     return json.marshal(serial,{pretty=true,use_enum_names=true})
 }
