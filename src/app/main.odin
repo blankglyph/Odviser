@@ -156,6 +156,7 @@ Editor_Workspace :: struct {
     graph_workspace:gfx.Rectangle,
     memory_view:Memory_View,
     cleanup_review:Cleanup_Review_View,
+    review_draft:Memory_Review_Draft,
     graph_sidebar_open:bool,
     graph_sidebar_width:f32,
     graph_sidebar_layout_mode:View_Mode,
@@ -340,8 +341,11 @@ save_editor_on_leave :: proc(a:^Editor) -> string {
     // No more UI frames are guaranteed. Finish an explicit export before
     // the outgoing job is stopped, even if the last autosave failed.
     if export_err:=service_pending_catalog_save(a,leaving=true); export_err!="" {
-        if err!="" { return fmt.aprintf("%s\n%s",err,export_err) }
-        return export_err
+        err=fmt.aprintf("%s\n%s",err,export_err) if err!="" else export_err
+    }
+    if review_draft_pending(a) {
+        warning :: "An unsaved Memory review draft will be lost. Return to Memory → Review and export to finish it, or use Edit → Copy review draft."
+        return fmt.aprintf("%s\n%s",err,warning) if err!="" else warning
     }
     return err
 }

@@ -11,7 +11,7 @@ Menu_Category :: enum { File, Edit, View, Build, Help }
 Menu_Command :: enum {
     Open, OpenRecent, ProjectAccess, Save, NewFile, NewDirectory, NewProcedure, Exit,
     Undo, Redo, Settings, Relationships, VisualCode, Source, ProjectPackages, ProjectOverview, MemoryOverview, FitAll, ResetLayout, Sidebar, Refresh,
-    Generate, Check, Build, Run, Stop, Shortcuts,
+    Generate, Check, Build, Run, Stop, Shortcuts, CopyReviewDraft,
 }
 Menu_Item :: struct { command:Menu_Command, label, shortcut:string }
 Main_Menu_State :: struct {
@@ -31,7 +31,7 @@ menu_explore_file := [?]Menu_Item{
     {.Open,"Open source…","Ctrl+O"}, {.OpenRecent,"Open Recent",""}, {.ProjectAccess,"Project mode: Read-only",""},
     {.Save,"Save","Ctrl+S"}, {.Exit,"Exit",""},
 }
-menu_edit := [?]Menu_Item{{.Undo,"Undo","Ctrl+Z"}, {.Redo,"Redo","Ctrl+Y"}, {.Settings,"Settings…",""}}
+menu_edit := [?]Menu_Item{{.Undo,"Undo","Ctrl+Z"}, {.Redo,"Redo","Ctrl+Y"}, {.Settings,"Settings…",""}, {.CopyReviewDraft,"Copy review draft",""}}
 menu_view := [?]Menu_Item{
     {.Relationships,"Relationships",""}, {.VisualCode,"Visual Code",""}, {.Source,"Source",""},
     {.ProjectPackages,"Project packages",""}, {.ProjectOverview,"Project overview",""}, {.MemoryOverview,"Memory overview",""},
@@ -62,6 +62,7 @@ main_menu_enabled :: proc(a:^Editor,command:Menu_Command) -> bool {
     case .Redo: return len(a.history.redo)>0
     case .NewFile,.NewDirectory,.NewProcedure: return !a.explore_only && !a.protected_project
     case .Save: return !a.protected_project
+    case .CopyReviewDraft: return review_draft_pending(a) && a.review_draft.reason.length>0
     case .ProjectPackages,.ProjectOverview: return a.catalog!=nil
     case .MemoryOverview: return memory_overview_available(a)
     case .Relationships: return !cleanup_tab_active(a) && relationships_view_available(a)
@@ -103,6 +104,7 @@ main_menu_run :: proc(a:^Editor,command:Menu_Command) {
         text_set(&a.edit_name,"new_proc"); text_set(&a.params,""); text_set(&a.results,"")
         text_set(&a.package_dir,"."); text_set(&a.package_name,"main"); a.popup=.NewGraph
     case .Save: save_workspace(a)
+    case .CopyReviewDraft: copy_review_draft(a)
     case .Exit: gfx.request_close()
     case .Undo,.Redo: menu_history_step(a,command==.Redo)
     case .Settings: fill_settings(a); a.popup=.Settings

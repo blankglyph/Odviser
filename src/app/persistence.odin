@@ -50,6 +50,7 @@ persistence_notice :: proc(a:^Editor) -> string {
     if p.document_failed { return "Project changes not saved. Save to retry." }
     if p.workspace_unreadable { return "Workspace unreadable. Reopen after restoring access." }
     if p.workspace_failed { return "Workspace not saved. Save to retry." }
+    if review_draft_pending(a) { return "Unsaved Memory review · Edit → Copy review draft" }
     if p.scope_unreadable { return "Cannot read analysis exclusions. Using project defaults." }
     if p.revision.reset { return "Old exploration metadata skipped. Saving starts a new layout." }
     if p.workspace_reset { return "Invalid or outdated workspace. Saving replaces it with the current tabs." }
@@ -63,6 +64,6 @@ allow_editor_leave :: proc(a:^Editor,confirm:=gfx.confirm_discard_changes) -> bo
     err:=save_editor_on_leave(a)
     if err=="" { return true }
     a.status=err
-    if !a.dirty && !a.persistence.workspace_dirty { return false }
+    if !a.dirty && !a.persistence.workspace_dirty && !review_draft_pending(a) { return false }
     return confirm(err)
 }

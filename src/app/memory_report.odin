@@ -323,6 +323,7 @@ memory_report_controls :: proc(a:^Editor)->bool {
     if !r.panel { return false }
     memory_reviews_load(a)
     if r.load_error!="" { row(ctx); ui.text(ctx,r.load_error) }
+    review_draft_controls(a)
     columns(ctx,3,25)
     for scope in Memory_Report_Scope {
         label:="Filtered section" if scope==.Filtered else "Whole overview" if scope==.Overview else "Selected evidence"

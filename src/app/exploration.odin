@@ -144,6 +144,8 @@ service_pending_catalog_save :: proc(a:^Editor,leaving:=false) -> string {
     }
     if a.persistence.document_failed || a.persistence.workspace_failed || a.dirty || a.persistence.workspace_dirty {
         a.status="Source catalog saved. Workspace changes remain unsaved."
+    } else if review_draft_pending(a) {
+        a.status="Workspace and source catalog saved. Memory review draft remains unsaved."
     } else { a.status="Workspace and source catalog saved" }
     return ""
 }

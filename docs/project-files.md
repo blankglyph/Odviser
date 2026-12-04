@@ -50,7 +50,11 @@ Copy `.odviser/memory-reviews/` and `.odviser/tracking-snapshot.json` with the p
 
 Memory analyzes indexed source. Changing the compiler command or its installation path alone keeps reviews when the evidence is identical. Collection roots, package selection and exclusions can change which declarations participate in a finding. Odviser checks the resulting evidence and equivalent finding count instead of tying a decision to those paths.
 
-When two windows edit the same finding, the first save wins. Choose **Reload latest review and keep draft** to see the saved decision alongside your draft, then decide whether to submit it. Closing a project does not save review drafts. A change to a different finding does not invalidate your edit.
+Each project window keeps one unfinished Memory review in memory. **Close review** hides the editor. Selecting another row, changing scope, refreshing the index and saving the workspace all leave the draft intact. Use **Mark intentional** to publish the reason, or **Discard draft** to cancel the edit. Finish or discard the edit before starting another review or reopening the finding. Switching projects or quitting asks before discarding a pending draft.
+
+Under **Review and export**, choose **Resume review** when the evidence and number of equivalent findings still match. Otherwise restore the original source and settings or copy the text. **Edit → Copy review draft** also works while analysis is unavailable. Drafts are excluded from saved documents and reports and cannot survive a crash.
+
+When two windows edit the same finding, the first save wins. Choose **Reload latest review and keep draft** to see the saved decision alongside your draft, then decide whether to submit it. Refreshing the index does not accept a newer revision on your behalf. A change to a different finding does not invalidate your edit.
 
 Each save compares the exact version 2 record that the editor loaded, including reopened findings, and writes a fresh revision token. Odviser holds a project-local `memory-reviews/reviews.lock` from comparison through atomic publication. Leave this file in place while Odviser is running. The operating system releases the lock on close. External tools that ignore the lock can still race a save.
 
