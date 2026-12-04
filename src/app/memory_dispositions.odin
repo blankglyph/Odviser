@@ -47,12 +47,43 @@ memory_output_path :: proc(a:^Editor,leaf:string)->(string,string) {
 memory_review_directory :: proc(a:^Editor)->(string,string) {
     return memory_output_path(a,"memory-reviews")
 }
-// Use a short disk name even for deeply nested Windows workspaces. Verify the
-// full source namespace and SHA-256 fingerprint in the file before replacing it.
-memory_review_name :: proc(source,key:string)->string {
+// The containing .odviser directory scopes each decision. Keep disk names
+// short for Windows and verify the complete fingerprint before replacement.
+memory_review_name :: proc(key:string)->string {
+    return fmt.aprintf("v2-%s.json",key[:32])
+}
+legacy_memory_review_name :: proc(source,key:string)->string {
     root:=source
     when ODIN_OS==.Windows { root=strings.to_lower(source,context.temp_allocator) }
     return fmt.aprintf("%s.json",memory_digest(fmt.tprintf("%s\x00%s",root,key))[:32])
+}
+memory_hex_digest :: proc(value:string,size:=64)->bool {
+    if len(value)!=size { return false }
+    for c in value { if !(c>='0' && c<='9' || c>='a' && c<='f') { return false } }
+    return true
+}
+valid_memory_review :: proc(record:Memory_Disposition,name:string)->bool {
+    if !memory_hex_digest(record.fingerprint) || !memory_hex_digest(record.anchor) ||
+       record.instances<=0 || strings.trim_space(record.reason)=="" { return false }
+    switch record.version {
+    case 1:
+        // Verify the old naming convention using the recorded root,
+        // never treating it as a location from which to read a file.
+        return record.source_root!="" && name==legacy_memory_review_name(record.source_root,record.fingerprint)
+    case 2:
+        return record.source_root=="." && name==memory_review_name(record.fingerprint)
+    }
+    return false
+}
+
+// Display paths can contain ../ for external dependencies. Their identity
+// must stay tied to the dependency even when the project moves deeper.
+memory_review_file :: proc(a:^Editor,entry:int)->string {
+    file:=memory_list_place(a,entry).file
+    if strings.has_prefix(file,"../") || os.is_absolute_path(file) {
+        return e.canonical_path(a.catalog.entries[entry].source.file)
+    }
+    return file
 }
 memory_review_parent :: proc(a:^Editor,i:int)->int {
     r:=&a.cleanup_review.reviews; d:=&a.catalog.entries[i]
@@ -74,7 +105,7 @@ memory_review_anchor :: proc(a:^Editor,i:int)->string {
     if key,ok:=r.anchors[i]; ok { return key }
     context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
     w:=v.overview.warnings[i]; d:=a.catalog.entries[memory_review_parent(a,w.site.entry)]
-    file:=memory_list_place(a,w.site.entry).file
+    file:=memory_review_file(a,w.site.entry)
     key:=memory_digest(fmt.tprintf("%s\x00%s\x00%s\x00%v",file,d.package_name,d.name,w.kind))
     r.anchors[i]=key; return key
 }
@@ -105,7 +136,7 @@ memory_review_site :: proc(a:^Editor,b:^strings.Builder,s:e.Cleanup_Site) {
     parent:=memory_review_parent(a,s.entry); entry:=&a.catalog.entries[parent]; decl:=memory_review_decl(a,parent)
     first,last:=0,len(decl.offsets)
     for first<last { mid:=(first+last)/2; if decl.offsets[mid]<s.source.offset { first=mid+1 } else { last=mid } }
-    fmt.sbprintf(b,"%s\x00%s\x00%s\x00%s\x00%d\x00%s\x00%v\x00%s\x00%s\x00",memory_list_place(a,s.entry).file,
+    fmt.sbprintf(b,"%s\x00%s\x00%s\x00%s\x00%d\x00%s\x00%v\x00%s\x00%s\x00",memory_review_file(a,s.entry),
                  entry.package_name,entry.name,decl.digest,first,"procedure literal" if strings.contains(s.label,"proc@") else s.label,s.deferred,
                  e.memory_field_guard(&a.cleanup_review.index,a.catalog,s),e.memory_iteration_title(&a.cleanup_review.index,s))
 }
@@ -207,23 +238,43 @@ memory_reviews_load :: proc(a:^Editor) {
     if !os.exists(dir) { return }
     files,io_err:=os.read_directory_by_path(dir,-1,context.temp_allocator)
     if io_err!=nil { r.load_error="Could not read saved memory reviews."; return }
+    legacy:=make(map[string]Memory_Disposition,context.temp_allocator)
+    conflicts:=make(map[string]bool,context.temp_allocator)
     for file in files {
         if !strings.has_suffix(file.name,".json") { continue }
         path:=e.join_path(dir,file.name)
         if e.validate_plain_path(path)!="" { r.load_error="A saved review has an unsafe path."; continue }
         bytes,read_err:=os.read_entire_file(path,context.temp_allocator)
         record:Memory_Disposition
-        if read_err!=nil || json.unmarshal(bytes,&record)!=nil || record.version!=1 ||
-           len(record.fingerprint)!=64 || file.name!=memory_review_name(record.source_root,record.fingerprint) || record.instances<=0 || strings.trim_space(record.reason)=="" {
+        if read_err!=nil || json.unmarshal(bytes,&record)!=nil || !valid_memory_review(record,file.name) {
             r.load_error="A saved review is unreadable or has an unsupported version."; continue
         }
-        if !e.same_path(record.source_root,a.root) { continue }
-        if record.intentional { r.records[record.fingerprint]=record; memory_review_scan(a,record.anchor) }
+        key:=record.fingerprint
+        if record.version==1 {
+            // A portable decision, including a reopened finding or a damaged
+            // replacement, always supersedes the original file.
+            if os.exists(e.join_path(dir,memory_review_name(key))) { continue }
+            if old,ok:=legacy[key]; ok && (old.intentional!=record.intentional || old.reason!=record.reason ||
+               old.instances!=record.instances || old.anchor!=record.anchor) { conflicts[key]=true }
+            legacy[key]=record
+        } else if record.intentional { r.records[key]=record }
     }
+    for key,record in legacy {
+        if conflicts[key] {
+            r.load_error="Conflicting older reviews found. Review the finding again to choose a decision."
+            continue
+        }
+        if record.intentional { r.records[key]=record }
+    }
+    for _,record in r.records { memory_review_scan(a,record.anchor) }
+}
+memory_review_current :: proc(r:^Memory_Reviews,record:Memory_Disposition)->bool {
+    matches:=r.candidates[record.fingerprint]
+    return len(matches)>0 && len(matches)==record.instances && r.anchors[matches[0]]==record.anchor
 }
 memory_disposition :: proc(a:^Editor,i:int)->(Memory_Disposition,bool) {
     r:=&a.cleanup_review.reviews; key:=r.keys[i]; record,ok:=r.records[key]
-    return record,ok && len(r.candidates[key])==record.instances
+    return record,ok && memory_review_current(r,record)
 }
 memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)->bool {
     v:=&a.cleanup_review; r:=&v.reviews
@@ -235,14 +286,15 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
     dir,err:=memory_review_directory(a); if err!="" { set_status(a,"%s",err); return false }
     anchor:=memory_review_anchor(a,i); memory_review_scan(a,anchor); key:=memory_review_key(a,i)
     w:=v.overview.warnings[i]; decl:=&a.catalog.entries[w.site.entry]
-    record:=Memory_Disposition{1,e.canonical_path(a.root),anchor,key,strings.clone(reason),strings.clone(memory_warning_title(&v.overview,w)),
-                              memory_list_place(a,w.site.entry).file,decl.name,w.site.source.line,len(r.candidates[key]),intentional}
-    path:=e.join_path(dir,memory_review_name(record.source_root,key))
+    record:=Memory_Disposition{2,".",anchor,key,strings.clone(reason),strings.clone(memory_warning_title(&v.overview,w)),
+                              memory_review_file(a,w.site.entry),decl.name,w.site.source.line,len(r.candidates[key]),intentional}
+    name:=memory_review_name(key)
+    path:=e.join_path(dir,name)
     if e.validate_plain_path(path)!="" { a.status="Invalid review destination."; return false }
     existing:=os.exists(path)
     if existing {
         bytes,read_err:=os.read_entire_file(path,context.temp_allocator); saved:Memory_Disposition
-        if read_err!=nil || json.unmarshal(bytes,&saved)!=nil || saved.version!=1 || saved.fingerprint!=key || !e.same_path(saved.source_root,a.root) {
+        if read_err!=nil || json.unmarshal(bytes,&saved)!=nil || !valid_memory_review(saved,name) || saved.fingerprint!=key || saved.anchor!=anchor {
             a.status="Could not verify the existing review file."; return false
         }
     }
@@ -303,7 +355,7 @@ memory_review_history :: proc(a:^Editor) {
     if len(ids)==0 { row(ctx); ui.text(ctx,"No intentional findings have been saved.") }
     for id in ids {
         record:=r.records[id]; matches:=r.candidates[id]
-        current:=len(matches)==record.instances
+        current:=memory_review_current(r,record)
         ui.push_id(ctx,id); defer ui.pop_id(ctx)
         row(ctx); ui.heading(ctx,record.title)
         row(ctx,44); ui.text(ctx,fmt.tprintf("%s · %s:%d · %s",record.procedure,record.file,record.original_line,record.reason))

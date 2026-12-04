@@ -286,7 +286,7 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
     }
     if scope==.Overview {
         ids:=make([dynamic]string)
-        for id,record in v.reviews.records { if len(v.reviews.candidates[id])!=record.instances { append(&ids,id) } }
+        for id,record in v.reviews.records { if !memory_review_current(&v.reviews,record) { append(&ids,id) } }
         slice.sort(ids[:]); for id in ids { append(&b.previous_reviews,v.reviews.records[id]) }
     }
     tracking_report(&b)

@@ -20,11 +20,15 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
 | Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
 | Project | `.odviser/cache/memory.bin` or `memory-tests.bin` | Rebuildable Memory Overview snapshots. |
-| Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-*.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
+| Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-snapshot.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
 | OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
 | OS user settings folder for Odviser | `recent-projects.json` | The ten most recently opened project paths. The newest entry is the default at launch. |
 
 ## Moving or copying a workspace
+
+Copy `.odviser/memory-reviews/` and `.odviser/tracking-snapshot.json` with the project to keep review reasons and the active run. Decisions apply only when the finding evidence, build target, defines, test mode and equivalent finding count still match. Changed findings remain in review history. Reopening a finding in one copy leaves the other copy unchanged.
+
+Odviser can read older review files in place. A new decision takes precedence over previous versions, including when you reopen a finding. Conflicting older decisions are flagged for review. Keep older `tracking-<hash>.json` files until you have [restored or imported the desired run](tracking-snapshot.md).
 
 Notes, tags, favorites, and saved graph positions follow project-local declarations when the folder moves. Odviser stores relative paths in declaration keys and in both ends of a saved call path. External declarations keep their own paths. These associations still depend on the file and declaration names, and some views also use source offsets.
 
