@@ -325,12 +325,8 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
         sync.mutex_lock(&review_write_mutex); defer sync.mutex_unlock(&review_write_mutex)
         // The lock must outlive atomic replacement of the JSON file.
         lock_path:=e.join_path(dir,"reviews.lock")
-        if failure:=e.validate_plain_path(lock_path); failure!="" { set_status(a,"%s",failure); return false }
-        if io_err:=os.make_directory_all(dir); io_err!=nil && io_err!=.Exist {
-            set_status(a,"Cannot create the review directory: %v",io_err); return false
-        }
-        lock,io_err:=os.open(lock_path,{.Read,.Write,.Create})
-        if io_err!=nil { set_status(a,"Cannot open the review lock: %v",io_err); return false }
+        lock,lock_err:=e.open_metadata_lock(lock_path,a.persistence.owner)
+        if lock_err!="" { set_status(a,"%s",lock_err); return false }
         defer os.close(lock)
         if !e.lock_metadata_file(lock) { a.status="Cannot lock saved reviews."; return false }
         saved,digest,failure:=read_memory_review(dir,name)
@@ -343,7 +339,7 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
             a.status="Review changed on disk. Reload the latest review before retrying. Your draft was kept."
             return false
         }
-        if publish_err:=e.write_metadata_file(path,data,require_new=digest==""); publish_err!="" {
+        if publish_err:=e.write_metadata_file(path,data,require_new=digest=="",owner=a.persistence.owner); publish_err!="" {
             set_status(a,"%s",publish_err); return false
         }
     }

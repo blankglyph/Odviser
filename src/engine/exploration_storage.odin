@@ -112,16 +112,15 @@ check_project_revision :: proc(path:string,expected:[32]u8) -> string {
 // POSIX record locks are process-wide. Serialize local writers too, from
 // opening the stable lock file until close. Stage the expensive work first.
 project_write_mutex:sync.Mutex
-write_project_document :: proc(path:string,data:[]u8,expected:^[32]u8,companion:="",other:=[32]u8{}) -> string {
-    tmp,failure:=stage_metadata_file(path,data,context.temp_allocator)
+write_project_document :: proc(path:string,data:[]u8,expected:^[32]u8,companion:="",other:=[32]u8{},owner:=Project_Root{}) -> string {
+    tmp,failure:=stage_metadata_file(path,data,context.temp_allocator,owner)
     if failure!="" { return failure }
-    defer os.remove(tmp)
+    defer remove_metadata(tmp,owner)
     dir:=filepath.dir(path)
     lock_path:=join_path(dir,"project.lock")
     sync.mutex_lock(&project_write_mutex); defer sync.mutex_unlock(&project_write_mutex)
-    if err:=validate_plain_path(lock_path); err!="" { return err }
-    lock,io_err:=os.open(lock_path,{.Read,.Write,.Create})
-    if io_err!=nil { return fmt.aprintf("Cannot open project lock: %v",io_err) }
+    lock,lock_err:=open_metadata_lock(lock_path,owner)
+    if lock_err!="" { return lock_err }
     defer os.close(lock)
     if !lock_metadata_file(lock) { return "Cannot lock project metadata." }
     if err:=validate_plain_path(tmp); err!="" { return err }
@@ -133,10 +132,10 @@ write_project_document :: proc(path:string,data:[]u8,expected:^[32]u8,companion:
         if err:=check_project_revision(path,expected^); err!="" { return err }
         require_new=expected^=={}
     } else if err:=validate_plain_path(path); err!="" { return err }
-    return publish_staged_metadata(tmp,path,true,require_new)
+    return publish_staged_metadata(tmp,path,true,require_new,owner)
 }
 
-save_exploration_project :: proc(root:string,p:^Project,revision:^Exploration_Revision=nil) -> string {
+save_exploration_project :: proc(root:string,p:^Project,revision:^Exploration_Revision=nil,owner:=Project_Root{}) -> string {
     allocator:=context.allocator
     // The caller is usually a long-lived arena whose individual frees are no-ops.
     heap:=runtime.heap_allocator()
@@ -160,7 +159,7 @@ save_exploration_project :: proc(root:string,p:^Project,revision:^Exploration_Re
     target,other:=&expected.primary,expected.sidecar
     companion:="layout.json"
     if expected.use_sidecar { target,other=&expected.sidecar,expected.primary; companion="project.json" }
-    if failure:=write_project_document(path,data,target,companion,other); failure!="" {
+    if failure:=write_project_document(path,data,target,companion,other,owner); failure!="" {
         return strings.clone(failure,allocator)
     }
     target^=digest

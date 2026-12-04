@@ -13,6 +13,7 @@ import "base:runtime"
 // Scan compares source on disk with a finished catalog; it never writes.
 Job_Kind :: enum { Index, Check, Build, Run, Scan }
 Job :: struct {
+    owner:Project_Root,
     kind: Job_Kind,
     root: string,
     config: Config,
@@ -39,11 +40,11 @@ Job :: struct {
     imported_directories: []string,
     changed_sources: int,
 }
-start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil) -> ^Job {
+start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil,owner:=Project_Root{}) -> ^Job {
     context.allocator=runtime.default_context().allocator
     j:=new(Job); mem.dynamic_arena_init(&j.arena)
     previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&j.arena)
-    j.kind=kind; j.root=strings.clone(root); j.launch_after_build=run_after_build
+    j.owner=owner; j.kind=kind; j.root=strings.clone(root); j.launch_after_build=run_after_build
     if kind==.Index { j.index_progress.stage=.Discover }
     j.config=resolved_config(j.root,config)
     if kind==.Index { begin_source_guard(&j.source_guard,j.root,&j.config,&j.scope_guard) }
@@ -129,6 +130,9 @@ job_worker :: proc(t:^thread.Thread) {
     else if j.kind==.Scan {
         j.changed_sources=count_changed_sources(j.root,&j.config,j.sources,j,verify_content=true,imported_directories=j.imported_directories)
         j.exit_code=0
+    } else if !project_root_current(j.owner) {
+        j.exit_code=-1
+        strings.write_string(&j.output,ROOT_CHANGED)
     } else {
         _=os.make_directory_all(join_path(j.root,".odviser","build"))
         if j.kind==.Run {

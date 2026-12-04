@@ -63,7 +63,7 @@ export_source :: proc(root:string,paths:^map[string]string,loc:e.Source_Location
     return {file,loc.line,loc.column,loc.offset,loc.end_offset}
 }
 
-stage_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> (string,string) {
+stage_exploration_catalog :: proc(destination:string,catalog:^e.Catalog,owner:=e.Project_Root{}) -> (string,string) {
     if err:=validate_project_open(destination); err!="" { return "",err }
     if catalog==nil || !os.is_absolute_path(catalog.root) || !e.same_path(catalog.root,destination) {
         return "","Cannot export a catalog from a different source tree."
@@ -113,12 +113,13 @@ stage_exploration_catalog :: proc(destination:string,catalog:^e.Catalog) -> (str
     data,err:=json.marshal(report,{pretty=true})
     if err!=nil { return "","Could not encode the source catalog." }
     context.allocator=allocator
-    return e.stage_metadata_file(e.join_path(e.metadata_dir(destination),"catalog.json"),data)
+    return e.stage_metadata_file(e.join_path(e.metadata_dir(destination),"catalog.json"),data,owner=owner)
 }
 
 // One explicit request can span replacement indexes. Each attempt borrows
 // exactly one immutable catalog and can only produce a private temporary file.
 Catalog_Export :: struct {
+    owner:e.Project_Root,
     catalog:^e.Catalog,
     worker:^thread.Thread,
     guard:e.Source_Guard,
@@ -139,7 +140,7 @@ catalog_export_worker :: proc(t:^thread.Thread) {
     w:=(^Catalog_Export)(t.data)
     context.allocator=context.temp_allocator
     if w.tmp=="" {
-        path,err:=stage_exploration_catalog(w.catalog.root,w.catalog)
+        path,err:=stage_exploration_catalog(w.catalog.root,w.catalog,w.owner)
         if err!="" { w.err=strings.clone(err,runtime.heap_allocator()); return }
         w.tmp=strings.clone(path,runtime.heap_allocator())
     }
@@ -153,7 +154,7 @@ start_catalog_export :: proc(a:^Editor,c:^e.Catalog) {
     context.allocator=runtime.heap_allocator()
     w:=a.catalog_export
     if w==nil {
-        w=new(Catalog_Export); a.catalog_export=w; w.catalog=c
+        w=new(Catalog_Export); a.catalog_export=w; w.catalog=c; w.owner=a.persistence.owner
     } else {
         thread.destroy(w.worker)
         e.destroy_source_guard(&w.guard)
@@ -171,16 +172,15 @@ discard_catalog_export :: proc(a:^Editor) {
     sync.atomic_store(&w.stop,true)
     thread.destroy(w.worker)
     e.destroy_source_guard(&w.guard)
-    if w.tmp!="" && e.validate_plain_path(w.tmp)=="" { os.remove(w.tmp) }
+    if w.tmp!="" && e.validate_plain_path(w.tmp)=="" { e.remove_metadata(w.tmp,w.owner) }
     heap:=runtime.heap_allocator()
     delete(w.tmp,heap); delete(w.err,heap); free(w,heap)
     a.catalog_export=nil
 }
 
-publish_catalog_export :: proc(root,tmp:string) -> string {
+publish_catalog_export :: proc(root,tmp:string,owner:=e.Project_Root{}) -> string {
     path:=e.join_path(e.metadata_dir(root),"catalog.json")
     if err:=e.validate_plain_path(path); err!="" { return err }
     if err:=e.validate_plain_path(tmp); err!="" { return err }
-    if err:=os.rename(tmp,path); err!=nil { return fmt.aprintf("Cannot replace %s: %v",path,err) }
-    return ""
+    return e.publish_staged_metadata(tmp,path,true,false,owner)
 }

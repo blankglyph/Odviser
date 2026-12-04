@@ -159,7 +159,7 @@ write_editor_workspace :: proc(a:^Editor) -> string {
     data,err:=json.marshal(state,{pretty=true,use_enum_names=true})
     if err!=nil { return "Could not encode workspace state." }
     revision:=&a.persistence.workspace_revisions[int(a.explore_only)]
-    if failure:=e.write_project_document(path,data,revision); failure!="" {
+    if failure:=e.write_project_document(path,data,revision,owner=a.persistence.owner); failure!="" {
         return strings.clone(failure,allocator)
     }
     revision^=e.exploration_digest(data)

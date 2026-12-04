@@ -63,6 +63,7 @@ Cleanup_Review_View :: struct {
     path_steps_closed:bool,
 }
 Cleanup_Review_Build :: struct {
+    owner:e.Project_Root,
     catalog:^e.Catalog,
     tests,stop:bool,
     progress:e.Memory_Progress,
@@ -117,7 +118,7 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
     if job.stale || sync.atomic_load(&job.stop) { return }
     if !job.cache_hit && job.cache_path!="" && !job.read_only_cache {
         e.memory_progress_begin(&job.progress,.Saving)
-        job.cache_failed= !e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
+        job.cache_failed= !e.save_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop,job.owner)
     }
 }
 cleanup_review_loading_text :: proc(v:^Cleanup_Review_View)->string {
@@ -220,6 +221,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         job.verify_sources=a.local_root!=""
         job.standalone=index==nil
         if job.standalone && job.verify_sources { e.begin_source_guard(&job.guard,a.root,&a.catalog.analysis_settings) }
+        job.owner=a.persistence.owner
         job.read_only_cache=a.persistence.session_only
         job.cache_path=strings.clone(cache,heap)
         context.allocator=heap
@@ -234,7 +236,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         v.check_on_use=false
     }
     if !thread.is_done(job.worker) { return }
-    if job.stale { refresh_index(a); return }
+    if job.stale || !job.handoff_started && job.owner.handle!={} && !e.project_root_current(job.owner) { refresh_index(a); return }
     // Only the first poll requests fallback verification. The frame's
     // index service may consume the completed scan before the next poll.
     first_poll:=!job.handoff_started

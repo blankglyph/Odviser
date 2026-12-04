@@ -180,6 +180,7 @@ try_catalog_export :: proc(a:^Editor,leaving:bool) -> (completed:bool,err:string
             }
             catalog=&job.catalog
         }
+        if !e.project_root_current(a.persistence.owner) { return false,e.ROOT_CHANGED }
         if catalog==nil { return false,"No source catalog is available." }
         if catalog.cancelled { return false,"Indexing was cancelled." }
         if catalog.root=="" || !same_path(catalog.root,root) { return false,"The catalog belongs to a different workspace." }
@@ -212,7 +213,7 @@ try_catalog_export :: proc(a:^Editor,leaving:bool) -> (completed:bool,err:string
         }
         if !rebuild && !e.guard_changed(&w.guard) {
             if job!=nil && e.is_stopping(job) { return false,"Indexing was cancelled." }
-            return true,publish_catalog_export(root,w.tmp)
+            return true,publish_catalog_export(root,w.tmp,w.owner)
         }
         // Count across frames as well as synchronous close/switch attempts.
         // Recheck a notification without re-encoding or reindexing unless

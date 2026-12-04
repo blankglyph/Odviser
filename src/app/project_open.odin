@@ -22,7 +22,7 @@ initialize_editor_workspace :: proc(a:^Editor) {
 }
 
 apply_project_defaults :: proc(a:^Editor) {
-    a.persistence.session_only=a.protected_project || a.local_root!="" && !metadata_writable(a.root)
+    a.persistence.session_only=a.protected_project || a.local_root!="" && !metadata_writable(a.root,a.persistence.owner)
     e.set_default_odin_root(&a.project.config)
     fill_settings(a)
     layout:=a.project.workspace
@@ -54,6 +54,7 @@ release_editor_workspace :: proc(a:^Editor) {
     release_source_state(a); delete(a.source_history.entries)
     destroy_source_outline(&a.source_outline); delete(a.source_links.targets)
     destroy_memory_view(&a.memory_view)
+    e.release_project_root(&a.persistence.owner)
     destroy_catalog_tree_cache(&a.catalog_tree_cache)
     clear_catalog_tree_expansion(&a.catalog_expanded); delete(a.catalog_expanded.states)
     clear_catalog_tree_expansion(&a.catalog_filter_expanded); delete(a.catalog_filter_expanded.states)
@@ -69,6 +70,8 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
     exploring,protected:=false,false
     revision:e.Exploration_Revision
     if err:=validate_project_open(root); err!="" { set_status(a,"%s",err); return false }
+    owner:=e.capture_project_root(root)
+    defer e.release_project_root(&owner)
     // Decode into scratch memory; install_project keeps a compact copy, so
     // switching projects frees everything the previous document used.
     heap:=runtime.default_context().allocator
@@ -82,7 +85,7 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
         err=strings.clone(err,session)
     }
     if err!="" { a.status=err; return false }
-    reopening:=same_path(root,a.root) && exploring==a.explore_only
+    reopening:=same_path(root,a.root) && exploring==a.explore_only && e.project_root_current(a.persistence.owner)
     if reopening && !(a.protected_project && !protected) &&
        !a.persistence.workspace_failed && !a.persistence.workspace_unreadable &&
        (!a.persistence.revision.loaded || revision==a.persistence.revision) {
@@ -96,6 +99,7 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
         p=a.project; revision=a.persistence.revision
     }
 
+    if owner.handle!={} && !e.project_root_current(owner) { a.status=e.ROOT_CHANGED; return false }
     if !install_project(a,p) { a.status="Cannot prepare the project document"; return false }
     // Both the requested path and recent menu can borrow the outgoing session.
     // Keep just those strings through teardown. The incoming document already
@@ -110,6 +114,7 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
     cache_recent_projects(a,recent)
     initialize_editor_workspace(a)
     a.root=strings.clone(incoming); a.explore_only=exploring; a.protected_project=protected
+    a.persistence.owner=owner; a.persistence.owner.path=a.root; owner={}
     a.persistence.revision=revision
     apply_project_defaults(a)
     refresh_index(a)

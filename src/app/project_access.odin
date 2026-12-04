@@ -35,6 +35,6 @@ toggle_project_access :: proc(a:^Editor) {
     access:=Project_Access{writable=a.explore_only}
     data,err:=json.marshal(access,{pretty=true},allocator=context.temp_allocator)
     if err!=nil { a.status="Cannot encode the project access setting"; return }
-    if write_err:=e.write_metadata_file(project_access_path(a.root),data); write_err!="" { a.status=write_err; return }
+    if write_err:=e.write_metadata_file(project_access_path(a.root),data,owner=a.persistence.owner); write_err!="" { a.status=write_err; return }
     _=open_project_directory(a,a.root)
 }

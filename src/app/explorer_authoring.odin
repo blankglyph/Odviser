@@ -157,7 +157,7 @@ explorer_create_procedure :: proc(a:^Editor) -> bool {
     before:=e.node_by_id(g,previous); ret_node:=e.node_by_id(g,ret)
     _=e.connect(&a.project,g,previous,before.outputs[0].id,ret,ret_node.inputs[0].id)
     files,diagnostics:=e.generate(&a.project,a.root,path)
-    err:=""; if len(diagnostics)>0 { err=diagnostics[0].message } else { err=e.write_generated(a.root,&a.project,files[:]) }
+    err:=""; if len(diagnostics)>0 { err=diagnostics[0].message } else { err=e.write_generated(a.root,&a.project,files[:],a.persistence.owner) }
     if err!="" { pop(&a.project.graphs); a.explorer_error=err; return false }
     explorer_reveal(a,path,.File); open_graph(a,id); frame_graph(a,false); a.popup=.None; a.status="Created an editable procedure in the selected file."; return true
 }

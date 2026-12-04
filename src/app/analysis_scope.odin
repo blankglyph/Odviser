@@ -3,7 +3,6 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
-import "core:path/filepath"
 import e "../engine"
 
 editor_source_exclusion :: proc(a:^Editor,path:string,directory:=false) -> e.Exclusion_Reason {
@@ -44,10 +43,8 @@ save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string 
     if err:=e.validate_project_metadata(a.root); err!="" { return err }
     path:=analysis_scope_path(a.root)
     lock_path:=e.cat(path,".lock")
-    if err:=e.validate_plain_path(lock_path); err!="" { return err }
-    if err:=os.make_directory_all(filepath.dir(path)); err!=nil && err!=.Exist { return fmt.aprintf("Cannot create analysis settings directory: %v",err) }
-    lock,err:=os.open(lock_path,{.Read,.Write,.Create})
-    if err!=nil { return fmt.aprintf("Cannot open analysis settings lock: %v",err) }
+    lock,err:=e.open_metadata_lock(lock_path,a.persistence.owner)
+    if err!="" { return err }
     defer os.close(lock)
     if !e.lock_metadata_file(lock) { return "Cannot lock analysis settings." }
     scope,message:=read_analysis_scope(a.root,a.project.config.exclusions)
@@ -69,7 +66,7 @@ save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string 
     }
     data,encode_error:=json.marshal(scope,{pretty=true})
     if encode_error!=nil { return "Cannot encode analysis exclusions." }
-    return e.write_metadata_file(path,data)
+    return e.write_metadata_file(path,data,owner=a.persistence.owner)
 }
 
 set_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) {

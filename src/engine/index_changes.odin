@@ -59,7 +59,7 @@ apply_index_changes :: proc(cache:^Index_Cache,data:[]u8) {
 
 // The caller holds the writer lock. A reader that still has the old manifest
 // can rebuild any superseded record from its verified source.
-save_index_changes :: proc(s:^Index_State,cache:^Index_Cache,path:string,blocks:[][]u8) -> string {
+save_index_changes :: proc(s:^Index_State,cache:^Index_Cache,path:string,blocks:[][]u8,owner:Project_Root) -> string {
     live:=make(map[string]bool,len(blocks))
     keep:=make(map[string]bool)
     changes:Cache_Writer; count:=0; order:u64
@@ -90,7 +90,7 @@ save_index_changes :: proc(s:^Index_State,cache:^Index_Cache,path:string,blocks:
                 present=err==nil && string(prior)==string(data)
             }
             if !present {
-                if err:=write_metadata_file(record_path,data); err!="" { return err }
+                if err:=write_metadata_file(record_path,data,owner=owner); err!="" { return err }
             }
             keep[name]=true
         }
@@ -103,19 +103,19 @@ save_index_changes :: proc(s:^Index_State,cache:^Index_Cache,path:string,blocks:
     manifest:=cat(path,".changes")
     if count==0 && order==cache.base_order {
         if os.exists(manifest) {
-            if err:=os.remove(manifest); err!=nil { return fmt.aprintf("Cannot clear index changes: %v",err) }
+            if !remove_metadata(manifest,owner) { return "Cannot clear index changes." }
         }
     } else {
         w:Cache_Writer
         cw_u64(&w,INDEX_CHANGES_MAGIC); cw_u64(&w,cache.base_id); cw_u64(&w,order); cw_u32(&w,count)
         append(&w.body,..changes.body[:]); cw_u64(&w,xxhash.XXH64(w.body[:]))
-        if err:=write_metadata_file(manifest,w.body[:]); err!="" { return err }
+        if err:=write_metadata_file(manifest,w.body[:],owner=owner); err!="" { return err }
     }
-    clean_index_records(cache.records_dir,keep)
+    clean_index_records(cache.records_dir,keep,owner)
     return ""
 }
 
-clean_index_records :: proc(dir:string,keep:map[string]bool) {
+clean_index_records :: proc(dir:string,keep:map[string]bool,owner:Project_Root) {
     if !os.exists(dir) || validate_plain_path(dir)!="" { return }
     entries,err:=os.read_all_directory_by_path(dir,context.allocator); if err!=nil { return }
     for entry in entries {
@@ -123,6 +123,6 @@ clean_index_records :: proc(dir:string,keep:map[string]bool) {
         if entry.type!=.Regular || len(name)!=20 || !strings.has_suffix(name,".rec") || name in keep { continue }
         valid:=true
         for c in name[:16] { if !(c>='0' && c<='9' || c>='a' && c<='f') { valid=false; break } }
-        if valid { _=os.remove(entry.fullpath) }
+        if valid { _=remove_metadata(entry.fullpath,owner) }
     }
 }
