@@ -139,6 +139,11 @@ request_close :: proc() { state.quit=true }
 close_requested :: proc() -> bool { return state.quit }
 cancel_close :: proc() { state.quit=false }
 
+show_startup_error :: proc(message:string) {
+    _=sdl.ShowSimpleMessageBox({.ERROR},"Odviser could not open the project",
+                               strings.clone_to_cstring(message,context.temp_allocator),nil)
+}
+
 confirm_discard_changes :: proc(reason:string) -> bool {
     if state.window==nil { return false }
     message:=strings.concatenate({"Odviser couldn't save your changes.\n\n",reason,"\n\nStay to retry Save, or discard the unsaved changes and continue."},context.temp_allocator)

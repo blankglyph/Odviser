@@ -15,7 +15,8 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
-| Explored project | `.odviser/project.json`, `.odviser/catalog.json` | **Save** records arrangements, notes, and the source catalog. Exploration uses `.odviser/layout.json` when `project.json` holds anything other than exploration metadata, such as an authored project or a file from an older version, and leaves that file untouched. |
+| Explored project | `.odviser/project.json` or `.odviser/layout.json` | Exploration metadata includes arrangements and notes. A sidecar preserves an authored project or a moved legacy primary. |
+| Explored project | `.odviser/catalog.json` | **Save** exports a [source catalog for inspection](#catalog-export). |
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
 | Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
@@ -46,11 +47,36 @@ Close Odviser and delete only **`.odviser/cache/` inside the affected project**.
 - **Memory Overview** rebuilds during background preload or when requested if preload is off. It verifies the source and checks the snapshot against the catalog, build settings, and test mode. Missing or invalid snapshots trigger fresh analysis. The two test modes have separate files.
 - **Session data** such as parsed syntax trees, canvas lookups, and the Explorer tree stays in RAM. Switching projects retires the previous project's analysis jobs. The saved `catalog.json` is an export for inspection. Odviser does not use it to rebuild the index.
 
+Both disk caches save automatically, independently of **Save**. A failed cache write leaves the analysis usable in memory. Neither writer redirects data to a shared cache.
+
+## Catalog export
+
 In an explored project, **Save** writes notes, layouts and workspace state immediately. If indexing is still preparing the catalog, repeated saves share one pending export. Switching projects or closing Odviser waits for that export when necessary. Ordinary autosaves leave `catalog.json` alone.
 
 If indexing is cancelled, the index is incomplete, or the export fails, Odviser reports the error and leaves the previous export intact. A failure while switching keeps the outgoing project open. Correct the problem, refresh the index if needed, and choose **Save** to retry.
 
-Both disk caches save automatically, independently of **Save**. A failed cache write leaves the analysis usable in memory. The editor reports index write failures in the status line. Memory snapshot writes are best effort. Neither writer redirects data to a shared cache.
+The report is a snapshot of the published index, including dependencies and inactive declarations regardless of Explorer filters. Odviser never reads it to select a source directory, restore a workspace, or populate a cache. Deleting it has no effect on those operations. The `--index` command prints a summary and leaves the report alone.
+
+### Version 2 fields
+
+| Field | Meaning |
+| --- | --- |
+| `format_version` | Integer `2`. This version belongs only to the catalog export. |
+| `source_root` | Absolute directory of the indexed source tree at export time. |
+| `analysis`, `file_count` | Description of the analysis limits and number of indexed files. |
+| `declarations` | Array of declarations with a key, name, package, kind, signature, members, documentation, restrictions, source location and flags. `project_source` distinguishes project declarations from external dependencies. |
+| `relationships` | Array of edges with `from_key`, `to_key`, `label`, `kind` (Import, Call, Type or Data), `source` and the boolean flags `unresolved`, `conditional` and `nested_procedure`. An unresolved endpoint may have no matching declaration. |
+| `diagnostics` | Array of messages with a source location, warning flag and numeric graph and node IDs. |
+
+`source_root`, declaration `package_path` and nonempty `source.file` values use absolute paths with forward slashes. A location also has `line`, `column`, `offset` and `end_offset`. An empty file or zero line indicates unavailable location information. External paths can lie outside the project. Treat declaration and relationship keys as opaque references within this report. They can contain paths and can change across exports. Review paths and source excerpts before sharing the file.
+
+Moving or copying a project leaves the previous report unchanged until the next **Save**. Open the new directory and save to regenerate paths and keys from its index. The old directory need not exist.
+
+### Compatibility policy
+
+Readers should check `format_version`, ignore unknown optional fields within a supported version, and report unsupported versions. Adding optional fields can retain the version. Removing or renaming a field, adding a required field, or changing a field's type, meaning or path convention requires a new integer version and corresponding tests and documentation. Project documents, workspace state, Memory reports and binary caches have independent formats.
+
+Odviser has written two version 1 variants. The earlier one included `workspace_root` for the export destination and the later one omitted it. Readers supporting either variant should use `source_root` for source ownership and treat `workspace_root` as optional historical information. Version 2 omits `workspace_root`. Use the report's actual file location if you need its destination. [Exporter](../src/app/catalog_export.odin) · [Schema and relocation tests](../src/app/catalog_export_test.odin)
 
 ## App-wide settings
 
@@ -64,7 +90,7 @@ The project format is currently version 2. Loading checks the version and normal
 
 In the current build, **Save** records notes, layouts, and browsing state. The authoring behavior below is documented for development reference.
 
-If indexing is in progress, **Save** writes the layout and workspace immediately and queues the catalog export until the catalog is available. Wait for the saved confirmation before closing or switching if you need that export. On close or switch, Odviser saves dirty project state and the current workspace, skipping an empty tab set or a workspace still being restored. A save error blocks switching. On exit the editor prints the error. Metadata files are written to temporary files beside their destinations and replaced individually, so a later failure can leave earlier files saved.
+On close or switch, Odviser saves dirty project state and the current workspace, skipping an empty tab set or a workspace still being restored. If notes or layouts cannot be saved, choose **Stay** to retry or **Discard changes** to leave. A pending [catalog export](#catalog-export) finishes before the outgoing index is retired. Metadata files are written to temporary files beside their destinations and replaced individually, so a later failure can leave earlier files saved.
 
 - **Save** records the current project, including incomplete graph edits. This lets you close a project with an invalid draft and come back to fix it. **Generate** validates the authored graphs, writes source and line maps, and saves the updated project. [Editor commands](../src/app/main.odin) · [Generated output](../src/engine/generate.odin)
 - **Create procedure** on an Explorer file creates a graph, associates it with that file, and gives it an initial Return. For a procedure with results, the editor also creates declarations to supply zero values. The creation dialog generates that destination immediately. Later Generate actions replace its managed section while preserving its handwritten prefix and suffix. [Explorer procedure creation](../src/app/explorer_authoring.odin) · [Marked sections and source preservation tests](../tests/source_authoring.odin)

@@ -297,7 +297,7 @@ save_editor :: proc(a:^Editor,include_workspace:=true) -> string {
         denied,message:=check_project_documents(a.root)
         if message!="" { err=message }
         else if denied { err="Cannot replace unreadable project metadata." }
-        else { err=e.save_exploration_project(a.root,&a.project) }
+        else { err=e.save_exploration_project(a.root,&a.project,&a.persistence.revision) }
     }
     else { err=e.save_project(a.root,&a.project) }
     a.persistence.document_failed=err!=""
@@ -505,8 +505,8 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
 }
 inspect_project_catalog :: proc(folder:string) -> (catalog:e.Catalog,err:string) {
     if err=validate_project_open(folder); err!="" { return }
-    p,load_err:=e.load_project_file(e.exploration_project_path(folder))
-    if load_err!="" { p,load_err=e.load_project(folder); if load_err!="" { p=e.new_project() } }
+    p,load_err:=load_exploration_workspace(folder)
+    if load_err!="" { return {},load_err }
     e.set_default_odin_root(&p.config)
     // Inspection is read-only, including when the cache is missing or stale.
     p.config.exclusions,err=read_analysis_scope(folder,p.config.exclusions)
@@ -676,7 +676,11 @@ main :: proc() {
     // deferred below have stopped. A failed smoke exits earlier and keeps it.
     smoke_root:=strings.clone(a.root) if startup_uses_smoke_fixture(a) else ""
     defer if smoke_root!="" { _=os.remove_all(smoke_root) }
-    if err:=prepare_editor_project(a); err!="" { fmt.eprintln(err); os.exit(2) }
+    if err:=prepare_editor_project(a); err!="" {
+        fmt.eprintln(err)
+        if !startup_run_is_automated(a) { gfx.show_startup_error(fmt.tprintf("%s\n\n%s",a.root,err)) }
+        os.exit(2)
+    }
     if !install_project(a,a.project) { fmt.eprintln("Cannot prepare the project document"); os.exit(2) }
     if err:=remember_startup_project(a); err!="" { fmt.eprintln(err) }
     apply_project_defaults(a)
