@@ -66,6 +66,8 @@ Until the first exclusion edit, Odviser uses the rules in the project document. 
 
 Save the workspace before copying the project, and include its `.odviser` folder. Version 2 of both workspace files stores project-local source bookmarks relative to the opened folder. Active tabs, unopened tabs, and saved navigation resolve those bookmarks against the new location. A missing local file stays unavailable even if the original project still exists.
 
+Odviser skips unsafe source bookmarks and reports the problem while restoring the rest of the workspace. A local bookmark cannot traverse a parent directory, symbolic link or Windows junction. An absolute bookmark must match a source in the current catalog, such as an indexed library dependency. Odviser checks paths again when reading source from disk, including when you activate a previously unopened tab. Source history and indexed excerpts can still show their previously loaded text until you refresh.
+
 Close the project before moving or renaming its folder. While it is open, Odviser retains a directory handle for that session. If the folder disappears or another folder takes its place, Odviser refuses to save into the old location, even if the replacement contains identical documents. Restore the original folder at its original location and retry Save to keep unsaved changes. Reopening the replacement starts a new session and can require discarding unsaved edits.
 
 The handle is never serialized. Each copy gets its own identity when opened. Removing the cache or recreating `.odviser` leaves the project folder identity intact. Existing document revision checks still protect files removed or changed after opening.
@@ -76,7 +78,8 @@ Back up `.odviser` before upgrading. Cross-version migration is unsupported. Ope
 
 - Current exploration documents use `exploration_source` set to `"."`. Odviser skips absolute owners and never merges notes or layouts across documents. It preserves an older primary and uses `layout.json` for new saves. Saving can replace an old absolute-owner layout. Unreadable, malformed, conflicting or unsupported project documents block replacement.
 - Exploration saves stage the new document, then hold the project lock while comparing both files against their SHA-256 digests or absence at open or last successful save. Odviser publishes the replacement atomically only if both still match. On conflict, keep a copy of unsaved edits before reopening. External tools that ignore the lock can still race the final comparison and replacement.
-- An invalid or outdated tab workspace starts with defaults. The next workspace save, including on close or project switch, replaces it. An access failure protects the unreadable file.
+- Odviser checks workspace settings and bookmarks before displaying any tabs. Invalid preferences return to defaults and an unsafe tab opens as a blank Source tab. Malformed JSON, unsupported versions and documents that cannot be decoded start with a default workspace. Odviser shows a notice and checks the original file revision before the next workspace save, including on close or project switch.
+- Workspace limits guard against excessive allocations from compact JSON. A workspace can contain up to 1,024 tabs and 100,000 array separators across all arrays. Files over 64 MiB and unreadable files are protected from replacement. A save that would exceed these limits reports an error.
 - Only `v2-*.json` reviews and `tracking-snapshot.json` restore automatically. Older files remain in place. You can [import a supported tracking snapshot](tracking-snapshot.md) manually.
 - Incompatible binary caches rebuild as needed. Odviser leaves obsolete files outside its current cache paths alone.
 

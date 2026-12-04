@@ -13,9 +13,27 @@ Workspace_Paths :: struct {
     catalog:^e.Catalog,
     resolved:map[string]string,
     indexed:map[string]string,
+    rechecking,skipped:bool,
 }
 
-workspace_file :: proc(p:^Workspace_Paths,file:string) -> string {
+// The portable writer never emits parent references. Check before joining:
+// cleaning first would discard the component that changed the path's meaning.
+workspace_relative_path :: proc(file:string) -> bool {
+    context.allocator=context.temp_allocator
+    if strings.contains(file,"\x00") { return false }
+    when ODIN_OS==.Windows {
+        if strings.contains(file,":") || strings.has_prefix(file,"\\") || strings.has_prefix(file,"/") { return false }
+    }
+    for part in strings.split(e.replace_text(file,"\\","/"),"/",context.temp_allocator) {
+        if part==".." { return false }
+        when ODIN_OS==.Windows {
+            if part!="." && (strings.has_suffix(part,".") || strings.has_suffix(part," ")) { return false }
+        }
+    }
+    return true
+}
+
+workspace_file :: proc(p:^Workspace_Paths,file:string,expansion:=false) -> string {
     if file=="" { return "" }
     if result,ok:=p.resolved[file]; ok { return result }
     result:=""
@@ -26,10 +44,13 @@ workspace_file :: proc(p:^Workspace_Paths,file:string) -> string {
                 result="." if rel=="." || rel=="" else e.cat("./",rel)
             }
         }
-    } else if !os.is_absolute_path(file) {
+    } else if p.rechecking && e.path_is_within(p.root,file) {
+        // A previously resolved local bookmark can be an excluded file.
+        result=file
+    } else if !os.is_absolute_path(file) && workspace_relative_path(file) {
         candidate:=e.join_path(p.root,file)
         if e.path_is_within(p.root,candidate) { result=candidate }
-    } else if p.catalog!=nil {
+    } else if os.is_absolute_path(file) && p.catalog!=nil {
         // Keep real dependencies. Never open an old project's file just
         // because it still exists at the path in a copied workspace.
         if p.indexed==nil {
@@ -42,6 +63,12 @@ workspace_file :: proc(p:^Workspace_Paths,file:string) -> string {
             // A parked bookmark can outlive this index job.
             result=strings.clone(indexed)
         }
+    }
+    // Expansion keys are compared with catalog labels only. Source bookmarks
+    // are checked once per distinct path here and again at the read boundary.
+    if !p.saving && !expansion {
+        context.allocator=context.temp_allocator
+        if result=="" || e.validate_plain_path(result)!="" { result=""; p.skipped=true }
     }
     p.resolved[file]=result
     return result
@@ -86,7 +113,7 @@ workspace_expansion_paths :: proc(p:^Workspace_Paths,states:map[string]bool) -> 
         if !p.saving && os.is_absolute_path(path) {
             result[key]=open; continue
         }
-        path=workspace_file(p,path)
+        path=workspace_file(p,path,expansion=true)
         if path=="" { continue }
         if !p.saving { path=catalog_tree_canonical_path(path) }
         result[e.cat(key[:at+1],path)]=open

@@ -830,6 +830,7 @@ bottom_panel :: proc(a:^Editor,w,h:f32) {
     ctx:=&a.ui; if !panel(ctx,"Source and diagnostics",area) { return }; defer ui.end_window(ctx)
     ui.layout_row(ctx,[]i32{120,120,120,-1},24)
     labels:=[]string{"Odin source","Validation and compiler messages","Process output"}
+    if a.source_tab<0 || a.source_tab>=len(labels) { a.source_tab=0 }
     for label,index in ([3]string{"Source","Diagnostics","Output"}) {
         if ui.tab_button(ctx,label,a.source_tab==index) { a.source_tab=index; a.source_scroll=0 }
     }

@@ -232,7 +232,7 @@ refresh_tab_source :: proc(a:^Editor) {
         if entry!=nil {
             _=begin_catalog_selection(a,.Source,entry,true)
             page.source_view_selection=own_view_selection(a,declaration_view_selection(entry))
-            set_source_view_content(a,source_content_for_entry(entry))
+            set_source_view_content(a,source_content_for_entry(entry,a.persistence.owner))
             page.source_view_reset_scroll=false
             return
         }
@@ -248,6 +248,14 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
     a.catalog_reveal_workspace=true
     a.tab_content=tab.content; tab.content={}
     if tab.workspace_tab!=nil && a.workspace_to_restore==nil {
+        // An unvisited workspace tab may outlive the index that vouched
+        // for its external paths. Recheck them against the new catalog.
+        if tab.reindexed {
+            context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
+            paths:=Workspace_Paths{root=a.root,catalog=a.catalog,rechecking=true,resolved=make(map[string]string,context.temp_allocator)}
+            workspace_tab_paths(&paths,tab.workspace_tab)
+            if paths.skipped { a.persistence.workspace_source_skipped=true }
+        }
         restore_workspace_tab(a,tab.workspace_tab)
         tab.workspace_tab=nil
     } else if tab.has_graph {

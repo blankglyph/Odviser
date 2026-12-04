@@ -371,7 +371,7 @@ discover_catalog_packages :: proc(s:^Index_State) -> (wave:[dynamic]Catalog_Pack
             if index_cancelled(s) { return }
             path:=dirs[i]; if s.seen[path] { continue }; s.seen[path]=true
             first_child:=len(dirs)
-            pkg:=analysis_catalog_directory(s,path,&dirs)
+            pkg:=analysis_catalog_directory(s,path,&dirs,explicit_root=i==0)
             // Only the explicit directory walk requires each directory to
             // exist. Import resolution also probes optional package paths.
             if pkg.read_failed && c.unreadable_source=="" { c.unreadable_source=path }

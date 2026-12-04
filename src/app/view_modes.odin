@@ -188,7 +188,7 @@ apply_declaration_selection_mode :: proc(a:^Editor,entry:^e.Catalog_Entry,clear_
     changed:=begin_catalog_selection(a,mode,entry,clear_nodes)
     if mode==.Source {
         content:Source_Content
-        if entry!=nil { content=source_content_for_entry(entry) }
+        if entry!=nil { content=source_content_for_entry(entry,a.persistence.owner) }
         a.source_view_selection=own_view_selection(a,declaration_view_selection(entry))
         set_source_view_content(a,content)
         a.status="Source: select a file or declaration in the Explorer."
@@ -281,6 +281,9 @@ switch_view_mode :: proc(a:^Editor,mode:View_Mode) {
         }
         a.view_mode=.Source; clear_mode_interaction(a)
         a.status="Source: select a file or declaration in the Explorer."
+        if !content.available && (selection.kind==.Container && selection.container_kind==.File || selection.kind==.Node && selection.source.file!="") {
+            a.status="Source unavailable. Check the file path and refresh the project."
+        }
         return
     }
     remember_mode_view(a); store_view(a)

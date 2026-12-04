@@ -168,12 +168,17 @@ write_editor_workspace :: proc(a:^Editor) -> string {
     workspace_expansions(&state,a,saving=true)
     data,err:=json.marshal(state,{pretty=true,use_enum_names=true})
     if err!=nil { return "Could not encode workspace state." }
+    if len(data)>WORKSPACE_MAX_BYTES || len(state.tabs)>WORKSPACE_MAX_TABS ||
+       len(data)>WORKSPACE_MAX_ITEMS && !workspace_arrays_fit(data) {
+        return "Workspace too large to restore. Close some tabs and retry."
+    }
     revision:=&a.persistence.workspace_revisions[int(a.explore_only)]
     if failure:=e.write_project_document(path,data,revision,owner=a.persistence.owner); failure!="" {
         return strings.clone(failure,allocator)
     }
     revision^=e.exploration_digest(data)
     a.persistence.workspace_reset=false
+    a.persistence.workspace_source_skipped=false
     return ""
 }
 
@@ -182,18 +187,25 @@ load_editor_workspace :: proc(a:^Editor) {
     path:=editor_workspace_path(a)
     if a.protected_project || e.validate_plain_path(path)!="" { a.persistence.workspace_unreadable=true; return }
     context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
-    data,err:=os.read_entire_file(path,context.temp_allocator)
+    file,err:=os.open(path)
     a.persistence.workspace_unreadable=err!=nil && err!=.Not_Exist
     if err==.Not_Exist { a.persistence.workspace_revisions[int(a.explore_only)]={} }
     if err!=nil { return }
+    defer os.close(file)
+    size,size_err:=os.file_size(file)
+    if size_err!=nil || size<0 || size>WORKSPACE_MAX_BYTES { a.persistence.workspace_unreadable=true; return }
+    data:=make([]u8,int(size),context.temp_allocator)
+    n,read_err:=os.read_full(file,data)
+    if read_err!=nil || n!=len(data) { a.persistence.workspace_unreadable=true; return }
     a.persistence.workspace_revisions[int(a.explore_only)]=e.exploration_digest(data)
     state:=new(Workspace_State)
-    if json.unmarshal(data,state,spec=.JSON,flags={.Disallow_Integer_Wrap})!=nil ||
+    if !workspace_arrays_fit(data) ||
+       json.unmarshal(data,state,spec=.JSON,flags={.Disallow_Integer_Wrap})!=nil ||
        state.version!=WORKSPACE_STATE_VERSION || len(state.tabs)==0 {
         a.persistence.workspace_reset=true
         return
     }
-    a.persistence.workspace_reset=false
+    a.persistence.workspace_reset=sanitize_workspace(state)
     stage_editor_workspace(a,state)
 }
 
@@ -280,6 +292,7 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
             if tab.map_kind!=.None || saved.mode==.Source && saved.source_whole_file { continue }
             if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
         }
+        a.persistence.workspace_source_skipped=paths.skipped
     }
     tab:=a.tabs.items[a.tabs.active]
     if tab.workspace_tab==nil { return false }
@@ -332,19 +345,23 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
     set_catalog_selected_entry(a,entry)
     if restored {
         if selection.kind!=.None { retain_view_selection(a,selection) }
-        if saved.source_location.file!="" { open_source(a,saved.source_location) }
+        if saved.source_location.file!="" {
+            open_source(a,saved.source_location)
+            if a.source_location.file=="" { a.persistence.workspace_source_skipped=true }
+        }
     } else {
         a.view_mode=.Source
         file:=saved.source_file
         if file=="" && saved.mode!=.Source { file=selection.entry_source.file }
         if file!="" {
             if saved.mode==.Source && !saved.source_whole_file && entry!=nil {
-                set_source_view_content(a,source_content_for_entry(entry))
+                set_source_view_content(a,source_content_for_entry(entry,a.persistence.owner))
             } else {
                 location:=saved.source_location
                 location.file=file
                 open_source(a,location)
             }
+            if !a.source_view_content.available { a.persistence.workspace_source_skipped=true }
             a.source_view_target_line=clamp(saved.source_target,0,a.source_view_content.last_line)
             if saved.outline_symbol!="" && a.source_view_target_line>0 {
                 a.source_outline.selected=source_outline_find(a.source_outline.symbols[:],saved.outline_symbol,a.source_view_target_line)+1

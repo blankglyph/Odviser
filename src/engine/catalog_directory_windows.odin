@@ -16,7 +16,7 @@ read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job) -
     for {
         if job!=nil && is_stopping(job) { return }
         attributes:=data.dwFileAttributes
-        link:=attributes & win.FILE_ATTRIBUTE_REPARSE_POINT!=0 && (data.dwReserved0==win.IO_REPARSE_TAG_SYMLINK || data.dwReserved0==win.IO_REPARSE_TAG_MOUNT_POINT)
+        link:=attributes & win.FILE_ATTRIBUTE_REPARSE_POINT!=0 && win.IsReparseTagNameSurrogate(data.dwReserved0)
         if !link && attributes & win.FILE_ATTRIBUTE_DEVICE==0 {
             name_buffer:[1024]u8
             name:=win.wstring_to_utf8(name_buffer[:],cstring16(raw_data(data.cFileName[:])))

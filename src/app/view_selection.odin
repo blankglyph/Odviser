@@ -96,8 +96,8 @@ view_selection_source :: proc(a:^Editor,selection:View_Selection) -> Source_Cont
         node:=e.Node{source=selection.source,name=selection.name}
         return source_content_for_node(a,&node)
     }
-    if selection.kind==.Container && selection.container_kind==.File { return source_content_for_file(selection.path) }
-    if selection.kind==.Declaration { return source_content_for_entry(view_selection_entry(a,selection)) }
+    if selection.kind==.Container && selection.container_kind==.File { return source_content_for_file(selection.path,a.persistence.owner) }
+    if selection.kind==.Declaration { return source_content_for_entry(view_selection_entry(a,selection),a.persistence.owner) }
     return selected_source_content(a)
 }
 

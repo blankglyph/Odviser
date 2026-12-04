@@ -356,10 +356,14 @@ open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Ope
     started:=profile_navigation_work_start(a)
     defer profile_navigation_work_end(a,.Source_Open,started)
     buffer:=source_buffer_new()
-    data,err:=os.read_entire_file(location.file,source_buffer_allocator(buffer)); if err!=nil {
+    data,err:=read_navigation_source(location.file,source_buffer_allocator(buffer),a.persistence.owner)
+    if err!="" {
         source_buffer_release(&buffer)
-        if a.view_mode==.Source && !new_tab { set_source_view_content(a,{}) }
-        a.status="Cannot read source file"; return
+        if !new_tab {
+            a.source_location={}; clear_source_text(a)
+            if a.view_mode==.Source { set_source_view_content(a,{}) }
+        }
+        a.status=err; return
     }
     location:=location; location.file=strings.clone(location.file)
     if new_tab {
