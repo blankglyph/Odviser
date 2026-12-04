@@ -29,6 +29,12 @@ A folder picked in the editor or passed on the command line opens at the selecte
 
 Copy `.odviser/memory-reviews/` and `.odviser/tracking-snapshot.json` with the project to keep review reasons and the active run. Decisions apply only when the finding evidence, build target, defines, test mode and equivalent finding count still match. Changed findings remain in review history. Reopening a finding in one copy leaves the other copy unchanged.
 
+Memory analyzes indexed source. Changing the compiler command or its installation path alone keeps reviews when the evidence is identical. Collection roots, package selection and exclusions can change which declarations participate in a finding. Odviser checks the resulting evidence and equivalent finding count instead of tying a decision to those paths.
+
+When two windows edit the same finding, the first save wins. Choose **Reload latest review and keep draft** to see the saved decision alongside your draft, then decide whether to submit it. Closing a project does not save review drafts. A change to a different finding does not invalidate your edit.
+
+Each save compares the exact version 2 record that the editor loaded, including reopened findings, and writes a fresh revision token. Odviser holds a project-local `memory-reviews/reviews.lock` from comparison through atomic publication. Leave this file in place while Odviser is running. The operating system releases the lock on close. External tools that ignore the lock can still race a save.
+
 Notes, tags, favorites, and saved graph positions follow project-local declarations when the folder moves. Odviser stores relative paths in declaration keys and in both ends of a saved call path. External declarations keep their own paths. These associations still depend on the file and declaration names, and some views also use source offsets.
 
 Local compiler paths, entry packages, working directories and exclusions travel with the project. External paths still refer to their original locations. A bare compiler command such as `odin` still uses the system search path.

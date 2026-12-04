@@ -1,5 +1,6 @@
 package main
 
+import "core:crypto"
 import "core:crypto/sha2"
 import "core:encoding/hex"
 import "core:encoding/json"
@@ -9,6 +10,7 @@ import "core:odin/tokenizer"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import e "../engine"
 import ui "../ui"
 
@@ -19,12 +21,17 @@ Memory_Disposition :: struct {
     source_root,anchor,fingerprint,reason,title,file,procedure:string,
     original_line,instances:int,
     intentional:bool,
+    revision:string `json:",omitempty"`,
 }
 Memory_Decl_Tokens :: struct { digest:string, offsets:[dynamic]int }
 Memory_Reviews :: struct {
     loaded,panel,history,editor_open:bool,
     load_error:string,
     records:map[string]Memory_Disposition,
+    // Digest of the exact bytes read, including reopened decisions. A missing
+    // key means this editor observed no record for the finding.
+    revisions:map[string]string,
+    conflict:string,
     tokens:map[int]Memory_Decl_Tokens, enclosing:map[int]int,
     anchors,keys:map[int]string,
     candidates:map[string][dynamic]int,
@@ -60,7 +67,8 @@ memory_hex_digest :: proc(value:string)->bool {
 valid_memory_review :: proc(record:Memory_Disposition,name:string)->bool {
     if !memory_hex_digest(record.fingerprint) || !memory_hex_digest(record.anchor) ||
        record.instances<=0 || strings.trim_space(record.reason)=="" { return false }
-    return record.version==2 && record.source_root=="." && name==memory_review_name(record.fingerprint)
+    return record.version==2 && record.source_root=="." && name==memory_review_name(record.fingerprint) &&
+           (record.revision=="" || memory_hex_digest(record.revision))
 }
 
 // Display paths can contain ../ for external dependencies. Their identity
@@ -215,6 +223,24 @@ memory_review_scan :: proc(a:^Editor,anchor:string) {
         append(&group,i); r.candidates[key]=group
     }
 }
+read_memory_review :: proc(dir,name:string)->(record:Memory_Disposition,digest,err:string) {
+    path:=e.join_path(dir,name)
+    if e.validate_plain_path(path)!="" { return {},"","A saved review has an unsafe path." }
+    bytes,read_err:=os.read_entire_file(path,context.temp_allocator)
+    if read_err==.Not_Exist { return {},"","" }
+    if read_err!=nil || json.unmarshal(bytes,&record)!=nil || !valid_memory_review(record,name) {
+        return {},"","A saved review is unreadable or has an unsupported version."
+    }
+    return record,memory_digest(string(bytes)),""
+}
+
+remember_memory_review :: proc(r:^Memory_Reviews,key:string,record:Memory_Disposition,digest:string) {
+    r.revisions[key]=digest
+    // Revision tokens belong only to disk records, never to exported reports.
+    visible:=record; visible.revision=""
+    if visible.intentional { r.records[key]=visible } else { delete_key(&r.records,key) }
+}
+
 memory_reviews_load :: proc(a:^Editor) {
     v:=&a.cleanup_review; r:=&v.reviews
     if r.loaded || a.root=="" { return }
@@ -227,14 +253,9 @@ memory_reviews_load :: proc(a:^Editor) {
     if io_err!=nil { r.load_error="Could not read saved memory reviews."; return }
     for file in files {
         if !strings.has_prefix(file.name,"v2-") || !strings.has_suffix(file.name,".json") { continue }
-        path:=e.join_path(dir,file.name)
-        if e.validate_plain_path(path)!="" { r.load_error="A saved review has an unsafe path."; continue }
-        bytes,read_err:=os.read_entire_file(path,context.temp_allocator)
-        record:Memory_Disposition
-        if read_err!=nil || json.unmarshal(bytes,&record)!=nil || !valid_memory_review(record,file.name) {
-            r.load_error="A saved review is unreadable or has an unsupported version."; continue
-        }
-        if record.intentional { r.records[record.fingerprint]=record }
+        record,digest,failure:=read_memory_review(dir,file.name)
+        if failure!="" { r.load_error=failure; continue }
+        if digest!="" { remember_memory_review(r,record.fingerprint,record,digest) }
     }
     for _,record in r.records { memory_review_scan(a,record.anchor) }
 }
@@ -246,6 +267,38 @@ memory_disposition :: proc(a:^Editor,i:int)->(Memory_Disposition,bool) {
     r:=&a.cleanup_review.reviews; key:=r.keys[i]; record,ok:=r.records[key]
     return record,ok && memory_review_current(r,record)
 }
+refresh_review_rows :: proc(a:^Editor) {
+    v:=&a.cleanup_review
+    for section in ([2]Overview_Section{.Warnings,.Notes}) {
+        list:=&v.lists[section]
+        for &row in list.rows { _,row.intentional=memory_disposition(a,row.item) }
+        list.filtered=false
+    }
+}
+
+reload_memory_review :: proc(a:^Editor,i:int)->bool {
+    v:=&a.cleanup_review; r:=&v.reviews
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    dir,err:=memory_review_directory(a); if err!="" { set_status(a,"%s",err); return false }
+    anchor:=memory_review_anchor(a,i); memory_review_scan(a,anchor); key:=memory_review_key(a,i)
+    saved,digest,failure:=read_memory_review(dir,memory_review_name(key))
+    if failure!="" { a.status=failure; return false }
+    if digest!="" && (saved.fingerprint!=key || saved.anchor!=anchor) {
+        a.status="The saved review belongs to a different finding."; return false
+    }
+    remember_memory_review(r,key,saved,digest)
+    refresh_review_rows(a)
+    r.conflict=""
+    a.status="Loaded the latest review. Your draft was kept."
+    if digest=="" { a.status="The review was deleted. Your draft was kept." }
+    else if !saved.intentional { a.status="The finding was reopened. Your draft was kept." }
+    return true
+}
+
+// POSIX record locks are process-wide. Serialize local opens through close
+// as well, so a second thread cannot release the first writer's file lock.
+review_write_mutex:sync.Mutex
+
 memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)->bool {
     v:=&a.cleanup_review; r:=&v.reviews
     if i<0 || i>=len(v.overview.warnings) { return false }
@@ -256,34 +309,48 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
     dir,err:=memory_review_directory(a); if err!="" { set_status(a,"%s",err); return false }
     anchor:=memory_review_anchor(a,i); memory_review_scan(a,anchor); key:=memory_review_key(a,i)
     w:=v.overview.warnings[i]; decl:=&a.catalog.entries[w.site.entry]
+    if !intentional {
+        if _,accepted:=memory_disposition(a,i); !accepted { a.status="No current intentional finding to reopen."; return false }
+    }
+    // A new token distinguishes a change followed by a return to the same
+    // reason. Hashing the complete document also detects edits outside Odviser.
+    nonce:[32]u8; crypto.rand_bytes(nonce[:])
     record:=Memory_Disposition{2,".",anchor,key,strings.clone(reason),strings.clone(memory_warning_title(&v.overview,w)),
-                              memory_review_file(a,w.site.entry),decl.name,w.site.source.line,len(r.candidates[key]),intentional}
+                              memory_review_file(a,w.site.entry),decl.name,w.site.source.line,len(r.candidates[key]),intentional,string(hex.encode(nonce[:]))}
+    data,jerr:=json.marshal(record,{pretty=true}); if jerr!=nil { a.status="Could not encode the review."; return false }
+    context.allocator=context.temp_allocator
     name:=memory_review_name(key)
     path:=e.join_path(dir,name)
-    if e.validate_plain_path(path)!="" { a.status="Invalid review destination."; return false }
-    existing:=os.exists(path)
-    if existing {
-        bytes,read_err:=os.read_entire_file(path,context.temp_allocator); saved:Memory_Disposition
-        if read_err!=nil || json.unmarshal(bytes,&saved)!=nil || !valid_memory_review(saved,name) || saved.fingerprint!=key || saved.anchor!=anchor {
-            a.status="Could not verify the existing review file."; return false
+    {
+        sync.mutex_lock(&review_write_mutex); defer sync.mutex_unlock(&review_write_mutex)
+        // The lock must outlive atomic replacement of the JSON file.
+        lock_path:=e.join_path(dir,"reviews.lock")
+        if failure:=e.validate_plain_path(lock_path); failure!="" { set_status(a,"%s",failure); return false }
+        if io_err:=os.make_directory_all(dir); io_err!=nil && io_err!=.Exist {
+            set_status(a,"Cannot create the review directory: %v",io_err); return false
+        }
+        lock,io_err:=os.open(lock_path,{.Read,.Write,.Create})
+        if io_err!=nil { set_status(a,"Cannot open the review lock: %v",io_err); return false }
+        defer os.close(lock)
+        if !e.lock_metadata_file(lock) { a.status="Cannot lock saved reviews."; return false }
+        saved,digest,failure:=read_memory_review(dir,name)
+        if failure!="" { a.status=failure; return false }
+        if digest!="" && (saved.fingerprint!=key || saved.anchor!=anchor) {
+            a.status="The saved review belongs to a different finding."; return false
+        }
+        if digest!=r.revisions[key] {
+            r.conflict=key
+            a.status="Review changed on disk. Reload the latest review before retrying. Your draft was kept."
+            return false
+        }
+        if publish_err:=e.write_metadata_file(path,data,require_new=digest==""); publish_err!="" {
+            set_status(a,"%s",publish_err); return false
         }
     }
-    data,jerr:=json.marshal(record,{pretty=true}); if jerr!=nil { a.status="Could not encode the review."; return false }
-    if failure:=e.write_metadata_file(path,data,replace_existing=existing); failure!="" { set_status(a,"%s",failure); return false }
-    if !existing {
-        // An exclusive metadata publish also succeeds if another editor won the
-        // create race. Only reflect a decision in the UI after it reached disk.
-        published,read_err:=os.read_entire_file(path,context.temp_allocator)
-        if read_err!=nil || string(published)!=string(data) {
-            a.status="The review changed in another editor. Reopen the overview to load it."; return false
-        }
-    }
-    if intentional { r.records[key]=record } else { delete_key(&r.records,key) }
-    for section in ([2]Overview_Section{.Warnings,.Notes}) {
-        list:=&v.lists[section]
-        for &row in list.rows { _,row.intentional=memory_disposition(a,row.item) }
-        list.filtered=false
-    }
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    remember_memory_review(r,key,record,memory_digest(string(data)))
+    refresh_review_rows(a)
+    r.conflict=""
     r.editing=0; r.reason={}; r.editor_open=false; r.loaded=true
     a.status="Saved intentional finding." if intentional else "Reopened finding."
     return true
@@ -310,6 +377,11 @@ memory_review_editor :: proc(a:^Editor) {
     ui.draw_control_text(ctx,"Close review" if open else "Review finding",rect,.TEXT,{.ALIGN_CENTER})
     if !open { return }
     row(ctx); _=ui.textbox_raw(ctx,r.reason.bytes[:],&r.reason.length,ui.get_id(ctx,"Review reason"),ui.layout_next(ctx),"Reason for accepting this finding")
+    if r.conflict!="" && r.conflict==r.keys[i] {
+        row(ctx); ui.text(ctx,"Review changed on disk. Your draft is still here.")
+        row(ctx); if button(ctx,"Reload latest review and keep draft") { _=reload_memory_review(a,i) }
+        return
+    }
     count:=len(r.candidates[r.keys[i]])
     row(ctx)
     if button(ctx,fmt.tprintf("Mark %d equivalent findings intentional",count) if count>1 else "Mark intentional") {
