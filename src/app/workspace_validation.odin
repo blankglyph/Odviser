@@ -70,14 +70,11 @@ valid_workspace_location :: proc(loc:^Nav_Location) -> bool {
        !reflect.enum_value_has_name(loc.call_query.mode) || !valid_workspace_selection(loc.call_query.origin) ||
        !valid_workspace_selection(loc.call_query.target) || !valid_workspace_source(loc.call_site) ||
        !valid_workspace_source(loc.body_source) || !valid_workspace_source(loc.visual_code_root_source) ||
-       !valid_workspace_filters(loc.options.relationship_filters) ||
-       loc.options.depth<0 || loc.options.depth>e.MAX_RELATION_DEPTH ||
        !valid_workspace_point(loc.pan) || !(loc.zoom>=0.05 && loc.zoom<=2.5 || loc.zoom==0) { return false }
     if len(loc.recursive_nodes)>0 && loc.kind!=.Body { return false }
     for node in loc.recursive_nodes { if !valid_workspace_point(node.position) { return false } }
     // Row numbers belong to a single catalog. Resolve by identity on use.
     loc.catalog_selected_index= -1
-    if loc.options.depth==0 { loc.options.depth=1 }
     if loc.zoom==0 { loc.zoom=1 }
     return true
 }

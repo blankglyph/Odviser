@@ -35,8 +35,6 @@ Nav_Location :: struct {
     visual_code_root_key:string,
     visual_code_root_source:e.Source_Location,
     relation_kind:e.Relation_Kind,
-    options:e.Projection_Options,
-    group_by_file:bool,
     pan:e.Vec2,
     zoom:f32,
     selection:[dynamic]e.Id,

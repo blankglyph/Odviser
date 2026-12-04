@@ -9,6 +9,19 @@ import "core:thread"
 import e "../engine"
 import gfx "../desktop"
 
+// Explorer visibility is a workspace preference. Test visibility also
+// selects a Memory analysis, even when background preload is disabled.
+// All three filters operate on the existing index.
+catalog_visibility_changed :: proc(a:^Editor) {
+    a.persistence.workspace_dirty=true
+    a.catalog_reset_scroll=true
+    v:=&a.cleanup_review
+    if v.ready && v.tests!=a.include_tests || v.pending!=nil && v.pending.tests!=a.include_tests {
+        dismiss_cleanup_review(v)
+    }
+    if a.view_mode==.Relationships { reload_relationship_view(a) }
+}
+
 projection_options :: proc(a:^Editor) -> e.Projection_Options {
     return {include_dependencies=a.include_dependencies,include_tests=a.include_tests,include_inactive=a.show_inactive,
             depth=max(1,a.relation_depth),relationship_filters=a.relationship_filters}
@@ -75,7 +88,7 @@ relationship_view_key :: proc(a:^Editor) -> string {
     if a.relation_overview {
         key=fmt.tprintf("overview:v4:%s:dependencies=%v:tests=%v:inactive=%v:depth=%d:filters=%v",a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),active_relationship_filters(a))
     } else {
-        key=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,a.relation_depth,active_relationship_filters(a))
+        key=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),active_relationship_filters(a))
     }
     return retain_bookmark(a.view_key,key)
 }

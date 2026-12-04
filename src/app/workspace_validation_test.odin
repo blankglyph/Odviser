@@ -47,7 +47,7 @@ when ODIN_TEST {
             {"source_pane":-1},{"relation_depth":99},{"source_scroll":[-1,0]},
             {"graph":{"kind":9}},{"mode":"Source","graph":{"kind":"Relations"}},
             {"navigation":[{"relation_kind":99}]},{"navigation":[{"call_query":{"mode":-1}}]},
-            {"navigation":[{"options":{"depth":-1}}]},
+            {"navigation":[{"call_site":{"line":-1}}]},
             {"navigation":[{"kind":"Body","recursive_nodes":[{"position":[0,1e30]}]}]},
             {"mode_views":[{"valid":true,"location":{"kind":"Overview"}}]},
             {"mode_views":[{},{"navigation":[{"call_query":{"target":{"kind":-4}}}]}]},
@@ -124,7 +124,7 @@ when ODIN_TEST {
             `{"version":2,"tabs":[{"mode":1.5}]}`,`{"version":2,"tabs":[{"source_pane":18446744073709551616}]}`,
             `{"version":2,"tabs":[{"source_scroll":[0,4294967296]}]}`,
             `{"version":2,"tabs":[{"relationship_filters":32}]}`,
-            `{"version":2,"tabs":[{"navigation":[{"options":{"relationship_filters":64}}]}]}`,
+            `{"version":2,"tabs":[{"navigation":[{"selection":[-1]}]}]}`,
             `{"version":2,"tabs":[{"mode_views":[{},{},{},{}]}]}`,
             e.cat(`{"version":2,"tabs":[`,strings.repeat("{},",WORKSPACE_MAX_TABS),`{}]}`)}) {
             testing.expect(t,os.write_entire_file(path,doc)==nil)

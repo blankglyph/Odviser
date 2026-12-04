@@ -333,8 +333,6 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
 
     restored:=false
     if graph,ok:=saved.graph.?; ok {
-        graph.options=projection_options(a)
-        graph.group_by_file=a.group_by_file
         graph.catalog_selected_index=-1
         // Source edits can move a declaration while retaining its identity.
         if graph.kind==.Body {

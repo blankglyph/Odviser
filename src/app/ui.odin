@@ -428,7 +428,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
         columns(ctx,2,24); changed:=.CHANGE in ui.checkbox(ctx,"Dependencies",&a.include_dependencies); changed = (.CHANGE in ui.checkbox(ctx,"Test files",&a.include_tests)) || changed
         columns(ctx,2,24); if .CHANGE in ui.checkbox(ctx,"Favorites",&a.favorite_only) { a.persistence.workspace_dirty=true }
         changed = (.CHANGE in ui.checkbox(ctx,"Inactive",&a.show_inactive)) || changed
-        if changed { a.persistence.workspace_dirty=true; a.catalog_reset_scroll=true; if a.view_mode==.Relationships { reload_relationship_view(a) } }
+        if changed { catalog_visibility_changed(a) }
         if a.catalog!=nil && !a.protected_project {
             row(ctx,24); excluded:=a.catalog.analysis_settings.exclusions.tests
             if .CHANGE in ui.checkbox(ctx,"Exclude test files from analysis",&excluded) { set_analysis_exclusion(a,"",excluded); return }
