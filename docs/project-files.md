@@ -16,7 +16,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
 | Explored project | `.odviser/project.json` or `.odviser/layout.json` | Exploration metadata includes arrangements and notes. A sidecar preserves an authored project or an older absolute-path primary. |
-| Project save lock | `.odviser/project.lock` | Coordinates writers to the two project documents. Leave it in place while Odviser is running. The operating system releases the lock on close. |
+| Project save lock | `.odviser/project.lock` | Coordinates project document, workspace and tracking snapshot writers. Leave it in place while Odviser is running. The operating system releases the lock on close. |
 | Explored project | `.odviser/catalog.json` | **Save** exports a [source catalog for inspection](#catalog-export). |
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
@@ -25,6 +25,16 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-snapshot.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
 | OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
 | OS user settings folder for Odviser | `recent-projects.json` | The ten most recently opened project paths. The newest entry is the default at launch. |
+
+## Saving from more than one window
+
+Odviser checks the contents or absence of each file under the project lock before publishing its replacement. This works across windows and processes. Each replacement is atomic. A Save can complete the document before a workspace or report fails. The error identifies what still needs attention.
+
+- **Notes, tags, favorites and graph arrangements** belong to the project document. An edit in another window can block saving this document. Copy any unsaved work you need before discarding it and reopening.
+- **Workspace preferences** include panel sizes, catalog filters, relationship controls and Memory filter settings. The authored and exploration workspaces have separate revisions. A stale window cannot replace a newer workspace, even on exit. Manual edits stay unsaved on failure. Restore permissions and retry Save, or reopen the folder to load the other window's changes after confirming any discard.
+- **Navigation** including the active tab, search text, scroll position and expanded folders is saved when possible. Navigation alone does not prevent switching projects or closing a read-only session.
+- **Imported observations** use a single saved snapshot per project. A conflicting import leaves the displayed run and the chosen input path available. Use **Reload saved observations** to inspect the current run, then import again if you intend to replace it.
+- **Caches and reports** are replaceable outputs. A late cache write can cause another rebuild, but the source and settings checks still apply when using it. Report exports publish complete files. They do not merge edits or protect custom changes to earlier exports.
 
 ## Diagnostic outputs
 

@@ -35,6 +35,7 @@ ensure_cache_ignore :: proc(dir:string) -> string {
 
 project_path :: proc(root:string) -> string { return join_path(metadata_dir(root),"project.json") }
 same_path :: proc(a,b:string) -> bool {
+    context.allocator=context.temp_allocator
     left,right:=canonical_path(a),canonical_path(b)
     when ODIN_OS==.Windows { return strings.equal_fold(left,right) }
     return left==right

@@ -28,6 +28,7 @@ visual_code_entry_identity :: proc(a:^Editor,key:string,source:e.Source_Location
 
 default_visual_code_entry :: proc(a:^Editor) -> ^e.Catalog_Entry {
     if a.catalog==nil { return nil }
+    context.allocator=context.temp_allocator
     selected:^e.Catalog_Entry; best:=100
     configured:=e.canonical_path(e.resolve_path(a.root,a.project.config.entry_package))
     source_package:=e.canonical_path(e.join_path(a.root,"src"))
@@ -71,14 +72,22 @@ open_procedure_root :: proc(a:^Editor,entry:^e.Catalog_Entry=nil,keep_navigation
     store_view(a)
     if !keep_navigation { clear(&a.navigation) }
     a.body_entry_key=""; a.body_source={}; a.relation_focus=""; a.relation_overview=false
-    a.visual_code_root_key=""; a.visual_code_root_source={}
-    a.view_key="procedure-root:v1:empty"
     if entry!=nil {
-        a.visual_code_root_key=strings.clone(entry.key); a.visual_code_root_source=entry.source; a.visual_code_root_source.file=strings.clone(entry.source.file)
+        // Refresh often selects the same procedure. The catalog is new, but
+        // the previous session-owned bookmarks are still valid.
+        owner:=context.allocator
+        context.allocator=context.temp_allocator
+        a.visual_code_root_key=retain_bookmark(a.visual_code_root_key,entry.key,owner)
+        file:=retain_bookmark(a.visual_code_root_source.file,entry.source.file,owner)
+        a.visual_code_root_source=entry.source; a.visual_code_root_source.file=file
         relative:=e.projection_file_identity(a.root,entry.source.file)
-        a.view_key=fmt.aprintf("procedure-root:v1:%s::%s:%d",relative,entry.name,entry.source.offset)
+        a.view_key=retain_bookmark(a.view_key,fmt.tprintf("procedure-root:v1:%s::%s:%d",relative,entry.name,entry.source.offset),owner)
+    } else {
+        a.visual_code_root_key=""; a.visual_code_root_source={}
+        a.view_key="procedure-root:v1:empty"
     }
-    set_catalog_selected_entry(a,entry)
+    a.catalog_selected_index=catalog_entry_index(a,entry)
+    a.entry_key=a.visual_code_root_key
     mem.dynamic_arena_free_all(&a.view_arena)
     old:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
     a.view=e.procedure_root_projection(entry)

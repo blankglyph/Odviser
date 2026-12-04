@@ -83,7 +83,8 @@ exploration_destination :: proc(root:string,sidecar:bool) -> string {
 }
 
 exploration_project_path :: proc(root:string) -> string {
-    scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch); defer mem.dynamic_arena_destroy(&scratch)
+    heap:=runtime.heap_allocator()
+    scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
     sidecar:bool
     {
         context.allocator=mem.dynamic_arena_allocator(&scratch)
@@ -105,13 +106,13 @@ check_project_revision :: proc(path:string,expected:[32]u8) -> string {
     } else if err==.Not_Exist {
         if expected=={} { return "" }
     } else { return fmt.aprintf("Cannot read %s: %v",path,err) }
-    return "Project metadata changed on disk. Reopen before saving. Both files were preserved."
+    return fmt.aprintf("%s changed on disk. Reopen before saving. Existing files were preserved.",filepath.base(path))
 }
 
 // POSIX record locks are process-wide. Serialize local writers too, from
 // opening the stable lock file until close. Stage the expensive work first.
 project_write_mutex:sync.Mutex
-write_project_document :: proc(path:string,data:[]u8,expected:^Exploration_Revision) -> string {
+write_project_document :: proc(path:string,data:[]u8,expected:^[32]u8,companion:="",other:=[32]u8{}) -> string {
     tmp,failure:=stage_metadata_file(path,data,context.temp_allocator)
     if failure!="" { return failure }
     defer os.remove(tmp)
@@ -126,19 +127,20 @@ write_project_document :: proc(path:string,data:[]u8,expected:^Exploration_Revis
     if err:=validate_plain_path(tmp); err!="" { return err }
     require_new:=false
     if expected!=nil {
-        other,target:=expected.sidecar,expected.primary
-        name:="layout.json"
-        if expected.use_sidecar { other,target=expected.primary,expected.sidecar; name="project.json" }
-        if err:=check_project_revision(join_path(dir,name),other); err!="" { return err }
-        if err:=check_project_revision(path,target); err!="" { return err }
-        require_new=target=={}
+        if companion!="" {
+            if err:=check_project_revision(join_path(dir,companion),other); err!="" { return err }
+        }
+        if err:=check_project_revision(path,expected^); err!="" { return err }
+        require_new=expected^=={}
     } else if err:=validate_plain_path(path); err!="" { return err }
     return publish_staged_metadata(tmp,path,true,require_new)
 }
 
 save_exploration_project :: proc(root:string,p:^Project,revision:^Exploration_Revision=nil) -> string {
     allocator:=context.allocator
-    scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch); defer mem.dynamic_arena_destroy(&scratch)
+    // The caller is usually a long-lived arena whose individual frees are no-ops.
+    heap:=runtime.heap_allocator()
+    scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
     context.allocator=mem.dynamic_arena_allocator(&scratch)
     if root=="" { return "No project folder is open" }
     expected:Exploration_Revision
@@ -155,10 +157,13 @@ save_exploration_project :: proc(root:string,p:^Project,revision:^Exploration_Re
     data,encode_err:=marshal_project(&saved,absolute_path(root))
     if encode_err!=nil { return "Cannot encode exploration metadata" }
     digest:=exploration_digest(data)
-    if failure:=write_project_document(path,data,&expected); failure!="" {
+    target,other:=&expected.primary,expected.sidecar
+    companion:="layout.json"
+    if expected.use_sidecar { target,other=&expected.sidecar,expected.primary; companion="project.json" }
+    if failure:=write_project_document(path,data,target,companion,other); failure!="" {
         return strings.clone(failure,allocator)
     }
-    if expected.use_sidecar { expected.sidecar=digest } else { expected.primary=digest }
+    target^=digest
     expected.reset=false
     if revision!=nil { revision^=expected }
     p.exploration_source="."

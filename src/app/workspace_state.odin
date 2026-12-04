@@ -75,7 +75,10 @@ editor_workspace_path :: proc(a:^Editor) -> string {
 // and rendered projections are rebuilt when the workspace is reopened.
 save_editor_workspace :: proc(a:^Editor) -> string {
     if a.workspace_to_restore!=nil || len(a.tabs.items)==0 {
-        if a.persistence.workspace_dirty { return "Cannot save panel changes until the workspace is ready." }
+        if a.persistence.workspace_dirty {
+            a.persistence.workspace_failed=true
+            return "Cannot save preferences until the workspace is ready."
+        }
         return ""
     }
     if a.protected_project || a.persistence.workspace_unreadable { return "Cannot replace unreadable workspace metadata." }
@@ -86,14 +89,13 @@ save_editor_workspace :: proc(a:^Editor) -> string {
 }
 
 write_editor_workspace :: proc(a:^Editor) -> string {
-    path:=editor_workspace_path(a)
-    if err:=e.validate_plain_path(path); err!="" { return err }
-    if metadata_read_denied(path) { return "Cannot replace unreadable workspace metadata." }
     arena:mem.Dynamic_Arena
-    mem.dynamic_arena_init(&arena)
+    heap:=runtime.heap_allocator()
+    mem.dynamic_arena_init(&arena,heap,heap)
     defer mem.dynamic_arena_destroy(&arena)
     allocator:=context.allocator
     context.allocator=mem.dynamic_arena_allocator(&arena)
+    path:=editor_workspace_path(a)
     state:=Workspace_State{
         version=WORKSPACE_STATE_VERSION,active_tab=a.tabs.active,
         tabs=make([]Workspace_Tab_State,len(a.tabs.items)),
@@ -156,8 +158,11 @@ write_editor_workspace :: proc(a:^Editor) -> string {
     workspace_paths(&state,a,saving=true)
     data,err:=json.marshal(state,{pretty=true,use_enum_names=true})
     if err!=nil { return "Could not encode workspace state." }
-    context.allocator=allocator
-    if failure:=e.write_metadata_file(path,data); failure!="" { return failure }
+    revision:=&a.persistence.workspace_revisions[int(a.explore_only)]
+    if failure:=e.write_project_document(path,data,revision); failure!="" {
+        return strings.clone(failure,allocator)
+    }
+    revision^=e.exploration_digest(data)
     a.persistence.workspace_reset=false
     return ""
 }
@@ -165,10 +170,13 @@ write_editor_workspace :: proc(a:^Editor) -> string {
 load_editor_workspace :: proc(a:^Editor) {
     a.workspace_to_restore=nil
     path:=editor_workspace_path(a)
-    if a.protected_project || e.validate_plain_path(path)!="" { return }
+    if a.protected_project || e.validate_plain_path(path)!="" { a.persistence.workspace_unreadable=true; return }
     context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
     data,err:=os.read_entire_file(path,context.temp_allocator)
-    if err!=nil { a.persistence.workspace_unreadable=err!=.Not_Exist; return }
+    a.persistence.workspace_unreadable=err!=nil && err!=.Not_Exist
+    if err==.Not_Exist { a.persistence.workspace_revisions[int(a.explore_only)]={} }
+    if err!=nil { return }
+    a.persistence.workspace_revisions[int(a.explore_only)]=e.exploration_digest(data)
     state:=new(Workspace_State)
     if json.unmarshal(data,state,spec=.JSON,flags={.Disallow_Integer_Wrap})!=nil ||
        state.version!=WORKSPACE_STATE_VERSION || len(state.tabs)==0 {

@@ -16,6 +16,10 @@ tracking_overview :: proc(a:^Editor)->bool {
     if !state.panel { return false }
     row(ctx); _=ui.textbox_raw(ctx,state.input.bytes[:],&state.input.length,ui.get_id(ctx,"Tracking input"),ui.layout_next(ctx),"Tracking snapshot JSON path")
     row(ctx); if button(ctx,"Import snapshot") { _=tracking_import(a,text_get(&state.input)) }
+    if state.conflict {
+        row(ctx)
+        if button(ctx,"Reload saved observations") { tracking_reload(a) }
+    }
     o:=state.overlay
     if o==nil { row(ctx); ui.text(ctx,"Choose an Odin tracking allocator snapshot."); return true }
     row(ctx); ui.heading(ctx,fmt.tprintf("Run %s · %s",o.snapshot.run,o.snapshot.tracker))

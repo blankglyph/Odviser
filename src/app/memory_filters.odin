@@ -481,7 +481,7 @@ memory_list_limits :: proc(a:^Editor) {
     v:=&a.cleanup_review; o:=&v.overview
     if !o.limited && o.summarized_loops==0 && memory_container_count(v)==0 && o.async_limited==0 && o.order_limited==0 { return }
     row(&a.ui)
-    if button(&a.ui,"Partial analysis · hide limits" if v.show_limits else "Partial analysis · show limits") { v.show_limits=!v.show_limits }
+    if button(&a.ui,"Partial analysis · hide limits" if v.show_limits else "Partial analysis · show limits") { v.show_limits=!v.show_limits; a.persistence.workspace_dirty=true }
     if !v.show_limits { return }
     if o.summarized_loops>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("%d loops summarized. Later iterations can have mixed outcomes.",o.summarized_loops)) }
     if n:=memory_container_count(v); n>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Approximate container membership in %d procedures.",n)) }
@@ -658,6 +658,7 @@ memory_filter_choice_menu :: proc(a:^Editor,w,h:i32) {
     }
     ui.end_window(ctx)
     if chosen>=0 {
+        if chosen!=selected && m.choice!=.Reset_Results { a.persistence.workspace_dirty=true }
         switch m.choice {
         case .Grouping: f.group=borrow_group_modes[chosen] if m.section==.Borrows else Memory_Group(chosen)
         case .Hazards: f.level=Memory_Level(chosen)
@@ -680,6 +681,8 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
     ctx:=&a.ui; v:=&a.cleanup_review; section:=v.overview_section
     memory_list_prepare(a,section)
     list:=&v.lists[section]; f:=&list.filter
+    group,level,trace,intentional:=f.group,f.level,f.trace,f.intentional_only
+    defer if group!=f.group || level!=f.level || trace!=f.trace || intentional!=f.intentional_only { a.persistence.workspace_dirty=true }
     findings:=section==.Warnings || section==.Notes
     ui.push_id(ctx,int(section)); defer ui.pop_id(ctx)
     hints:=[Overview_Section]string{.Warnings="Search warnings",.Notes="Search notes",.Allocators="Search allocators",.Owners="Search owners",.Procedures="Search procedures",.Borrows="Search backing, event or use site",.Types="Search types or fields"}
