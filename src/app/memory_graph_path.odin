@@ -38,7 +38,7 @@ memory_restore_bookmark :: proc(a:^Editor,path:Memory_Graph_Path) {
 }
 memory_selected_path :: proc(v:^Cleanup_Review_View,choice:Memory_Path_Choice) -> e.Memory_Evidence {
     if path,ok:=v.paths[choice.selection]; ok { return path }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=memory_scope_allocator(v)
     if v.lookup.index==nil { v.lookup=e.memory_evidence_index(&v.index,&v.overview) }
     path:=e.memory_evidence(&v.lookup,choice.selection); v.paths[choice.selection]=path
     return path

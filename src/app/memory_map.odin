@@ -438,6 +438,7 @@ memory_map_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if !panel(ctx,"Memory map",rect) { return }; defer ui.end_window(ctx)
     memory_page_tabs(a)
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }
+    if memory_scope_controls(a) { return }
     m:=&v.map_model
     row(ctx,20); ui.text(ctx,memory_map_summary(m))
     row(ctx,20); ui.text(ctx,"Solid line width counts outcomes. Dashed lines connect allocators to stores in fields and globals.")
@@ -446,11 +447,11 @@ memory_map_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
         row(ctx,18); ui.text(ctx,"Source site · One allocation expression in the source code.")
         row(ctx,18); ui.text(ctx,"Modeled instance · One analyzed visit to that expression. A loop can produce several visits.")
         row(ctx,18); ui.text(ctx,"Outcome · One recorded result for an instance. Callers, allocators and alternative paths can give it several results. These are static counts. Runtime frequency and bytes require measurements.")
-        row(ctx,18); ui.text(ctx,"Shares · Each outcome group shows its share of the project total. Its largest contributor is the procedure whose allocation sites supplied the most records in that group.")
+        row(ctx,18); ui.text(ctx,"Shares · Each outcome group shows its share of the scope total. Its largest contributor is the procedure whose allocation sites supplied the most records in that group.")
         row(ctx,18); ui.text(ctx,"Stop reason · Why the evidence trail ends, such as a release, shared storage or a search limit. Select a row to inspect its Lifecycle.")
         row(ctx,18); ui.text(ctx,"Store · One indexed write to a field or global. A write can have several possible source allocators and appear on several dashed links.")
     }
-    if len(m.sources)==0 { return }
+    if len(m.sources)==0 { row(ctx); ui.text(ctx,"No allocation outcomes or stores traced in this scope."); return }
     row(ctx,-1); ui.begin_panel(ctx,"Memory map canvas"); defer ui.end_panel(ctx)
     width:=max(ui.get_layout(ctx).body.w,900 if len(m.owners)>0 else 560)
     probe:=memory_map_layout(m,&v.overview,{0,0,width,0})

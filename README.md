@@ -14,6 +14,7 @@ Open that line to see why both van routes reach the same call. [Try the caller w
 
 ## More tutorials
 
+- [Explore relationships between declarations](docs/tutorials/relationship-views.md). Focus on a procedure, filter calls, types, data, and imports, and widen the map by depth.
 - [Trace a call path across packages](docs/exploring-source.md#follow-a-call-from-main). Follow `main → dispatch → step → left.finish` and inspect the call sites along the way.
 - [Follow a definition across files](docs/tutorials/follow-a-definition.md). Use the source outline to find a procedure, follow a call inside it, and return to your place.
 - [Follow ownership across a channel](docs/tutorials/channel-handoff.md). Compare who releases a parcel after a failed send and during queue shutdown.

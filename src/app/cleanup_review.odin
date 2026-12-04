@@ -28,6 +28,7 @@ Cleanup_Review_View :: struct {
     // Overview page: one selected row in a section, and one selected site
     // in its details. site_reset is the reset that site belongs to, or -1.
     page:Memory_Page,
+    scope:Memory_Scope_View,
     overview:e.Memory_Overview,
     generation:int,
     lookup:e.Memory_Evidence_Index,
@@ -136,6 +137,7 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
         free(job,runtime.heap_allocator())
     }
     tracking_discard(v.tracking.overlay)
+    if v.scope.ready { mem.dynamic_arena_destroy(&v.scope.arena) }
     if v.invalidation.selected { mem.dynamic_arena_destroy(&v.invalidation.arena) }
     if has_results {
         delete(v.evidence.confirmed); delete(v.evidence.possible)
@@ -209,10 +211,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     mem.dynamic_arena_init(&v.result_arena,heap,heap)
     v.ready=true; v.tests=a.include_tests; v.catalog=a.catalog
     context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
-    counts:=&v.section_counts; o:=&v.overview
-    for w in o.warnings { counts[memory_warning_section(w.kind)]+=1 }
-    counts[.Allocators]=len(o.allocators); counts[.Owners]=len(o.owners); counts[.Procedures]=len(o.procedures)
-    counts[.Borrows]=len(o.borrows); counts[.Types]=len(v.index.type_memory.records)
+    memory_section_counts(v)
     for &list in v.lists { list.saved.item= -1; list.saved.site_reset= -1; list.saved.path_step= -1 }
     v.path_step= -1
     v.item= -1; v.site_reset= -1
@@ -316,6 +315,10 @@ cleanup_reset_verdict :: proc(v:^Cleanup_Review_View) -> string {
 memory_site_evidence :: proc(a:^Editor,site:e.Cleanup_Site) {
     ctx:=&a.ui
     entry:=&a.catalog.entries[site.entry]
+    v:=&a.cleanup_review
+    if (v.page==.Overview || v.page==.Map) && !e.memory_scope_site(&v.scope.projection.reach,&v.index,site) {
+        row(ctx); ui.label(ctx,"Outside scope · related evidence")
+    }
     row(ctx); ui.label(ctx,entry.name); source_location_preview(a,site.source)
     row(ctx); ui.text(ctx,short_text(site.text,500))
     if a.cleanup_review.index.array_deletes[site.source] {
@@ -395,6 +398,10 @@ memory_site_place :: proc(a:^Editor,site:e.Cleanup_Site) -> string {
     context.allocator=context.temp_allocator
     item:=&a.catalog.entries[site.entry]
     place:=fmt.tprintf("%s.%s   ·   %s:%d",item.package_name,item.name,filepath.base(site.source.file),site.source.line)
+    v:=&a.cleanup_review
+    if (v.page==.Overview || v.page==.Map) && !v.scope.choosing && !e.memory_scope_site(&v.scope.projection.reach,&v.index,site) {
+        place=fmt.tprintf("Outside scope · %s",place)
+    }
     visit:=e.memory_iteration_title(&a.cleanup_review.index,site)
     if visit!="" { return fmt.tprintf("%s   ·   %s",place,visit) }
     return place
@@ -607,6 +614,7 @@ memory_overview_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if !panel(ctx,"Memory overview",rect) { return }; defer ui.end_window(ctx)
     memory_page_tabs(a)
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }
+    if memory_scope_controls(a) { return }
     scope:=a.catalog.analysis_settings.exclusions
     if scope.tests || len(scope.paths)>0 {
         row(ctx,20)

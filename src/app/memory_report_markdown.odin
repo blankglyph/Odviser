@@ -17,7 +17,8 @@ memory_report_site_link :: proc(id:int)->string {
 }
 memory_report_markdown :: proc(r:^Memory_Report)->string {
     b:=strings.builder_make(context.allocator)
-    fmt.sbprintf(&b,"# Odviser memory overview\n\nTarget **%s** · include tests **%v** · scope **%v**\n",r.target,r.include_tests,r.scope)
+    fmt.sbprintf(&b,"# Odviser memory overview\n\nTarget **%s** · include tests **%v** · export **%v**\n",r.target,r.include_tests,r.scope)
+    memory_report_block(&b,r.analysis_scope)
     memory_report_block(&b,r.source_root)
     if r.scope!=.Overview {
         fmt.sbprintf(&b,"Section **%v** · grouping **%v** · level **%v** · intentional only **%v**\n",r.section,r.group,r.level,r.intentional_only)

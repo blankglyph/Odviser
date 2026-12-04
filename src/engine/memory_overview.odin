@@ -757,20 +757,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     }
     memory_owner_releases(&s,&o,&stored,effects,groups[:],callers)
     o.limited=o.limited || s.limited
-    for &owner in o.owners {
-        temp_memory,context_memory,caller_memory:=false,false,false
-        for ai in owner.allocators {
-            #partial switch o.allocators[ai].kind {
-            case .Temp: temp_memory=true
-            case .Context,.External: context_memory=true
-            case .Caller: caller_memory=true
-            }
-        }
-        owner.has_context=context_memory
-        owner.status=memory_stored_release_status(context_memory,len(owner.unreleased_stores)>0,len(owner.releases)>0,len(owner.possible_releases)>0)
-        if owner.status==.Arena && caller_memory { owner.status=.Caller }
-        if temp_memory { owner.status=.Temp_Escape }
-    }
+    for &owner in o.owners { memory_owner_status(&o,&owner) }
     slice.sort_by(o.owners[:],proc(a,b:Memory_Owner)->bool {
         if a.status!=b.status { return a.status<b.status }
         return a.label<b.label
@@ -937,4 +924,19 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     o.summarized_loops=len(sources)
     o.limited=o.limited || idx.conditions.limited
     return o
+}
+
+memory_owner_status :: proc(o:^Memory_Overview,owner:^Memory_Owner) {
+    temp_memory,context_memory,caller_memory:=false,false,false
+    for ai in owner.allocators {
+        #partial switch o.allocators[ai].kind {
+        case .Temp: temp_memory=true
+        case .Context,.External: context_memory=true
+        case .Caller: caller_memory=true
+        }
+    }
+    owner.has_context=context_memory
+    owner.status=memory_stored_release_status(context_memory,len(owner.unreleased_stores)>0,len(owner.releases)>0,len(owner.possible_releases)>0)
+    if owner.status==.Arena && caller_memory { owner.status=.Caller }
+    if temp_memory { owner.status=.Temp_Escape }
 }

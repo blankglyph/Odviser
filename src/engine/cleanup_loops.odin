@@ -38,7 +38,7 @@ loop_optional_site :: proc(idx:^Cleanup_Index,site:Cleanup_Site) -> bool {
     }
     return false
 }
-Memory_Loop :: struct { visits:[dynamic]int, exits:[dynamic]int, summarized:bool }
+Memory_Loop :: struct { visits:[dynamic]int, exits:[dynamic]int, summarized:bool, entry:int }
 
 loop_integer_literal :: proc(n:^ast.Basic_Lit) -> Loop_Integer {
     if n.tok.kind!=.Integer { return {} }
@@ -259,7 +259,7 @@ loop_element_release :: proc(idx:^Cleanup_Index,site:Cleanup_Site,value:int,scra
 cleanup_loop :: proc(r:^Cleanup_Reader,stmt,init:^ast.Stmt,test:^ast.Expr,post,body:^ast.Stmt,label:string,n:^ast.Range_Stmt) {
     idx:=r.b.index
     key:=Memory_Loop_Key{location(stmt),idx.paths[r.path].iteration}
-    info:=Memory_Loop{}
+    info:=Memory_Loop{entry=r.entry}
     head:=cleanup_child(r); cleanup_statement(&head,init)
     done:=cleanup_child(&head); done.terminated=true
     range:=Loop_Range{count= -1}; container:=Cleanup_Value{}

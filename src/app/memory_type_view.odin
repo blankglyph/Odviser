@@ -150,7 +150,7 @@ memory_type_details :: proc(a:^Editor) {
     if field.shape==.Map { row(ctx); ui.text(ctx,"Map keys, values and backing storage have separate lifetimes.") }
     if field.shape==.Array { row(ctx); ui.text(ctx,"Array elements and backing storage have separate lifetimes.") }
     for key,i in ([3]string{field.nested,field.key_record,field.element_record}) {
-        if child:=t.record_by_key[key]; child>0 {
+        if child:=t.record_by_key[key]; child>0 && len(t.records[child-1].fields)>0 {
             name:=a.catalog.entries[t.records[child-1].entry].name
             label:=fmt.tprintf("Inspect %s fields across all instances",name) if i==0 else
                   fmt.tprintf("Inspect %s type · %s", "key" if i==1 else "element",name)
