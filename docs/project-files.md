@@ -54,6 +54,16 @@ Close Odviser and delete only **`.odviser/cache/` inside the affected project**.
 
 Both disk caches save automatically, independently of **Save**. A failed cache write leaves the analysis usable in memory. Neither writer redirects data to a shared cache.
 
+### When analysis is checked
+
+Odviser checks the active project and resolved analysis settings before accepting an index preview, completing indexing, attaching a background syntax batch or installing Memory results. Applying analysis settings starts a new index. A change to the project's exclusion file also triggers a settings check when the filesystem reports it. If the effective settings change, Odviser retires the previous catalog and its Memory readers together.
+
+Windows directory notifications and Linux inotify flag possible edits between source discovery and result installation. A notification holds the new result for a background comparison of filenames and content hashes, including imported packages. Odviser checks again for changes during that comparison. Changes to unrelated files can cause a comparison, but only a changed input requires a new index. A cache write already underway may finish for the earlier snapshot. Future loads still validate the source hashes and analysis keys.
+
+Regaining window focus checks the exclusions and starts a background content comparison even if timestamps and sizes look unchanged. Confirmed changes automatically refresh the index and invalidate Memory. **Refresh index** also starts a fresh comparison and rebuild on demand.
+
+These checks do not provide a transactional snapshot of a changing filesystem. With incomplete notification coverage, Odviser requests an extra background comparison at handoff. On an unmonitored path an edit after the last read can remain undetected until the next validation. An already displayed view can also remain unchanged while the window stays focused. Use **Refresh index** after editing externally if you want to force an immediate refresh.
+
 ## Catalog export
 
 In an explored project, **Save** writes notes, layouts and workspace state immediately. If indexing is still preparing the catalog, repeated saves share one pending export. Switching projects or closing Odviser waits for that export when necessary. Ordinary autosaves leave `catalog.json` alone.

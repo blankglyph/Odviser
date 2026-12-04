@@ -84,6 +84,7 @@ Catalog :: struct {
 Catalog_Source :: struct { path:string, size,modified:i64, hash:u64 }
 Import_Binding :: struct { file, alias, path: string }
 Index_State :: struct { catalog: ^Catalog, config: ^Config, bindings: [dynamic]Import_Binding, pending: [dynamic]string, seen,explicit_packages: map[string]bool, symbol_indices,symbol_counts:map[string]int, binding_paths:map[string]string, job:^Job,
+    guard:^Source_Guard,
     // Per-file and per-path facts reused by every declaration and import; maps start empty.
     file_facts:map[^ast.File]Index_File_Facts, path_exists:map[string]bool,
     excluded_packages:map[string]bool, // package directory had only excluded files
@@ -791,7 +792,10 @@ apply_catalog_syntax :: proc(c:^Catalog,syntax:^Catalog_Syntax) {
 build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_path:string,deferred:^Catalog_Syntax,inspect_only:=false,ignore_cache:=false) {
     resolved:=resolved_config(root,config^); config:=&resolved
     c^=Catalog{root=canonical_path(root),build_target=config.target,build_defines=config.defines[:]}; s:=Index_State{catalog=c,config=config,seen=make(map[string]bool),explicit_packages=make(map[string]bool),binding_paths=make(map[string]string),job=job}
-    if job!=nil { c.syntax_store=job.syntax_store }
+    if job!=nil {
+        c.syntax_store=job.syntax_store
+        s.guard=&job.source_guard
+    }
     signature:=index_cache_signature(c.root,config)
     c.analysis_settings=resolved
     c.analysis_configuration=analysis_signature(signature,config)

@@ -381,7 +381,7 @@ save_index_cache :: proc(s:^Index_State,path:string,signature:u64) -> (error:str
 // normally reads no file contents. Before serving a persisted analysis in an
 // existing session, verify content even if both size and timestamp still match.
 count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Source,job:^Job=nil,
-                             verify_content:=false,imported_directories:[]string=nil,stop:^bool=nil) -> int {
+                             verify_content:=false,imported_directories:[]string=nil,stop:^bool=nil,guard:^Source_Guard=nil) -> int {
     resolved:=resolved_config(root,config^); config:=&resolved
     known:=make(map[string]Catalog_Source,len(sources))
     c:=Catalog{root=canonical_path(root)}
@@ -396,7 +396,7 @@ count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Sourc
             if source_test_directory(pkg,c.root) { c.test_scope.production_imports[pkg]=true }
         }
     }
-    state:=Index_State{catalog=&c,config=config,job=job}
+    state:=Index_State{catalog=&c,config=config,job=job,guard=guard}
     packages:=discover_catalog_packages(&state)
     for directory in imported_directories {
         if state.seen[directory] { continue }; state.seen[directory]=true

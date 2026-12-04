@@ -37,6 +37,7 @@ analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic
         if why!=.Parent { append(&s.catalog.excluded,{path,true,why}) }
         return {path=path,excluded=true}
     }
+    guard_directory(s.guard,path)
     pkg:=read_catalog_directory(path,children,s.job)
     if len(s.config.exclusions.paths)==0 && !s.config.exclusions.tests { return pkg }
     kept:=0

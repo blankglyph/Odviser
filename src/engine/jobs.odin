@@ -33,22 +33,27 @@ Job :: struct {
     preview_ready,ignore_index_cache,read_only_cache: bool,
     syntax: Catalog_Syntax,
     syntax_store:^Syntax_Store, full_syntax_requested:bool, syntax_inputs:[dynamic]Pending_Syntax,
+    source_guard,scope_guard:Source_Guard,
     // Scan: the sources a catalog was built from, and how many no longer match.
     sources: []Catalog_Source,
+    imported_directories: []string,
     changed_sources: int,
 }
-start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false) -> ^Job {
+start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil) -> ^Job {
     context.allocator=runtime.default_context().allocator
     j:=new(Job); mem.dynamic_arena_init(&j.arena)
     previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&j.arena)
     j.kind=kind; j.root=strings.clone(root); j.launch_after_build=run_after_build
     if kind==.Index { j.index_progress.stage=.Discover }
     j.config=resolved_config(j.root,config)
+    if kind==.Index { begin_source_guard(&j.source_guard,j.root,&j.config,&j.scope_guard) }
     map_data,_:=json.marshal(mappings); _=json.unmarshal(map_data,&j.mappings)
     j.cache_path=strings.clone(cache_path); j.ignore_index_cache=ignore_index_cache; j.syntax_store=syntax_store
     j.read_only_cache=read_only_cache
     j.sources=make([]Catalog_Source,len(sources))
     for source,i in sources { j.sources[i]=source; j.sources[i].path=strings.clone(source.path) }
+    j.imported_directories=make([]string,len(imported_directories))
+    for path,i in imported_directories { j.imported_directories[i]=strings.clone(path) }
     context.allocator=previous
     j.worker=thread.create(job_worker); j.worker.data=j; thread.start(j.worker); return j
 }
@@ -56,7 +61,12 @@ stop_job :: proc(j:^Job) { if j==nil { return }; sync.mutex_lock(&j.mutex); j.st
 job_done :: proc(j:^Job) -> bool { if j==nil { return true }; sync.mutex_lock(&j.mutex); done:=j.finished; sync.mutex_unlock(&j.mutex); return done }
 // An index job's catalog may be shown once this is true; it may still have syntax_pending.
 job_preview_ready :: proc(j:^Job) -> bool { if j==nil { return false }; sync.mutex_lock(&j.mutex); ready:=j.preview_ready || j.finished; sync.mutex_unlock(&j.mutex); return ready }
-destroy_job :: proc(j:^Job) { if j==nil { return }; stop_job(j); thread.join(j.worker); thread.destroy(j.worker); mem.dynamic_arena_destroy(&j.arena); free(j,runtime.default_context().allocator) }
+destroy_job :: proc(j:^Job) {
+    if j==nil { return }
+    stop_job(j); thread.join(j.worker); thread.destroy(j.worker)
+    destroy_source_guard(&j.source_guard); destroy_source_guard(&j.scope_guard)
+    mem.dynamic_arena_destroy(&j.arena); free(j,runtime.default_context().allocator)
+}
 process_creation_mutex:sync.Mutex
 executable_path :: proc(root:string) -> string { suffix:=""; when ODIN_OS==.Windows { suffix=".exe" }; return join_path(root,".odviser","build",cat("program",suffix)) }
 compiler_command :: proc(j:^Job,kind:Job_Kind) -> [dynamic]string {
@@ -116,7 +126,10 @@ decode_diagnostics :: proc(text:string,mappings:[]Source_Map) -> [dynamic]Diagno
 job_worker :: proc(t:^thread.Thread) {
     j:=(^Job)(t.data); context.allocator=mem.dynamic_arena_allocator(&j.arena)
     if j.kind==.Index { build_catalog_into(&j.catalog,j.root,&j.config,j,j.cache_path,&j.syntax,ignore_cache=j.ignore_index_cache); j.exit_code=-1 if j.catalog.cancelled || is_stopping(j) else 0 }
-    else if j.kind==.Scan { j.changed_sources=count_changed_sources(j.root,&j.config,j.sources,j); j.exit_code=0 } else {
+    else if j.kind==.Scan {
+        j.changed_sources=count_changed_sources(j.root,&j.config,j.sources,j,verify_content=true,imported_directories=j.imported_directories)
+        j.exit_code=0
+    } else {
         _=os.make_directory_all(join_path(j.root,".odviser","build"))
         if j.kind==.Run {
             args:[dynamic]string; append(&args,executable_path(j.root)); append(&args,..j.config.run_arguments[:]); j.exit_code=capture_process(j,args[:])

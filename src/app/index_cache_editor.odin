@@ -59,14 +59,64 @@ restore_index_edit :: proc(a:^Editor,edit:Index_Edit_View) -> bool {
     return false
 }
 
+// Both a preview and its later syntax batch can sit unserviced after
+// publication. Compare live settings at each handoff, never just at launch.
+index_settings_current :: proc(a:^Editor,job:^e.Job) -> bool {
+    signature,err:=current_catalog_signature(a,job.catalog.root,for_export=false)
+    if err=="" && signature==job.catalog.analysis_configuration && same_path(a.root,job.catalog.root) { return true }
+    restart_changed_index(a)
+    return false
+}
+
+restart_changed_index :: proc(a:^Editor) {
+    edit:=a.pending_index_edit
+    refresh_index(a)
+    if a.index_job!=nil { a.pending_index_edit=edit }
+}
+
+start_source_scan :: proc(a:^Editor,c:^e.Catalog) {
+    a.scan_job=e.start_job(.Scan,a.root,c.analysis_settings,sources=c.sources[:],imported_directories=c.imported_directories[:])
+}
+
+// Registration precedes enumeration. An unrelated write can also signal a
+// directory, so only a content comparison can decide to rebuild. Recheck the
+// guard after a scan, including changes made after the scan worker finished.
+index_snapshot_current :: proc(a:^Editor,job:^e.Job,handoff:bool) -> bool {
+    scanned:=false
+    focus:=a.scan_for_focus
+    if a.scan_job!=nil {
+        if !e.job_done(a.scan_job) { return false }
+        changed:=a.scan_job.changed_sources
+        stop_source_scan(a)
+        if changed>0 { restart_changed_index(a); return false }
+        scanned=true
+    }
+    if !index_settings_current(a,job) { return false }
+    if e.guard_changed(&job.source_guard) || handoff && !scanned && job.source_guard.incomplete {
+        start_source_scan(a,&job.catalog)
+        a.scan_for_focus=focus
+        return false
+    }
+    return true
+}
+
 // Called each frame. Installs an index job's catalog as soon as it is published, and
 // attaches its remaining syntax once the job finishes.
 service_index_job :: proc(a:^Editor) {
     job:=a.index_job
-    if job==nil { return }
-    if a.catalog==nil && e.job_preview_ready(job) {
+    if job==nil || !e.job_preview_ready(job) || e.is_stopping(job) { return }
+    done:=e.job_done(job)
+    if done && job.exit_code!=0 { return }
+    attach:=job.catalog.syntax_pending && done && (job.syntax_store==nil || job.full_syntax_requested)
+    handoff:=a.catalog==nil || attach || done && !a.cache_result_reported
+    if job.catalog.syntax_stale || done && job.syntax.stale {
+        refresh_index(a,ignore_cache=true); return
+    }
+    if handoff || a.scan_job!=nil || e.guard_changed(&job.scope_guard) {
+        if !index_snapshot_current(a,job,handoff) { return }
+    }
+    if a.catalog==nil {
         a.catalog=&job.catalog; set_status(a,"Indexed %d declarations in %d files",len(a.catalog.entries),a.catalog.file_count)
-        a.source_changes=0
         edit:=a.pending_index_edit; a.pending_index_edit={}
         if restore_editor_workspace(a) { return }
         restored:=restore_index_edit(a,edit)
@@ -80,15 +130,7 @@ service_index_job :: proc(a:^Editor) {
             open_source(a,{file=a.source_view_selection.path,line=1})
         }
     }
-    if a.catalog==&job.catalog && a.catalog.syntax_stale {
-        refresh_index(a,ignore_cache=true); return
-    }
-    if a.catalog==&job.catalog && a.catalog.syntax_pending && e.job_done(job) && (job.syntax_store==nil || job.full_syntax_requested) {
-        if job.exit_code!=0 { return }
-        if job.syntax.stale {
-            // Rebuild from source without deleting a snapshot another editor may have saved.
-            refresh_index(a,ignore_cache=true); a.status="Source changed while indexing; indexing again..."; return
-        }
+    if a.catalog==&job.catalog && attach {
         if job.syntax_store!=nil {
             for item in job.syntax.files { e.attach_stored_syntax(a.catalog,item) }
         } else { e.apply_catalog_syntax(a.catalog,&job.syntax) }
@@ -105,7 +147,7 @@ service_index_job :: proc(a:^Editor) {
             }
         }
     }
-    if !a.cache_result_reported && e.job_done(job) {
+    if !a.cache_result_reported && done {
         a.cache_result_reported=true
         if job.cache_error!="" {
             a.persistence.index_failed=true
@@ -114,17 +156,19 @@ service_index_job :: proc(a:^Editor) {
     }
 }
 
-// When the window regains focus, compare source on disk with the installed catalog in
-// the background, and offer a refresh if files were added, removed, or changed.
+// Focus is a validation boundary even on filesystems without notifications.
 service_source_scan :: proc(a:^Editor,focused:bool) {
     regained:=focused && !a.window_was_focused; a.window_was_focused=focused
-    if a.scan_job!=nil && e.job_done(a.scan_job) {
-        changed:=a.scan_job.changed_sources; e.destroy_job(a.scan_job); a.scan_job=nil
-        if a.catalog!=nil { a.source_changes=changed }
+    job:=a.index_job
+    if job==nil || a.catalog!=&job.catalog { return }
+    if a.scan_for_focus && a.scan_job!=nil && e.job_done(a.scan_job) {
+        if !index_snapshot_current(a,job,false) { return }
     }
-    if !regained || a.scan_job!=nil || a.catalog==nil || startup_run_is_automated(a) { return }
-    if a.index_job!=nil && !e.job_done(a.index_job) { return }
-    a.scan_job=e.start_job(.Scan,a.root,a.catalog.analysis_settings,sources=a.catalog.sources[:])
+    if !regained || a.scan_job!=nil || startup_run_is_automated(a) { return }
+    if !index_settings_current(a,job) { return }
+    _=e.guard_changed(&job.source_guard)
+    start_source_scan(a,a.catalog)
+    a.scan_for_focus=true
 }
 
 // A session-owned catalog can satisfy this request directly from the selected
@@ -138,4 +182,4 @@ wait_for_catalog_syntax :: proc(a:^Editor,entry:^e.Catalog_Entry,keep_navigation
     return true
 }
 
-stop_source_scan :: proc(a:^Editor) { e.destroy_job(a.scan_job); a.scan_job=nil; a.source_changes=0 }
+stop_source_scan :: proc(a:^Editor) { e.destroy_job(a.scan_job); a.scan_job=nil; a.scan_for_focus=false }

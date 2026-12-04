@@ -215,6 +215,7 @@ run :: proc() {
         j:=new(e.Job,heap); a.index_job=j
         mem.dynamic_arena_init(&j.arena,heap,heap)
         j.kind=.Index; j.root=a.root; j.config=a.project.config; j.syntax_store=&a.syntax_store
+        e.begin_source_guard(&j.source_guard,j.root,&j.config,&j.scope_guard)
         j.worker=thread.create(proc(worker:^thread.Thread) {
             job:=(^e.Job)(worker.data)
             context.allocator=mem.dynamic_arena_allocator(&job.arena)

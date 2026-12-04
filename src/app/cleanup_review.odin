@@ -68,6 +68,8 @@ Cleanup_Review_Build :: struct {
     progress:e.Memory_Progress,
     cache_path:string,
     cache_hit,stale,verify_only,verify_sources:bool,
+    standalone,handoff_started:bool,
+    guard:e.Source_Guard,
     read_only_cache,cache_failed:bool,
     arena:^mem.Dynamic_Arena,
     worker:^thread.Thread,
@@ -80,8 +82,10 @@ verify_cleanup_sources :: proc(t:^thread.Thread) {
     context.allocator=context.temp_allocator
     e.memory_progress_begin(&job.progress,.Checking)
     c:=job.catalog
+    guard:^e.Source_Guard
+    if job.standalone { guard=&job.guard }
     job.stale=e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
-                                      imported_directories=c.imported_directories[:],stop=&job.stop)>0
+                                      imported_directories=c.imported_directories[:],stop=&job.stop,guard=guard)>0
 }
 cleanup_review_worker :: proc(t:^thread.Thread) {
     job:=(^Cleanup_Review_Build)(t.data)
@@ -141,6 +145,7 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
     if job:=v.pending; job!=nil {
         sync.atomic_store(&job.stop,true)
         thread.destroy(job.worker)
+        e.destroy_source_guard(&job.guard)
         if job.verify_only { has_results=true } else { mem.dynamic_arena_destroy(&v.index_arena) }
         delete(job.cache_path,runtime.heap_allocator())
         free(job,runtime.heap_allocator())
@@ -177,6 +182,10 @@ cleanup_section :: proc(kind:e.Cleanup_Kind) -> Cleanup_Section {
 prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     // Cached catalogs receive their procedure bodies in place after publication.
     if !request_project_syntax(a) { return }
+    index:=a.index_job
+    if index!=nil && a.catalog==&index.catalog && e.guard_changed(&index.scope_guard) {
+        if !index_settings_current(a,index) { return }
+    }
     v:=&a.cleanup_review
     retained:=v.ready && v.catalog==a.catalog && v.tests==a.include_tests
     if retained && (preload || !v.check_on_use) { return }
@@ -202,6 +211,8 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         job=new(Cleanup_Review_Build,heap); v.pending=job
         job.catalog=a.catalog; job.tests=a.include_tests; job.arena=&v.index_arena; job.verify_only=retained
         job.verify_sources=a.local_root!=""
+        job.standalone=index==nil
+        if job.standalone && job.verify_sources { e.begin_source_guard(&job.guard,a.root,&a.catalog.analysis_settings) }
         job.read_only_cache=a.persistence.session_only
         job.cache_path=strings.clone(cache,heap)
         context.allocator=heap
@@ -211,11 +222,21 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     }
     if !thread.is_done(job.worker) { return }
     if job.stale { refresh_index(a); return }
+    // Only the first poll requests fallback verification. The frame's
+    // index service may consume the completed scan before the next poll.
+    first_poll:=!job.handoff_started
+    job.handoff_started=true
+    if index!=nil && a.catalog==&index.catalog {
+        if !index_snapshot_current(a,index,first_poll) { return }
+    }
     thread.destroy(job.worker)
+    changed:=e.guard_changed(&job.guard) || first_poll && job.guard.incomplete
+    e.destroy_source_guard(&job.guard)
     // A finished preload may still be waiting for its first UI poll when
     // the user opens Memory. Give it the same check as an installed preload.
-    if !preload && v.check_on_use {
-        v.check_on_use=false
+    if changed || !preload && v.check_on_use {
+        if !preload { v.check_on_use=false }
+        if job.standalone { e.begin_source_guard(&job.guard,a.root,&a.catalog.analysis_settings) }
         context.allocator=heap
         job.worker=thread.create(verify_cleanup_sources,name="Verify Memory sources")
         job.worker.data=job; thread.start(job.worker)
