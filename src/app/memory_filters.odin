@@ -110,7 +110,8 @@ memory_list_place :: proc(a:^Editor,entry:int)->Memory_List_Place {
 }
 memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
     v:=&a.cleanup_review; list:=&v.lists[section]; if list.ready { return }
-    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    context.allocator=memory_scope_allocator(v)
+    projection:=&v.scope.projection; scoped:=projection.reach.scope.kind!=.Project
     list.ready=true; list.open=make(type_of(list.open))
     list.rows.allocator=context.allocator; list.hits.allocator=context.allocator
     o:=&v.overview; idx:=&v.index
@@ -175,6 +176,7 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
         }
     case .Allocators:
         for x,i in o.allocators {
+            if scoped && !projection.visible_allocators[i] { continue }
             places:=make([dynamic]Memory_List_Place,context.temp_allocator); detail:=memory_allocator_counts(x)
             if x.has_site {
                 append(&places,memory_list_place(a,x.site.entry))
@@ -191,6 +193,7 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
         }
     case .Borrows:
         for b,i in o.borrows {
+            if scoped && !projection.visible_borrows[i] { continue }
             group:=new([3]string)
             site_key :: proc(a:^Editor,site:e.Cleanup_Site)->string {
                 p:=memory_list_place(a,site.entry)
@@ -208,6 +211,7 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
         }
     case .Types:
         for record,i in idx.type_memory.records {
+            if scoped && len(record.fields)==0 { continue }
             entry:=&a.catalog.entries[record.entry]; place:=memory_list_place(a,record.entry)
             fields:=strings.builder_make(context.temp_allocator)
             for id in record.fields {
@@ -218,6 +222,7 @@ memory_list_prepare :: proc(a:^Editor,section:Overview_Section) {
         }
     case .Owners:
         for owner,i in o.owners {
+            if scoped && len(owner.stores)==0 { continue }
             places:=make([dynamic]Memory_List_Place,context.temp_allocator)
             seen:=make(map[string]bool,context.temp_allocator)
             for si in owner.stores {
@@ -467,14 +472,19 @@ memory_list_choose :: proc(v:^Cleanup_Review_View,r:Memory_List_Row,group:string
     }
 }
 
+memory_container_count :: proc(v:^Cleanup_Review_View)->int {
+    if v.scope.projection.reach.scope.kind==.Project { return len(v.index.summarized_containers) }
+    return v.scope.projection.summarized_containers
+}
+
 memory_list_limits :: proc(a:^Editor) {
     v:=&a.cleanup_review; o:=&v.overview
-    if !o.limited && o.summarized_loops==0 && len(v.index.summarized_containers)==0 && o.async_limited==0 && o.order_limited==0 { return }
+    if !o.limited && o.summarized_loops==0 && memory_container_count(v)==0 && o.async_limited==0 && o.order_limited==0 { return }
     row(&a.ui)
     if button(&a.ui,"Partial analysis · hide limits" if v.show_limits else "Partial analysis · show limits") { v.show_limits=!v.show_limits }
     if !v.show_limits { return }
     if o.summarized_loops>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("%d loops summarized. Later iterations can have mixed outcomes.",o.summarized_loops)) }
-    if n:=len(v.index.summarized_containers); n>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Approximate container membership in %d procedures.",n)) }
+    if n:=memory_container_count(v); n>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Approximate container membership in %d procedures.",n)) }
     if o.async_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial lifetime evidence for %d asynchronous handoffs.",o.async_limited)) }
     if o.order_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial call ordering for %d allocation instances.",o.order_limited)) }
     if o.limited { row(&a.ui); ui.text(&a.ui,"The memory analysis reached its search limit.") }

@@ -66,6 +66,19 @@ Routes group uses of a declared channel field across possible runtime instances.
 
 The [parcel depot fixture](../tests/fixtures/memory_handoff) demonstrates these transitions.
 
+### Choose a memory scope
+
+Open **Scope** on **Map** or **Overview**. Both views share the selection. Search by name or source location, then choose a result.
+
+- **Whole project** restores all indexed results.
+- **Entry procedure** includes the selected procedure and the calls reachable from it.
+- **Package** includes procedures declared in the selected package.
+- **Call subtree** starts at a particular call site and follows its callees. Use the file, line and column to distinguish calls to the same procedure.
+
+Counts, percentages, detail rows and exports use outcomes for the selected scope. A value can cross the boundary. Its origin, transfers and cleanup can appear as **Outside scope** evidence without adding unrelated work from those procedures. In the [scope fixture](../tests/fixtures/memory_scope/roots.odin), selecting `app` shows one released result. Selecting `benchmark` shows one result with no traced release. Selecting the shared `create` procedure shows both outcomes for the same allocation.
+
+**Uncertain reach** lists indirect calls with incomplete target information. Select one to inspect its source. Known targets are included. **Partial scope** means the search for related values reached its limit.
+
 ### Read the memory map
 
 The overview opens on **Map**. **How to read the counts** explains the units. A source site is an allocation expression, a modeled instance is an analyzed visit to it, and an outcome is one recorded result for that instance. Different callers, allocators or alternative paths can produce several results. A stop reason explains where the evidence trail ends. Runtime allocation frequency and byte totals require measurements.

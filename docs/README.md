@@ -8,6 +8,7 @@ Start in **Relationships → Call paths**. Choose **Callers of** to find the pro
 
 | Try it in the editor | What you’ll find |
 | --- | --- |
+| [Explore relationships between declarations](tutorials/relationship-views.md) | Everything `ship` uses and everything that uses it, sorted by calls, types, data, and imports. |
 | [Find who calls dispatch](../demos/control-flow/README.md#find-who-calls-dispatch) | Three callers in two files, each linked to its call site. |
 | [Trace a call path across packages](exploring-source.md#follow-a-call-from-main) | One route from `main` to `left.finish` through two intermediate procedures. |
 | [Follow a definition across files](tutorials/follow-a-definition.md) | A jump from a call in `loops.odin` to its definition and back. |

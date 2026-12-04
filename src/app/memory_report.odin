@@ -37,6 +37,7 @@ Memory_Report_Limits :: struct {
     async_context_limit,async_call_depth,async_member_limit,borrow_path_limit,value_layers:int,
 }
 Memory_Report :: struct {
+    analysis_scope:string,
     version:int, source_root,target:string, configuration:e.Config, include_tests:bool,
     scope:Memory_Report_Scope, section:Overview_Section, search:string, group:Memory_Group, level:Memory_Level, intentional_only:bool,
     selected_step:int, limits:Memory_Report_Limits, review_error:string,
@@ -247,6 +248,7 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
     tracking_restore(a)
     f:=v.lists[v.overview_section].filter
     b:=Memory_Report_Builder{a=a}
+    b.analysis_scope=strings.clone(memory_scope_label(a,v.scope.projection.reach.scope))
     b.version=1; b.source_root=a.root; b.target=strings.clone(memory_report_target(a)); b.configuration=a.project.config
     b.configuration.exclusions=a.catalog.analysis_settings.exclusions
     b.configuration.defines={}; append(&b.configuration.defines,..a.catalog.build_defines); b.configuration.target=a.catalog.build_target
@@ -254,13 +256,13 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
     if scope!=.Overview { b.search=strings.clone(string(f.bytes[:f.length])); b.group=f.group; b.level=f.level; b.intentional_only=f.intentional_only }
     if scope==.Selected { b.selected_step=v.path_step }
     b.limits={overview=o.limited,conditions=idx.conditions.limited,points=idx.points_limited,reset_discovery=idx.reset_flow_limited,
-        ordered_allocations=o.order_limited,async_handoffs=o.async_limited,summarized_loops=o.summarized_loops,summarized_containers=len(idx.summarized_containers),
+        ordered_allocations=o.order_limited,async_handoffs=o.async_limited,summarized_loops=o.summarized_loops,summarized_containers=memory_container_count(v),
         evidence_work_budget=e.MEMORY_EVIDENCE_WORK_LIMIT,evidence_call_depth=e.MEMORY_EVIDENCE_CALL_DEPTH,order_work_budget=e.MEMORY_ORDER_WORK_LIMIT,
         ownership_work_budget=e.OWNERSHIP_WORK_LIMIT,borrow_work_budget=e.BORROW_WORK_LIMIT,points_budget=e.CLEANUP_POINTS_LIMIT,flow_budget=e.CLEANUP_FLOW_LIMIT,
         async_context_limit=e.MEMORY_ASYNC_CONTEXTS,async_call_depth=e.MEMORY_ASYNC_DEPTH,async_member_limit=e.MEMORY_ASYNC_MEMBERS,
         borrow_path_limit=e.BORROW_PATH_LIMIT,value_layers=e.CLEANUP_VALUE_LAYERS}
-    for claim in idx.ownership { if claim.limited { b.limits.ownership_observations+=1 } }
-    for borrow in o.borrows { if borrow.limited { b.limits.borrow_queries+=1 } }
+    for claim in idx.ownership { if claim.limited && e.memory_scope_related(&v.scope.projection,idx,claim.site) { b.limits.ownership_observations+=1 } }
+    for borrow,i in o.borrows { if borrow.limited && (v.scope.projection.reach.scope.kind==.Project || v.scope.projection.visible_borrows[i]) { b.limits.borrow_queries+=1 } }
     b.review_error=v.reviews.load_error
     for section in Overview_Section {
         if scope!=.Overview && section!=v.overview_section { continue }
