@@ -132,7 +132,7 @@ Editor_Workspace :: struct {
     index_completion_was_syntax:bool,
     pending_index_edit:Index_Edit_View,
     // Background comparison of source on disk with the catalog, and its result.
-    scan_job:^e.Job, source_changes:int, window_was_focused:bool,
+    scan_job:^e.Job, scan_for_focus,window_was_focused:bool,
     // Replay a Visual Code request when the cached file syntax arrives.
     syntax_retry,syntax_retry_enter,syntax_retry_keep_navigation:bool, syntax_retry_entry:int,
     cache_result_reported:bool,

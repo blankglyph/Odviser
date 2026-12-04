@@ -445,11 +445,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
     if !showing_progress {
         ui.draw_control_text(ctx,fmt.tprintf("%d declarations / %d indexed files",len(matches),a.catalog.file_count),index_row,.SECONDARY_TEXT)
     }
-    if a.source_changes>0 {
-        columns(ctx,2,24)
-        ui.label(ctx,fmt.tprintf("%d file%s changed on disk",a.source_changes,a.source_changes==1 ? "" : "s"))
-        if button(ctx,"Refresh index") { refresh_index(a); return }
-    }
+    if a.scan_job!=nil { row(ctx); ui.label(ctx,"Checking source changes…") }
     catalog_tree_ui(a)
 }
 catalog_matches :: proc(a:^Editor) -> [dynamic]int {
