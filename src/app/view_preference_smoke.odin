@@ -322,7 +322,7 @@ view_preference_smoke_verify :: proc(a:^Editor,elapsed:int) -> bool {
         case 154:
             smoke_expect(a.view_mode==.Relationships && a.preferred_view_mode==.Relationships,"Explicit radio retains Relationships before opening another authored project")
         case 158:
-            smoke_expect(a.view_mode==.Relationships && a.preferred_view_mode==.Relationships && !a.mode_views[int(View_Mode.VisualCode)].valid && selected_catalog_entry(a)==nil,"Real project switch keeps Relationships choice and clears old procedure snapshots and selection")
+            smoke_expect(a.view_mode==.VisualCode && a.preferred_view_mode==.VisualCode && !a.mode_views[int(View_Mode.VisualCode)].valid && selected_catalog_entry(a)==nil,"A fresh project starts in Visual Code without the previous project's mode, snapshots or selection")
             smoke_expect(e.graph_by_id(&a.project,a.active_graph)!=nil && visual_code_view_available(a),"An existing authored graph enables Visual Code even before a mode snapshot exists")
         case 162:
             g:=current_graph(a)

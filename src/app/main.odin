@@ -54,8 +54,7 @@ Mode_View :: struct {
     source_scroll:ui.Vec2,
 }
 Editor :: struct {
-    using tab_content:Editor_Tab_Content,
-    tabs:Editor_Tabs,
+    using workspace:Editor_Workspace,
     project:e.Project,
     // session_arena holds editor state that lives as long as the process
     // (paths, keys, labels). The project document has its own arena below.
@@ -64,18 +63,38 @@ Editor :: struct {
     document_arena:^mem.Dynamic_Arena,
     document_edits:int,
     document_compact_due:bool,
-    // Parsed files survive catalog refreshes within the same project.
-    syntax_store:e.Syntax_Store,
-    history:e.History,
     root,status:string,
     status_owned:string, // Heap string behind the latest set_status message.
     local_root,settings_root:string,
     explore_only,exploration_smoke:bool,
+    type_view_smoke:bool,
+    import_view_smoke:bool,
+    explorer_smoke:bool,
+    profile:Ui_Profile,
+    ui:ui.Context,
+    selection:map[e.Id]bool,
+    recent_projects:Recent_Projects,
+    memory_investigation_view:Memory_Investigation_View,
+    memory_preload_disabled:bool,
+    smoke_frames:int,
+    screenshot:string,
+    interaction_smoke,operator_smoke,variable_smoke,string_smoke,read_address_smoke,declaration_smoke,sidebar_smoke,view_preference_smoke,branch_smoke:bool,
+    store_folding_smoke,store_sidebar_smoke,parameter_inputs_smoke,literals_smoke:bool,
+    smoke_state:Interaction_Smoke,
+    source_view_smoke:bool,
+}
+
+// Everything here is scoped to one open project. Release owned resources
+// before replacing it with the same defaults used at process startup.
+Editor_Workspace :: struct {
+    using tab_content:Editor_Tab_Content,
+    tabs:Editor_Tabs,
+    // Parsed files survive catalog refreshes within the same project.
+    syntax_store:e.Syntax_Store,
+    history:e.History,
     save_catalog_pending:bool,
     workspace_to_restore:^Workspace_State,
     workspace_memory_to_restore:Maybe(Workspace_Memory_State),
-    type_view_smoke:bool,
-    import_view_smoke:bool,
     include_dependencies,include_tests:bool,
     click_node,pending_click_node:e.Id,
     node_menu:Pointer_Action_Menu,
@@ -99,13 +118,9 @@ Editor :: struct {
     explorer_menu_selected,explorer_menu_pressed:int,
     explorer_menu_keyboard:bool,
     explorer_reveal_path:string,
-    explorer_smoke:bool,
-    profile:Ui_Profile,
     catalog_tree_cache:Catalog_Tree_Cache,
     canvas_cache:Canvas_Cache,
-    ui:ui.Context,
     scope,selected:e.Id,
-    selection:map[e.Id]bool,
     view:e.Graph,
     call_map:e.Call_Path_Map, // Rebuilt alongside view in the view arena.
     path_search:Text_Buffer,
@@ -125,7 +140,6 @@ Editor :: struct {
     diagnostics:[dynamic]e.Diagnostic,
     popup:Popup,
     main_menu:Main_Menu_State,
-    recent_projects:Recent_Projects,
     pending_recent:Maybe(Startup_Project_Selection),
     query,filter_package,filter_tag:Text_Buffer,
     catalog_filters_open:bool,
@@ -139,8 +153,6 @@ Editor :: struct {
     canvas_middle_pointer:gfx.Vector2,
     graph_workspace:gfx.Rectangle,
     memory_view:Memory_View,
-    memory_investigation_view:Memory_Investigation_View,
-    memory_preload_disabled:bool,
     cleanup_review:Cleanup_Review_View,
     graph_sidebar_open:bool,
     graph_sidebar_width:f32,
@@ -176,8 +188,6 @@ Editor :: struct {
     splitter:Panel_Divider,
     splitter_offset:f32,
     mouse_cursor:gfx.MouseCursor,
-    smoke_frames:int,
-    screenshot:string,
     dirty:bool,
     framed:bool,
     view_key:string,
@@ -185,13 +195,9 @@ Editor :: struct {
     move_positions:map[e.Id]e.Vec2,
     tab_scroll:int,
     process_reported:bool,
-    interaction_smoke,operator_smoke,variable_smoke,string_smoke,read_address_smoke,declaration_smoke,sidebar_smoke,view_preference_smoke,branch_smoke:bool,
-    store_folding_smoke,store_sidebar_smoke,parameter_inputs_smoke,literals_smoke:bool,
-    smoke_state:Interaction_Smoke,
     protected_project:bool,
     source_links:Source_Links,
     source_memory:Source_Memory,
-    source_view_smoke:bool,
     open_project_requested:bool,
     folder_path,folder_error:string,
     folder_names:[dynamic]string,
@@ -507,27 +513,12 @@ cli :: proc(args:[]string) -> bool {
 }
 main :: proc() {
     if cli(os.args) { return }
-    a:=new(Editor); a.catalog_selected_index=-1; defer free(a,runtime.default_context().allocator); defer clear_editor_history(a)
-    defer delete(a.profile.samples)
-    defer delete(a.profile.navigation.samples)
-    defer destroy_catalog_tree_cache(&a.catalog_tree_cache)
-    defer destroy_memory_view(&a.memory_view)
-    defer destroy_source_outline(&a.source_outline)
-    defer delete(a.source_links.targets)
-    a.definition_links_enabled=true
-    a.group_by_file=true
-    a.source_history.entries=make([dynamic]Source_Position,runtime.default_context().allocator)
-    defer { delete(a.source_history.entries) }
+    a:=new(Editor); initialize_editor_workspace(a); defer free(a,runtime.default_context().allocator)
     mem.dynamic_arena_init(&a.session_arena); mem.dynamic_arena_init(&a.view_arena); mem.dynamic_arena_init(&a.generated_arena)
     defer mem.dynamic_arena_destroy(&a.session_arena); defer mem.dynamic_arena_destroy(&a.view_arena); defer mem.dynamic_arena_destroy(&a.generated_arena)
-    defer e.destroy_syntax_store(&a.syntax_store)
-    defer release_source_state(a)
-    defer clear_editor_tabs(a)
     defer release_document_arena(a)
     defer delete(a.status_owned,runtime.default_context().allocator)
-    a.local_root=odviser_home(); a.settings_root=odviser_settings_directory(); a.root=e.absolute_path("."); a.left_width=275; a.right_width=285; a.bottom_height=210; a.graph_sidebar_width=260; a.relation_depth=1; a.selection=make(map[e.Id]bool); defer delete(a.selection)
-    a.catalog_expanded.states=make(map[string]bool); defer { clear_catalog_tree_expansion(&a.catalog_expanded); delete(a.catalog_expanded.states) }
-    a.catalog_filter_expanded.states=make(map[string]bool); defer { clear_catalog_tree_expansion(&a.catalog_filter_expanded); delete(a.catalog_filter_expanded.states) }
+    a.local_root=odviser_home(); a.settings_root=odviser_settings_directory(); a.root=e.absolute_path("."); a.selection=make(map[e.Id]bool); defer delete(a.selection)
     explicit_project:=false
     for i:=1; i<len(os.args); i+=1 {
         if os.args[i]=="--smoke" && i+1<len(os.args) { v,_:=strconv.parse_int(os.args[i+1]); a.smoke_frames=v; i+=1 }
@@ -647,10 +638,7 @@ main :: proc() {
     if err:=prepare_editor_project(a); err!="" { fmt.eprintln(err); os.exit(2) }
     if !install_project(a,a.project) { fmt.eprintln("Cannot prepare the project document"); os.exit(2) }
     if err:=remember_startup_project(a); err!="" { fmt.eprintln(err) }
-    e.set_default_odin_root(&a.project.config)
-    if a.project.workspace.left_width>0 { a.left_width=a.project.workspace.left_width; a.right_width=a.project.workspace.right_width; a.bottom_height=a.project.workspace.bottom_height }
-    if len(a.project.graphs)>0 { id:=a.project.workspace.active_graph; if e.graph_by_id(&a.project,id)==nil { id=a.project.graphs[len(a.project.graphs)-1].id }; open_graph(a,id) }
-    if len(a.project.graphs)>0 && !a.explore_only { _=generate_project(a,false) }
+    apply_project_defaults(a)
     window_placement:Maybe(gfx.Window_Placement)
     if !startup_run_is_automated(a) { window_placement=load_window_placement(a.settings_root) }
     if !gfx.open_window(1440,920,"Odviser",a.smoke_frames>0 || a.screenshot!="",window_placement) { os.exit(1) }
@@ -672,8 +660,7 @@ main :: proc() {
     a.ui.text_width=proc(font:ui.Font,text:string)->i32 { return i32(gfx.measure(ui_font_face(font),text,f32(ui_font_size(font))).x) }; a.ui.text_height=proc(font:ui.Font)->i32 { return ui_font_size(font)+2 }
     refresh_index(a)
     load_editor_workspace(a)
-    defer e.destroy_job(a.index_job); defer e.destroy_job(a.process_job); defer e.destroy_job(a.scan_job)
-    defer clear_cleanup_review(&a.cleanup_review)
+    defer release_editor_workspace(a)
     frames:=0
     for gfx.poll() {
         context.allocator=mem.dynamic_arena_allocator(&a.session_arena)

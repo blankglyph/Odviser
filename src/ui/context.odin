@@ -110,6 +110,20 @@ init :: proc(c: ^Context, set_clipboard: proc(rawptr,string)->bool, get_clipboar
     c.editor.set_clipboard, c.editor.get_clipboard = set_clipboard, get_clipboard
 }
 
+// Between frames the previous project's containers, editor undo buffer,
+// focus and input captures can all be discarded. Keep the window bindings.
+reset_workspace :: proc(c:^Context) {
+    if c.commands.allocator.procedure==nil { return } // Headless editor.
+    style,width,height:=c.style,c.text_width,c.text_height
+    set_clipboard,get_clipboard:=c.editor.set_clipboard,c.editor.get_clipboard
+    frame,now,mouse:=c.frame,c.frame_time,c.mouse_pos
+    destroy(c)
+    c^={}
+    init(c,set_clipboard,get_clipboard)
+    c.style=style; c.text_width=width; c.text_height=height
+    c.frame=frame; c.frame_time=now; c.mouse_pos=mouse; c.last_mouse=mouse
+}
+
 destroy :: proc(c: ^Context) {
     for _, container in c.containers { free(container, runtime.default_context().allocator) }
     delete(c.containers)
