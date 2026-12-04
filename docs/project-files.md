@@ -16,6 +16,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
 | Explored project | `.odviser/project.json` or `.odviser/layout.json` | Exploration metadata includes arrangements and notes. A sidecar preserves an authored project or an older absolute-path primary. |
+| Project save lock | `.odviser/project.lock` | Coordinates writers to the two project documents. Leave it in place while Odviser is running. The operating system releases the lock on close. |
 | Explored project | `.odviser/catalog.json` | **Save** exports a [source catalog for inspection](#catalog-export). |
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
@@ -54,6 +55,7 @@ Save the workspace before copying the project, and include its `.odviser` folder
 Back up `.odviser` before upgrading. Cross-version migration is unsupported. Opening a project does not scan other locations for old files.
 
 - Current exploration documents use `exploration_source` set to `"."`. Odviser skips absolute owners and never merges notes or layouts across documents. It preserves an older primary and uses `layout.json` for new saves. Saving can replace an old absolute-owner layout. Unreadable, malformed, conflicting or unsupported project documents block replacement.
+- Exploration saves stage the new document, then hold the project lock while comparing both files against their SHA-256 digests or absence at open or last successful save. Odviser publishes the replacement atomically only if both still match. On conflict, keep a copy of unsaved edits before reopening. External tools that ignore the lock can still race the final comparison and replacement.
 - An invalid or outdated tab workspace starts with defaults. The next workspace save, including on close or project switch, replaces it. An access failure protects the unreadable file.
 - Only `v2-*.json` reviews and `tracking-snapshot.json` restore automatically. Older files remain in place. You can [import a supported tracking snapshot](tracking-snapshot.md) manually.
 - Incompatible binary caches rebuild as needed. Odviser leaves obsolete files outside its current cache paths alone.

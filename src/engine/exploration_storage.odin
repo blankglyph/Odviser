@@ -5,12 +5,14 @@ import "core:crypto/sha2"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
+import "core:sync"
 
 // The two files are a single selection. If either changes after opening,
 // Save must not silently switch destinations or replace someone else's work.
 Exploration_Revision :: struct {
-    loaded,reset:bool,
+    loaded,reset,use_sidecar:bool,
     primary,sidecar:[32]u8,
 }
 
@@ -57,6 +59,7 @@ resolve_exploration :: proc(root:string) -> (s:Exploration_Selection,message:str
     // Only "." denotes a portable exploration. Reserve any other primary
     // for its owner. Never consult an absolute owner or merge two documents.
     s.sidecar=has_sidecar || has_primary && owner!="."
+    s.revision.use_sidecar=s.sidecar
     authored:=has_primary && owner==""
     if sidecar.exploration_source=="." {
         s.project=sidecar
@@ -91,28 +94,73 @@ exploration_project_path :: proc(root:string) -> string {
     return exploration_destination(root,sidecar)
 }
 
+// The initial decode established ownership and selected the destination.
+// Exact content digests bind that decision to BOTH files, including absence.
+check_project_revision :: proc(path:string,expected:[32]u8) -> string {
+    if failure:=validate_plain_path(path); failure!="" { return failure }
+    data,err:=os.read_entire_file(path,runtime.heap_allocator())
+    if err==nil {
+        defer delete(data,runtime.heap_allocator())
+        if exploration_digest(data)==expected { return "" }
+    } else if err==.Not_Exist {
+        if expected=={} { return "" }
+    } else { return fmt.aprintf("Cannot read %s: %v",path,err) }
+    return "Project metadata changed on disk. Reopen before saving. Both files were preserved."
+}
+
+// POSIX record locks are process-wide. Serialize local writers too, from
+// opening the stable lock file until close. Stage the expensive work first.
+project_write_mutex:sync.Mutex
+write_project_document :: proc(path:string,data:[]u8,expected:^Exploration_Revision) -> string {
+    tmp,failure:=stage_metadata_file(path,data,context.temp_allocator)
+    if failure!="" { return failure }
+    defer os.remove(tmp)
+    dir:=filepath.dir(path)
+    lock_path:=join_path(dir,"project.lock")
+    sync.mutex_lock(&project_write_mutex); defer sync.mutex_unlock(&project_write_mutex)
+    if err:=validate_plain_path(lock_path); err!="" { return err }
+    lock,io_err:=os.open(lock_path,{.Read,.Write,.Create})
+    if io_err!=nil { return fmt.aprintf("Cannot open project lock: %v",io_err) }
+    defer os.close(lock)
+    if !lock_metadata_file(lock) { return "Cannot lock project metadata." }
+    if err:=validate_plain_path(tmp); err!="" { return err }
+    require_new:=false
+    if expected!=nil {
+        other,target:=expected.sidecar,expected.primary
+        name:="layout.json"
+        if expected.use_sidecar { other,target=expected.primary,expected.sidecar; name="project.json" }
+        if err:=check_project_revision(join_path(dir,name),other); err!="" { return err }
+        if err:=check_project_revision(path,target); err!="" { return err }
+        require_new=target=={}
+    } else if err:=validate_plain_path(path); err!="" { return err }
+    return publish_staged_metadata(tmp,path,true,require_new)
+}
+
 save_exploration_project :: proc(root:string,p:^Project,revision:^Exploration_Revision=nil) -> string {
     allocator:=context.allocator
     scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch); defer mem.dynamic_arena_destroy(&scratch)
     context.allocator=mem.dynamic_arena_allocator(&scratch)
-    s,err:=resolve_exploration(root)
-    if err!="" { return strings.clone(err,allocator) }
-    if revision!=nil && revision.loaded && revision^!=s.revision {
-        return "Project metadata changed on disk. Reopen before saving. Both files were preserved."
+    if root=="" { return "No project folder is open" }
+    expected:Exploration_Revision
+    if revision!=nil && revision.loaded { expected=revision^ }
+    else {
+        s,err:=resolve_exploration(root)
+        if err!="" { return strings.clone(err,allocator) }
+        expected=s.revision
     }
-    path:=exploration_destination(root,s.sidecar)
+    path:=exploration_destination(root,expected.use_sidecar)
     saved:=p^
     if saved.version!=FORMAT_VERSION { return "Unsupported project version" }
     saved.exploration_source="."
     data,encode_err:=marshal_project(&saved,absolute_path(root))
     if encode_err!=nil { return "Cannot encode exploration metadata" }
-    digest:=&s.revision.sidecar if s.sidecar else &s.revision.primary
-    if failure:=write_metadata_file(path,data,require_new=digest^=={}); failure!="" {
+    digest:=exploration_digest(data)
+    if failure:=write_project_document(path,data,&expected); failure!="" {
         return strings.clone(failure,allocator)
     }
-    digest^=exploration_digest(data)
-    s.revision.reset=false
-    if revision!=nil { revision^=s.revision }
+    if expected.use_sidecar { expected.sidecar=digest } else { expected.primary=digest }
+    expected.reset=false
+    if revision!=nil { revision^=expected }
     p.exploration_source="."
     return ""
 }

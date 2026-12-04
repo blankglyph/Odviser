@@ -172,6 +172,27 @@ when ODIN_TEST {
     }
 
     @test
+    cache_save_error_survives_scratch_release :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        root:=test_project_path(t)
+        if !testing.expect(t,os.make_directory_all(root)==nil) { return }
+        blocked:=e.join_path(root,"blocked")
+        if !testing.expect(t,os.write_entire_file(blocked,"obstruction")==nil) { return }
+        path:=e.join_path(blocked,"index.bin")
+        c:e.Catalog; state:=e.Index_State{catalog=&c}
+        storage:[8192]u8; owner:mem.Arena; mem.arena_init(&owner,storage[:])
+        message:string
+        {
+            context.allocator=mem.arena_allocator(&owner)
+            message=e.save_index_cache(&state,path,0)
+        }
+        // Check ownership without dereferencing a potentially expired string.
+        base:=uintptr(&storage[0]); address:=uintptr(raw_data(message))
+        testing.expect(t,len(message)>0 && address>=base && address+uintptr(len(message))<=base+size_of(storage))
+    }
+
+    @test
     session_only_cache_failure_does_not_block_saving :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
