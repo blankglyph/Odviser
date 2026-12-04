@@ -26,6 +26,10 @@ A folder picked in the editor or passed on the command line opens at the selecte
 
 ## Moving or copying a workspace
 
+Notes, tags, favorites, and saved graph positions follow project-local declarations when the folder moves. Odviser stores relative paths in declaration keys and in both ends of a saved call path. External declarations keep their own paths. These associations still depend on the file and declaration names, and some views also use source offsets.
+
+For older projects, save once at the original location before copying. Odviser can also rebase an older layout that explicitly records its previous source folder. Without that information, it preserves unmatched absolute keys instead of guessing which declarations they belong to.
+
 Save the workspace before copying the project, and include its `.odviser` folder. Version 2 of both workspace files stores project-local source bookmarks relative to the opened folder. Active tabs, unopened tabs, and saved navigation resolve those bookmarks against the new location. A missing local file stays unavailable even if the original project still exists.
 
 Version 1 workspaces have absolute filenames and no saved project root. Odviser can reuse paths inside the opened project and external source files present in its current index. Other old source paths are skipped. To make an older workspace portable, open and save it in its original location before copying it.
