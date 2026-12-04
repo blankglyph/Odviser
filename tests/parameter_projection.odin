@@ -50,7 +50,7 @@ separate_loop :: proc(limit: int) -> int {
 `
 
 parameter_projection_catalog :: proc(t:^testing.T) -> e.Catalog {
-    root:=test_root("parameter-projection")
+    root:=test_root(t,"parameter-projection")
     testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),PARAMETER_PROJECTION_SOURCE)==nil)
     return e.build_catalog(root,&e.Config{})
 }

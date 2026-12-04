@@ -40,7 +40,7 @@ INDEX_CACHE_VERSION :: 7
 index_writer_mutex:sync.Mutex
 INDEX_CACHE_MAGIC :: u64(0x31305844_4956444f) // "ODVIDX01"
 
-index_cache_path :: proc(workspace:string) -> string { return join_path(metadata_dir(workspace),"cache","index.bin") }
+index_cache_path :: proc(root:string) -> string { return join_path(project_cache_dir(root),"index.bin") }
 
 // What one catalog key resolved to when a file's references were walked.
 Index_Key_Signature :: struct { exists,active,conditional,unique:bool, kind:Catalog_Kind }
@@ -343,10 +343,7 @@ save_index_cache :: proc(s:^Index_State,path:string,signature:u64) -> (error:str
     lock,err:=os.open(lock_path,{.Read,.Write,.Create}); if err!=nil { return fmt.aprintf("Cannot open index lock: %v",err) }
     defer os.close(lock)
     if !lock_metadata_file(lock) { return "Cannot lock index cache" }
-    ignore:=join_path(dir,".gitignore")
-    if !os.exists(ignore) {
-        if err:=write_metadata_file(ignore,transmute([]u8)string("# Rebuildable Odviser index cache.\n*\n"),replace_existing=false); err!="" { return err }
-    }
+    if err:=ensure_cache_ignore(dir); err!="" { return err }
     // Another writer may have created or replaced the base during this job.
     if cache:=load_index_cache(path,signature,s.cache); cache!=nil {
         return save_index_changes(s,cache,path,blocks)

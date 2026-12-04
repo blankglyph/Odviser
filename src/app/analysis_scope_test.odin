@@ -11,7 +11,7 @@ when ODIN_TEST {
     explorer_exclusions_reindex_memory_and_survive_reopening :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        dir:=memory_cache_test_workspace()
+        dir:=memory_cache_test_workspace(t)
         source:=e.join_path(dir,"project"); archive:=e.join_path(source,".build-archive")
         local:=e.join_path(dir,"Odviser")
         for path in ([2]string{local,archive}) { testing.expect(t,os.make_directory_all(path)==nil) }

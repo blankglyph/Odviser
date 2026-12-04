@@ -14,7 +14,7 @@ memory_procedure_literals_bind_targets_arguments_results_and_context :: proc(t:^
     context.allocator=mem.dynamic_arena_allocator(&arena)
     root:=e.absolute_path("tests/fixtures/memory_literals")
     config:=e.Config{odin_root=ODIN_ROOT}
-    cache:=e.index_cache_path(test_root("literal-source-identities"))
+    cache:=e.index_cache_path(test_root(t,"literal-source-identities"))
     cold:=e.build_catalog(root,&config,nil,cache)
     catalog:=e.build_catalog(root,&config,nil,cache)
     if !expect_same_catalog(t,&catalog,&cold,"cached procedure literals") { return }

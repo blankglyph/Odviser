@@ -10,7 +10,7 @@ import e "../src/engine"
 @test
 parallel_catalog_indexing_is_complete_and_deterministic :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("parallel-catalog"); main_dir:=e.join_path(root,"app"); lib_dir:=e.join_path(root,"lib")
+    root:=test_root(t,"parallel-catalog"); main_dir:=e.join_path(root,"app"); lib_dir:=e.join_path(root,"lib")
     _=os.make_directory_all(main_dir); _=os.make_directory_all(lib_dir)
     FILES :: 100
     for i in 0..<FILES {

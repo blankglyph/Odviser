@@ -44,7 +44,7 @@ literal_spelling_drafts_preserve_history_wires_and_save_reopen :: proc(t:^testin
     testing.expect(t,e.undo(&history,&p)); g=e.graph_by_id(&p,gid); testing.expect(t,!e.node_by_id(g,id).literal_source_mode && e.node_by_id(g,id).value=="old text")
     testing.expect(t,e.redo(&history,&p)); g=e.graph_by_id(&p,gid); testing.expect(t,e.node_by_id(g,id).literal_source==raw)
     bad:=`"\uD800"`; testing.expect(t,e.record_literal_text(g,id,bad)!="")
-    root:=test_root("literal-drafts"); testing.expect(t,e.save_project(root,&p)=="")
+    root:=test_root(t,"literal-drafts"); testing.expect(t,e.save_project(root,&p)=="")
     loaded,load_err:=e.load_project(root); testing.expect(t,load_err==""); g=e.graph_by_id(&loaded,gid)
     testing.expect(t,e.node_by_id(g,id).literal_source==bad && e.node_by_id(g,id).outputs[0].id==socket && len(g.links)==1)
     _,diagnostics:=e.generate(&loaded,root); testing.expect(t,len(diagnostics)>0,"A persisted invalid spelling cannot fall back to an older decoded value")
@@ -64,7 +64,7 @@ literal_spelling_drafts_preserve_history_wires_and_save_reopen :: proc(t:^testin
 @test
 literals_demo_generates_compiles_runs_and_survives_save_reopen :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("literals-demo"); p:=e.new_project(); err:=e.create_literals_demo_files(root,&p)
+    root:=test_root(t,"literals-demo"); p:=e.new_project(); err:=e.create_literals_demo_files(root,&p)
     testing.expectf(t,err=="","%s",err); if err!="" { return }
     files,diagnostics:=e.generate(&p,root); testing.expect(t,len(files)==1 && len(diagnostics)==0); if len(files)!=1 { return }
     source:=files[0].content
@@ -95,7 +95,7 @@ literals_demo_generates_compiles_runs_and_survives_save_reopen :: proc(t:^testin
 @test
 literals_generated_source_projects_character_values_and_pure_typed_lengths :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("literals-projection"); p:=e.new_project(); err:=e.create_literals_demo_files(root,&p)
+    root:=test_root(t,"literals-projection"); p:=e.new_project(); err:=e.create_literals_demo_files(root,&p)
     testing.expectf(t,err=="","%s",err); if err!="" { return }
     catalog:=e.build_catalog(root,&p.config)
     for name in ([]string{"inspect_paths","inspect_escapes","measure_text","main"}) {
@@ -127,7 +127,7 @@ literals_generated_source_projects_character_values_and_pure_typed_lengths :: pr
 @test
 source_length_projection_preserves_user_defined_len_calls :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("shadowed-len")
+    root:=test_root(t,"shadowed-len")
     source:="package shadowed\nlen :: proc(value:string)->int { return 99 }\nuse_len :: proc(value:string)->int { return len(value) }\n"
     testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),source)==nil)
     catalog:=e.build_catalog(root,&e.Config{}); entry:=dataflow_fixture_entry(&catalog,"use_len"); testing.expect(t,entry!=nil); if entry==nil { return }
@@ -154,7 +154,7 @@ literal_byte_values_defaults_and_invalid_drafts_roundtrip_without_invalid_json :
     testing.expect(t,e.undo(&history,&p)); g=e.graph_by_id(&p,gid)
     testing.expect(t,e.node_by_id(g,literal).value==value && !e.node_by_id(g,literal).literal_source_mode,"Undo restores the complete byte string")
     testing.expect(t,e.redo(&history,&p)); g=e.graph_by_id(&p,gid)
-    root:=test_root("literal-byte-storage"); testing.expect(t,e.save_project(root,&p)=="")
+    root:=test_root(t,"literal-byte-storage"); testing.expect(t,e.save_project(root,&p)=="")
     loaded,err:=e.load_project(root); testing.expectf(t,err=="","%s",err); if err!="" { return }; g=e.graph_by_id(&loaded,gid)
     testing.expect(t,e.node_by_id(g,literal).value==value && e.node_by_id(g,literal).literal_source=="\"\\q\"","Invalid spelling and the previous valid decoded bytes both survive")
     testing.expect(t,e.socket_by_id(e.node_by_id(g,call),input,false).default_value==value)
@@ -169,7 +169,7 @@ literal_byte_values_defaults_and_invalid_drafts_roundtrip_without_invalid_json :
 @test
 literals_demo_layout_runs_with_the_default_heap_allocator :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("literals-heap-layout")
+    root:=test_root(t,"literals-heap-layout")
     helper:="package main\nimport \"core:fmt\"\nimport e \"odviser:engine\"\nmain :: proc() { p:=e.literals_demo_project(); assert(len(p.graphs)==4); fmt.println(\"literal-heap-layout-ok\") }\n"
     testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),helper)==nil)
     config:=e.new_project().config

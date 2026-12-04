@@ -16,3 +16,5 @@ lock_metadata_file :: proc(file:^os.File) -> bool {
     offset:win.OVERLAPPED
     return bool(win.LockFileEx(win.HANDLE(os.fd(file)),win.LOCKFILE_EXCLUSIVE_LOCK,0,1,0,&offset))
 }
+
+resolve_temporary_directory :: proc(directory:string) -> string { return directory }

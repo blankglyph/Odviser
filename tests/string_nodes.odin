@@ -69,7 +69,7 @@ string_fallback_projection_has_standard_values_and_preserves_lazy_calls :: proc(
 @test
 string_raw_values_compile_as_data_including_empty_quotes_and_unicode :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("string-values"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
+    root:=test_root(t,"string-values"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     values:=[]string{"","C:\\worker\\\"quoted\"","雪 😀\nnext line","\"); panic(\"a string remains data\"); //"}
     expected:[dynamic]string; previous:=e.scope_by_id(g,g.root_scope).entry
     for value in values {
@@ -88,7 +88,7 @@ string_raw_values_compile_as_data_including_empty_quotes_and_unicode :: proc(t:^
 @test
 string_value_edits_roundtrip_with_history_and_protect_source_nodes :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("string-history"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
+    root:=test_root(t,"string-history"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     id:=e.create_node(&p,g,.Literal,g.root_scope,{},"string"); n:=e.node_by_id(g,id)
     testing.expect(t,e.string_node(n) && n.value=="" && n.name=="String","New String nodes start with an empty raw value and standardized title")
     socket:=n.outputs[0].id; history:e.History; e.checkpoint(&history,&p); raw:="quoted \"text\" \\ 雪\nline"

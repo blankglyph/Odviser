@@ -86,7 +86,7 @@ input_defaults_accept_only_typed_literal_values :: proc(t:^testing.T) {
 @test
 operator_defaults_roundtrip_and_undo_redo :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("operator-storage"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); id:=operator_test_node(&p,g,"i32","add")
+    root:=test_root(t,"operator-storage"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); id:=operator_test_node(&p,g,"i32","add")
     operator_test_default(t,g,id,0,"20"); operator_test_default(t,g,id,1,"22"); socket:=e.node_by_id(g,id).inputs[0].id
     history:e.History; e.checkpoint(&history,&p); testing.expect(t,e.configure_operator(&p,g,id,"i32","multiply")==""); testing.expect(t,e.set_input_default(g,id,socket,"7")=="")
     testing.expect(t,e.undo(&history,&p)); g=e.graph_by_id(&p,gid); n:=e.node_by_id(g,id)
@@ -116,7 +116,7 @@ operator_defaults_roundtrip_and_undo_redo :: proc(t:^testing.T) {
 @test
 invalid_input_drafts_persist_and_block_generation :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("operator-invalid-draft"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); id:=operator_test_node(&p,g,"i32","add"); socket:=e.node_by_id(g,id).inputs[0].id
+    root:=test_root(t,"operator-invalid-draft"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid); id:=operator_test_node(&p,g,"i32","add"); socket:=e.node_by_id(g,id).inputs[0].id
     testing.expect(t,e.record_input_default(g,id,socket,"uncompleted value")!="","An unfinished edit reports a typed validation error")
     testing.expect(t,e.node_by_id(g,id).inputs[0].has_default && e.node_by_id(g,id).inputs[0].default_value=="uncompleted value","The visible invalid draft remains the actual stored input")
     _,d:=e.generate(&p,root); testing.expect(t,len(d)>0,"Invalid unused input drafts cannot silently generate from an older value")
@@ -143,7 +143,7 @@ legacy_arithmetic_graph_loads_without_new_socket_fields :: proc(t:^testing.T) {
 @test
 every_advertised_operator_choice_compiles_with_its_socket_types :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("operator-catalog-check"); p:=e.new_project(); _=e.create_graph(&p,"main",".","main")
+    root:=test_root(t,"operator-catalog-check"); p:=e.new_project(); _=e.create_graph(&p,"main",".","main")
     pairs:=[][2]string{{"i32","i32"},{"u32","u32"},{"f32","f32"},{"f64","f64"},{"bool","bool"},{"string","string"},{"i32","u32"}}
     names:=[]string{"a","b","c"}
     for pair in pairs { for choice in e.operator_choices(pair[0],pair[1]) {
@@ -163,7 +163,7 @@ every_advertised_operator_choice_compiles_with_its_socket_types :: proc(t:^testi
 @test
 operator_defaults_generate_compile_run_and_link_override :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("operator-run"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
+    root:=test_root(t,"operator-run"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     append(&p.types,e.Type_Declaration{id=e.new_id(&p),name="Pair",package_dir=".",package_name="main"},e.Type_Declaration{id=e.new_id(&p),name="Mode",kind=.Enum,package_dir=".",package_name="main"})
     append(&p.types[0].fields,e.Parameter{name="x",type_name="i32"}); append(&p.types[1].values,"Active","Idle")
     integer:=operator_test_node(&p,g,"i32","add"); operator_test_default(t,g,integer,0,"35"); operator_test_default(t,g,integer,1,"7")

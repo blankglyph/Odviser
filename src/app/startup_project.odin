@@ -81,7 +81,7 @@ restore_startup_project :: proc(a:^Editor) -> bool {
     recent:=read_recent_projects(a.settings_root)
     cache_recent_projects(a,recent)
     for choice in recent {
-        if validate_project_open(a.local_root,choice.root)!="" { continue }
+        if validate_project_open(choice.root)!="" { continue }
         a.root=strings.clone(choice.root)
         return true
     }
@@ -131,7 +131,7 @@ when ODIN_TEST {
     bundled_sources_save_metadata_beside_read_only_source :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        local:=e.temporary_project_path("test")
+        local:=test_project_path(t)
         example:=e.join_path(local,"examples","demo")
         demo:=e.join_path(local,"demos","control-flow")
         source_text :: "package fixture\nmain :: proc() {}\n"
@@ -178,8 +178,8 @@ when ODIN_TEST {
         expect_source_marker(t,&a.index_job.catalog,source,marker)
     }
 
-    expect_cli_catalog :: proc(t:^testing.T,local,folder,source,marker:string) {
-        catalog,err:=inspect_project_catalog(local,folder)
+    expect_cli_catalog :: proc(t:^testing.T,folder,source,marker:string) {
+        catalog,err:=inspect_project_catalog(folder)
         if testing.expect(t,err=="",err) { expect_source_marker(t,&catalog,source,marker) }
     }
 
@@ -187,7 +187,7 @@ when ODIN_TEST {
     project_picker_and_startup_index_the_selected_source :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        fixture:=e.temporary_project_path("test")
+        fixture:=test_project_path(t)
         local:=e.join_path(fixture,"Odviser"); translator:=e.join_path(fixture,"first-project")
         game:=e.join_path(fixture,"second-project")
         for dir in ([]string{local,translator,game,e.join_path(game,"levels")}) {
@@ -214,8 +214,15 @@ when ODIN_TEST {
         testing.expect(t,a.explore_only && same_path(a.root,game))
         if !testing.expect(t,open_project_directory(a,translator),a.status) { return }
         expect_selected_catalog(t,a,translator,"Translator_Marker")
-        expect_cli_catalog(t,local,translator,translator,"Translator_Marker")
-        expect_cli_catalog(t,local,game,game,"Game_Marker")
+        game_cache:=e.join_path(game,".odviser","cache","index.bin")
+        translator_cache:=e.join_path(translator,".odviser","cache","index.bin")
+        testing.expect(t,os.exists(game_cache) && os.exists(translator_cache))
+        testing.expect(t,!os.exists(e.project_cache_dir(local)) && !os.exists(e.project_cache_dir(a.settings_root)))
+        // CLI inspection must stay read-only even on a cold project.
+        if !testing.expect(t,os.remove_all(e.project_cache_dir(translator))==nil) { return }
+        expect_cli_catalog(t,translator,translator,"Translator_Marker")
+        testing.expect(t,!os.exists(e.project_cache_dir(translator)) && os.exists(game_cache))
+        expect_cli_catalog(t,game,game,"Game_Marker")
         testing.expect(t,a.explore_only && same_path(a.root,translator))
         when !PROJECT_AUTHORING_ENABLED {
             testing.expect(t,!main_menu_enabled(a,.ProjectAccess))
@@ -224,25 +231,19 @@ when ODIN_TEST {
         }
         if !testing.expect(t,restore_startup_project(a) && prepare_editor_project(a)=="") { return }
         refresh_index(a); expect_selected_catalog(t,a,translator,"Translator_Marker")
+        testing.expect(t,os.exists(translator_cache) && os.exists(game_cache))
         missing:=e.join_path(translator,"levels"); previous_job:=a.index_job
         testing.expect(t,!open_project_directory(a,missing) && strings.contains(a.status,missing))
         testing.expect(t,a.index_job==previous_job && same_path(a.index_job.catalog.root,translator))
-        _,err:=inspect_project_catalog(local,missing); testing.expect(t,strings.contains(err,missing))
+        _,err:=inspect_project_catalog(missing); testing.expect(t,strings.contains(err,missing))
         testing.expect(t,!os.exists(e.project_path(game)) && !os.exists(missing))
-
-        // Opening a former build workspace cannot start writing metadata there.
-        old:=e.join_path(local,"build","old-workspace")
-        if !testing.expect(t,os.make_directory_all(old)==nil) { return }
-        testing.expect(t,!open_project_directory(a,old) && same_path(a.root,translator))
-        _,old_error:=inspect_project_catalog(local,old)
-        testing.expect(t,old_error!="" && !os.exists(e.metadata_dir(old)))
     }
 
     @test
     exploration_switch_saves_each_catalog_in_its_project :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        fixture:=e.temporary_project_path("test")
+        fixture:=test_project_path(t)
         local:=e.join_path(fixture,"application")
         first:=e.join_path(fixture,"project-a")
         second:=e.join_path(fixture,"project-b")
@@ -262,7 +263,7 @@ when ODIN_TEST {
         main_menu_run(a,.Save)
         if !testing.expect(t,!a.save_catalog_pending && a.status=="Workspace and source catalog saved",a.status) { return }
         current,_:=os.read_entire_file(catalog_path,context.allocator); decoded:Exploration_Report
-        testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==11 && same_path(decoded.workspace_root,second))
+        testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==11 && same_path(decoded.source_root,second))
 
         {
             // Save during indexing keeps the existing catalog until the new one is ready.
@@ -310,10 +311,22 @@ when ODIN_TEST {
     }
 
     @test
+    exploration_opens_a_layout_saved_for_another_path :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        root:=test_project_path(t)
+        layout:=e.new_project(); layout.exploration_source=e.join_path(test_project_path(t),"moved-from")
+        e.annotation(&layout,"main").notes="kept after the move"
+        if !testing.expect(t,e.write_project_file(e.join_path(e.metadata_dir(root),"layout.json"),&layout)=="") { return }
+        p,err:=load_exploration_workspace(root)
+        testing.expect(t,err=="" && p.exploration_source=="." && e.annotation(&p,"main").notes=="kept after the move",err)
+    }
+
+    @test
     startup_project_persistence_round_trip_and_automated_guards :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
-        fixture:=e.temporary_project_path("test")
+        fixture:=test_project_path(t)
         local:=e.join_path(fixture,"application")
         first,second:=e.join_path(local,"projects","first"),e.join_path(local,"projects","second")
         source:=e.join_path(fixture,"read-only-source")

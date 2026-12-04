@@ -16,7 +16,7 @@ import ui "../ui"
 open_project_directory :: proc(a:^Editor,path:string) -> bool {
     root:=e.absolute_path(path)
     exploring:=false
-    if err:=validate_project_open(a.local_root,root); err!="" { set_status(a,"%s",err); return false }
+    if err:=validate_project_open(root); err!="" { set_status(a,"%s",err); return false }
     // Decode into scratch memory; install_project keeps a compact copy, so
     // switching projects frees everything the previous document used.
     heap:=runtime.default_context().allocator

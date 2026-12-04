@@ -10,7 +10,7 @@ import e "../src/engine"
 variable_declaration_demo_compiles_runs_and_survives_save_reopen :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("variable-declarations-demo"); p:=e.new_project()
+    root:=test_root(t,"variable-declarations-demo"); p:=e.new_project()
     creation_error:=e.create_variable_declaration_demo_files(root,&p)
     testing.expectf(t,creation_error=="","%s",creation_error); if creation_error!="" { return }
     files,diagnostics:=e.generate(&p,root)
@@ -52,7 +52,7 @@ variable_declaration_demo_compiles_runs_and_survives_save_reopen :: proc(t:^test
 variable_declaration_demo_source_projects_types_and_simultaneous_groups :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("variable-declarations-projection"); p:=e.new_project()
+    root:=test_root(t,"variable-declarations-projection"); p:=e.new_project()
     creation_error:=e.create_variable_declaration_demo_files(root,&p)
     testing.expectf(t,creation_error=="","%s",creation_error); if creation_error!="" { return }
     catalog:=e.build_catalog(root,&p.config)

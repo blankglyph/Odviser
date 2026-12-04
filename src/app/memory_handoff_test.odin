@@ -58,7 +58,7 @@ memory_handoff_distinguishes_named_channels_and_payload_storage :: proc(t:^testi
 memory_handoff_graph_opens_transition_and_supporting_source :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    project:=report_test_workspace()
+    project:=report_test_workspace(t)
     copy_test_project("tests/fixtures/memory_handoff",project)
     a:=path_test_editor(project,ready=false); defer path_test_close(a)
     a.local_root=e.absolute_path("."); a.explore_only=true

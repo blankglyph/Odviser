@@ -29,7 +29,7 @@ variable_declaration_modes_and_atomic_heterogeneous_assignments_execute_generate
     report:=e.create_call(&p,g,g.root_scope,{},0,"report",params,nil)
     for param,index in params { read:=store_test_named(&p,g,g.root_scope,.Read,param.name,param.type_name); testing.expect(t,e.connect_value(&p,g,read,0,report,index)=="") }
     for pair in ([][2]e.Id{{entry,zero[0]},{zero[1],typed[0]},{typed[1],inferred[0]},{inferred[1],swap[0]},{swap[1],update[0]},{update[1],report}}) { testing.expect(t,e.connect_exec(&p,g,pair[0],pair[1])=="") }
-    root:=test_root("variable-declaration-modes"); files,d:=e.generate(&p,root); testing.expect(t,len(d)==0)
+    root:=test_root(t,"variable-declaration-modes"); files,d:=e.generate(&p,root); testing.expect(t,len(d)==0)
     testing.expect(t,len(files)==1); if len(files)!=1 { return }; text:=files[0].content
     for expected in ([]string{"zero_a, zero_b: int","left, right: int = ","x, y := ","left, right = right, left","y, x = "}) { testing.expectf(t,strings.contains(text,expected),"Generated source contains %q",expected) }
     testing.expect(t,!strings.contains(text,"vo_store_"),"Native tuples preserve simultaneous RHS semantics without temporary writes")
@@ -49,7 +49,7 @@ variable_declaration_multi_result_and_mixed_typed_groups_execute_producer_once :
         report:=e.create_call(&p,g,g.root_scope,{},0,"report",results,nil)
         testing.expect(t,e.connect_value(&p,g,rows[0],0,report,0)==""); testing.expect(t,e.connect_value(&p,g,rows[1],0,report,1)=="")
         for pair in ([][2]e.Id{{e.scope_by_id(g,g.root_scope).entry,produce},{produce,rows[0]},{rows[1],report}}) { testing.expect(t,e.connect_exec(&p,g,pair[0],pair[1])=="") }
-        store_test_run(t,&p,test_root("variable-declaration-call"),"package main\nimport \"core:fmt\"\ncalls:int\nproduce :: proc() -> (int,string) { calls += 1; return 13, \"one call\" }\nreport :: proc(count:int,label:string) { fmt.printf(\"result: %d %s calls: %d\\n\",count,label,calls) }\n","result: 13 one call calls: 1")
+        store_test_run(t,&p,test_root(t,"variable-declaration-call"),"package main\nimport \"core:fmt\"\ncalls:int\nproduce :: proc() -> (int,string) { calls += 1; return 13, \"one call\" }\nreport :: proc(count:int,label:string) { fmt.printf(\"result: %d %s calls: %d\\n\",count,label,calls) }\n","result: 13 one call calls: 1")
     }
 }
 
@@ -66,7 +66,7 @@ variable_declaration_modes_rows_defaults_types_and_history_roundtrip :: proc(t:^
     testing.expect(t,e.execution_next(g,first)==second && e.execution_next(g,second)==after,"Adding a row preserves the following statement")
     variable_test_default(t,g,second,"34")
     testing.expect(t,e.record_store_mode(&p,g,second,"zero")==""); testing.expect(t,e.node_by_id(g,first).kind==.Declare)
-    root:=test_root("variable-declaration-history"); testing.expect(t,e.save_project(root,&p)==""); loaded,load_error:=e.load_project(root); testing.expect(t,load_error=="")
+    root:=test_root(t,"variable-declaration-history"); testing.expect(t,e.save_project(root,&p)==""); loaded,load_error:=e.load_project(root); testing.expect(t,load_error=="")
     lg:=e.graph_by_id(&loaded,gid); testing.expect(t,e.record_store_mode(&loaded,lg,first,":=")=="")
     testing.expect(t,store_test_input(lg,first).id==input && store_test_input(lg,first).default_value=="12" && store_test_input(lg,first).has_default,"Reopening and leaving zero mode restores the initializer identity and text")
     testing.expect(t,store_test_output(lg,first).id==output,"Mode edits preserve value consumers' output identity")
@@ -105,7 +105,7 @@ variable_declaration_rejects_undeclared_redeclared_mismatched_and_broken_groups 
             // The second RHS cannot see a newly declared first tuple member.
             testing.expect(t,e.connect_value(&p,g,rows[0],0,rows[1],0)=="")
         }
-        _,diagnostics:=e.generate(&p,test_root("variable-declaration-invalid")); testing.expectf(t,len(diagnostics)>0,"Scenario %d must reject invalid Store semantics",scenario)
+        _,diagnostics:=e.generate(&p,test_root(t,"variable-declaration-invalid")); testing.expectf(t,len(diagnostics)>0,"Scenario %d must reject invalid Store semantics",scenario)
         if scenario==3 || scenario==4 || scenario==5 {
             before:=string(e.snapshot(&p)); testing.expect(t,e.record_store_mode(&p,g,rows[0],":")!=""); testing.expect(t,string(e.snapshot(&p))==before,"A mode edit cannot rewrite a malformed or reused tuple")
         }
@@ -113,8 +113,8 @@ variable_declaration_rejects_undeclared_redeclared_mismatched_and_broken_groups 
     p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     declaration:=store_test_named(&p,g,g.root_scope,.Variable,"a","int"); variable_test_default(t,g,declaration,"1")
     redeclaration:=store_test_named(&p,g,g.root_scope,.Variable,"a","int"); variable_test_default(t,g,redeclaration,"2"); testing.expect(t,e.record_store_mode(&p,g,redeclaration,":=")=="")
-    store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,declaration,redeclaration}); _,diagnostics:=e.generate(&p,test_root("variable-declaration-redeclare")); testing.expect(t,len(diagnostics)>0,"An inferred declaration cannot redeclare a local in its own scope")
-    testing.expect(t,e.record_store_mode(&p,g,redeclaration,"=")==""); testing.expect(t,e.record_store_type(g,redeclaration,"string")==""); variable_test_default(t,g,redeclaration,"bad"); _,diagnostics=e.generate(&p,test_root("variable-assignment-type")); testing.expect(t,len(diagnostics)>0,"Assignment row type must match the bound variable")
+    store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,declaration,redeclaration}); _,diagnostics:=e.generate(&p,test_root(t,"variable-declaration-redeclare")); testing.expect(t,len(diagnostics)>0,"An inferred declaration cannot redeclare a local in its own scope")
+    testing.expect(t,e.record_store_mode(&p,g,redeclaration,"=")==""); testing.expect(t,e.record_store_type(g,redeclaration,"string")==""); variable_test_default(t,g,redeclaration,"bad"); _,diagnostics=e.generate(&p,test_root(t,"variable-assignment-type")); testing.expect(t,len(diagnostics)>0,"Assignment row type must match the bound variable")
 }
 
 @test
@@ -126,9 +126,9 @@ variable_declaration_parameter_locals_compile_immutable_parameters_and_connected
     update:=store_test_named(&p,g,g.root_scope,.Assign,"local","int"); variable_test_default(t,g,update,"4")
     ret:=e.create_node(&p,g,.Return,g.root_scope,{}); read:=store_test_named(&p,g,g.root_scope,.Read,"local","int"); testing.expect(t,e.connect_value(&p,g,read,0,ret,0)=="")
     store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,local,update,ret})
-    store_test_run(t,&p,test_root("variable-parameter-assignment"),"package main\nimport \"core:fmt\"\nmain :: proc() { fmt.printf(\"parameter: %d\\n\",update(99)) }\n","parameter: 4")
+    store_test_run(t,&p,test_root(t,"variable-parameter-assignment"),"package main\nimport \"core:fmt\"\nmain :: proc() { fmt.printf(\"parameter: %d\\n\",update(99)) }\n","parameter: 4")
     testing.expect(t,e.record_variable_name(g,update,"value")=="")
-    _,diagnostics:=e.generate(&p,test_root("variable-parameter-immutable")); testing.expect(t,len(diagnostics)>0,"A procedure parameter is immutable")
+    _,diagnostics:=e.generate(&p,test_root(t,"variable-parameter-immutable")); testing.expect(t,len(diagnostics)>0,"A procedure parameter is immutable")
     testing.expect(t,e.record_store_mode(&p,g,update,":=")=="")
     parameter_read:=store_test_named(&p,g,g.root_scope,.Read,"value","int"); testing.expect(t,e.connect_value(&p,g,parameter_read,0,update,0)=="")
     mutate_shadow:=store_test_named(&p,g,g.root_scope,.Assign,"value","int"); variable_test_default(t,g,mutate_shadow,"4")
@@ -138,7 +138,7 @@ variable_declaration_parameter_locals_compile_immutable_parameters_and_connected
     testing.expect(t,e.variable_reference_binding(&usage,e.node_by_id(g,parameter_read))==e.scope_by_id(g,g.root_scope).entry,"A parameter shadow's initializer reads the original immutable parameter")
     testing.expect(t,e.variable_reference_binding(&usage,e.node_by_id(g,read))==update,"A Read after the shadow resolves to the new mutable local")
     delete(usage.bindings); delete(usage.references); delete(usage.ambiguous); delete(usage.ambiguous_scope); delete(usage.expression_active); delete(usage.available); delete(usage.executed); delete(usage.done)
-    store_test_run(t,&p,test_root("variable-parameter-shadow"),"package main\nimport \"core:fmt\"\nmain :: proc() { fmt.printf(\"shadowed-parameter: %d\\n\",update(99)) }\n","shadowed-parameter: 4")
+    store_test_run(t,&p,test_root(t,"variable-parameter-shadow"),"package main\nimport \"core:fmt\"\nmain :: proc() { fmt.printf(\"shadowed-parameter: %d\\n\",update(99)) }\n","shadowed-parameter: 4")
     rows:=variable_declaration_pair(t,&p,g,":=","other","another","int","int"); literal:=lit(&p,g,g.root_scope,"3","int"); testing.expect(t,e.connect_value(&p,g,literal,0,rows[0],0)=="")
     before:=string(e.snapshot(&p)); testing.expect(t,e.record_store_mode(&p,g,rows[0],"zero")!=""); testing.expect(t,string(e.snapshot(&p))==before,"Zero mode never silently discards connected initializers")
     consumer:=e.create_call(&p,g,g.root_scope,{},0,"consume",[]e.Parameter{{name="value",type_name="int"}},nil); testing.expect(t,e.connect_value(&p,g,rows[1],0,consumer,0)=="")
@@ -164,5 +164,5 @@ variable_declaration_remove_branch_continuation_header_preserves_execution_and_r
         testing.expect(t,e.node_by_id(g,rows[1]).assignment_group==0 && e.execution_next(g,rows[1])==report)
         previous=report
     }
-    store_test_run(t,&p,test_root("variable-declaration-branch-header"),"package main\nimport \"core:fmt\"\nticks:int\ntick :: proc() { ticks += 1 }\nreport :: proc(value:int) { fmt.printf(\"branch-row: %d ticks: %d\\n\",value,ticks) }\n","branch-row: 2 ticks: 1\nbranch-row: 2 ticks: 2")
+    store_test_run(t,&p,test_root(t,"variable-declaration-branch-header"),"package main\nimport \"core:fmt\"\nticks:int\ntick :: proc() { ticks += 1 }\nreport :: proc(value:int) { fmt.printf(\"branch-row: %d ticks: %d\\n\",value,ticks) }\n","branch-row: 2 ticks: 1\nbranch-row: 2 ticks: 2")
 }

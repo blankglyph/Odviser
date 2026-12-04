@@ -610,7 +610,7 @@ memory_overview_refresh_waits_for_cached_syntax :: proc(t:^testing.T) {
 
     root:=e.absolute_path("tests/fixtures/memory_overview")
     config:=e.Config{odin_root=ODIN_ROOT}
-    workspace:=e.temporary_project_path("test")
+    workspace:=test_project_path(t)
     cache:=e.index_cache_path(workspace)
     catalog:=e.build_catalog(root,&config,cache_path=cache)
 

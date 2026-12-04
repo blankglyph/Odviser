@@ -35,8 +35,8 @@ memory_finding_review_controls :: proc(t:^testing.T) {
     path_test_click(t,a,path_test_overview,"Review and export")
 }
 
-report_test_workspace :: proc()->string {
-    return e.temporary_project_path("test")
+report_test_workspace :: proc(t:^testing.T)->string {
+    return test_project_path(t)
 }
 // Copy tracked fixtures before any test writes project metadata.
 copy_test_project :: proc(src,destination:string) {
@@ -88,7 +88,7 @@ report_test_accept :: proc(t:^testing.T,a:^Editor,reason:string) {
 memory_dispositions_survive_shifts_and_invalidate_changed_evidence :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=report_test_workspace(); src:=e.join_path(base,"source")
+    base:=report_test_workspace(t); src:=e.join_path(base,"source")
     testing.expect(t,os.make_directory_all(src)==nil)
     file:=e.join_path(src,"calls.odin"); original:=report_test_text(t,"tests/fixtures/memory_call_fates/calls.odin")
     testing.expect(t,os.write_entire_file(file,original)==nil)
@@ -137,7 +137,7 @@ memory_dispositions_survive_shifts_and_invalidate_changed_evidence :: proc(t:^te
 memory_exports_match_filtered_rows_and_selected_graph_path :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    workspace:=report_test_workspace()
+    workspace:=report_test_workspace(t)
     a:=report_test_open("tests/fixtures/memory_call_fates",workspace); defer report_test_close(a)
     report_test_select(t,a); report_test_accept(t,a,"Deliberate retention for the fixture.")
     path_test_click(t,a,path_test_inspector,"Open procedure"); path_test_step(t,a,"two_callers","remember()",.Result)
@@ -191,7 +191,7 @@ memory_exports_match_filtered_rows_and_selected_graph_path :: proc(t:^testing.T)
 memory_exports_keep_conditions_uncertainty_and_empty_filters :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    a:=report_test_open("tests/fixtures/memory_baseline",report_test_workspace()); defer report_test_close(a)
+    a:=report_test_open("tests/fixtures/memory_baseline",report_test_workspace(t)); defer report_test_close(a)
     filter_test_type(t,a,"Search warnings","runtime_choice")
     path_test_click(t,a,path_test_overview,"Possible",true)
     v:=&a.cleanup_review; report:=build_memory_report(a,.Filtered)
@@ -216,7 +216,7 @@ memory_exports_keep_conditions_uncertainty_and_empty_filters :: proc(t:^testing.
 memory_exports_keep_type_writes_and_receiver_outcomes_together :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    a:=report_test_open("tests/fixtures/memory_types",report_test_workspace()); defer report_test_close(a)
+    a:=report_test_open("tests/fixtures/memory_types",report_test_workspace(t)); defer report_test_close(a)
     path_test_click(t,a,path_test_overview,"Types (")
     filter_test_type(t,a,"Search types or fields","lifecycles.Pair")
     path_test_click(t,a,path_test_overview,"File",true) // Collapsed groups still match the filter.
@@ -242,7 +242,7 @@ memory_exports_keep_type_writes_and_receiver_outcomes_together :: proc(t:^testin
 memory_review_distinguishes_identical_statements_in_one_caller :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=report_test_workspace(); src:=e.join_path(base,"source")
+    base:=report_test_workspace(t); src:=e.join_path(base,"source")
     testing.expect(t,os.make_directory_all(src)==nil)
     code:="package repeated\ninspect :: proc() {\n { p:=new(int); _=p^ }\n { p:=new(int); _=p^ }\n}\n"
     testing.expect(t,os.write_entire_file(e.join_path(src,"main.odin"),code)==nil)

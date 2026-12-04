@@ -47,7 +47,7 @@ direct_parameter_inputs_fan_out_into_math_calls_stores_returns_and_nested_scopes
     for link in g.links { if link.from_node==entry { socket:=e.socket_by_id(e.node_by_id(g,entry),link.from_socket,true); if socket!=nil && socket.kind==.Value { fanout[socket.id]+=1 } } }
     for parameter in g.params { testing.expectf(t,fanout[direct_parameter_input_socket(g,parameter.name)]>=2,"Input %s has direct value fan-out",parameter.name) }
     for node in g.nodes { if node.kind==.Read { testing.expect(t,node.name=="total","Only mutable local storage uses Read nodes in this authored fixture") } }
-    root:=test_root("direct-parameter-inputs"); files,diagnostics:=e.generate(&p,root); testing.expect(t,len(diagnostics)==0 && len(files)==1)
+    root:=test_root(t,"direct-parameter-inputs"); files,diagnostics:=e.generate(&p,root); testing.expect(t,len(diagnostics)==0 && len(files)==1)
     if len(files)>0 { for expected in ([]string{"total: int = seed","observe((seed + offset), (seed - offset), label, gate)","if gate {","for index in int(0)..<offset","return total, seed, label, gate"}) { testing.expectf(t,strings.contains(files[0].content,expected),"Generated direct input expression %q",expected) } }
     store_test_run(t,&p,root,DIRECT_PARAMETER_INPUTS_HELPER,"input math: 13 7 demo true\nloop input: demo 10\nloop input: demo 10\nloop input: demo 10\ndirect results: 43 10 demo true\ninput math: 13 7 other false\nloop input: other 10\nloop input: other 10\nloop input: other 10\ndirect results: 37 10 other false")
 }
@@ -55,7 +55,7 @@ direct_parameter_inputs_fan_out_into_math_calls_stores_returns_and_nested_scopes
 @test
 direct_parameter_inputs_save_reopen_and_signature_rename_keep_or_invalidate_visible_wires :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    p:=direct_parameter_inputs_project(t); gid:=p.graphs[0].id; root:=test_root("direct-parameter-persistence")
+    p:=direct_parameter_inputs_project(t); gid:=p.graphs[0].id; root:=test_root(t,"direct-parameter-persistence")
     testing.expect(t,e.save_project(root,&p)==""); reopened,error:=e.load_project(root); testing.expect(t,error==""); g:=e.graph_by_id(&reopened,gid)
     original_entry:=e.scope_by_id(g,g.root_scope).entry; original_seed_socket:=direct_parameter_input_socket(g,"seed")
     testing.expect(t,original_seed_socket!=0); for link,index in g.links { testing.expect(t,link.id==p.graphs[0].links[index].id && link.from_socket==p.graphs[0].links[index].from_socket && !link.broken,"Save/reopen retains direct input wire and socket identities") }
@@ -81,14 +81,14 @@ direct_parameter_inputs_shadow_initializer_compiles_and_original_input_is_materi
     assignment:=store_test_named(&p,g,g.root_scope,.Assign,"value","int"); variable_test_default(t,g,assignment,"4")
     ret:=e.create_node(&p,g,.Return,g.root_scope,{}); testing.expect(t,e.connect_value(&p,g,original,0,ret,0)==""); testing.expect(t,e.connect_value(&p,g,shadow,0,ret,1)=="")
     store_test_chain(t,&p,g,[]e.Id{entry,original,shadow,assignment,ret})
-    store_test_run(t,&p,test_root("direct-parameter-shadow"),"package main\nimport \"core:fmt\"\nmain :: proc() { original,changed:=shadow(99); fmt.printf(\"shadow results: %d %d\\n\",original,changed) }\n","shadow results: 99 4")
+    store_test_run(t,&p,test_root(t,"direct-parameter-shadow"),"package main\nimport \"core:fmt\"\nmain :: proc() { original,changed:=shadow(99); fmt.printf(\"shadow results: %d %d\\n\",original,changed) }\n","shadow results: 99 4")
     // A wire to Inputs retains the formal parameter's identity. Emitting the
     // shadowed name here would silently return 4 rather than the original 99.
     for i:=len(g.links)-1;i>=0;i-=1 { if g.links[i].to_node==ret && g.links[i].from_node==original { ordered_remove(&g.links,i) } }
-    testing.expect(t,e.connect_value(&p,g,entry,0,ret,0)==""); _,diagnostics:=e.generate(&p,test_root("direct-parameter-shadow-stale")); found:=false
+    testing.expect(t,e.connect_value(&p,g,entry,0,ret,0)==""); _,diagnostics:=e.generate(&p,test_root(t,"direct-parameter-shadow-stale")); found:=false
     for diagnostic in diagnostics { if strings.contains(diagnostic.message,"Input parameter is shadowed") { found=true } }; testing.expect(t,found,"A direct Input wire after a local shadow cannot silently read different storage")
     for i:=len(g.links)-1;i>=0;i-=1 { if g.links[i].to_node==ret && g.links[i].from_node==entry { ordered_remove(&g.links,i) } }
-    stale_read:=store_test_named(&p,g,g.root_scope,.Read,"value","int"); e.node_by_id(g,stale_read).callee_id=entry; testing.expect(t,e.connect_value(&p,g,stale_read,0,ret,0)==""); _,diagnostics=e.generate(&p,test_root("direct-parameter-read-shadow-stale")); found=false
+    stale_read:=store_test_named(&p,g,g.root_scope,.Read,"value","int"); e.node_by_id(g,stale_read).callee_id=entry; testing.expect(t,e.connect_value(&p,g,stale_read,0,ret,0)==""); _,diagnostics=e.generate(&p,test_root(t,"direct-parameter-read-shadow-stale")); found=false
     for diagnostic in diagnostics { if strings.contains(diagnostic.message,"Parameter Read is shadowed") { found=true } }; testing.expect(t,found,"A saved Read explicitly bound to the parameter cannot silently switch to its local shadow")
 }
 
@@ -108,6 +108,6 @@ direct_parameter_inputs_reject_stale_names_types_and_nonroot_entry_values :: pro
             testing.expect(t,e.connect_value(&p,g,body_entry,0,report,0)==""); testing.expect(t,e.connect_exec(&p,g,body_entry,report)==""); variable_test_default(t,g,branch,"true")
             for &link in g.links { if link.from_node==entry && link.to_node==ret { link.to_node=branch; link.to_socket=e.node_by_id(g,branch).inputs[0].id } }; testing.expect(t,e.connect_exec(&p,g,branch,ret)=="")
         }
-        _,diagnostics:=e.generate(&p,test_root("direct-parameter-invalid")); testing.expectf(t,len(diagnostics)>0,"Scenario %d rejects a stale or invalid Inputs socket",scenario)
+        _,diagnostics:=e.generate(&p,test_root(t,"direct-parameter-invalid")); testing.expectf(t,len(diagnostics)>0,"Scenario %d rejects a stale or invalid Inputs socket",scenario)
     }
 }

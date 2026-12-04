@@ -57,7 +57,7 @@ store_execution_multi_results_keep_call_once_and_branch_reads :: proc(t:^testing
     after:=e.create_call(&p,g,g.root_scope,{},0,"report",params,nil)
     testing.expect(t,e.connect_value(&p,g,directory,0,after,0)=="")
     store_test_chain(t,&p,g,[]e.Id{entry,call,directory,failed,branch,after}); store_test_execution(t,g)
-    root:=test_root("store-multi-result")
+    root:=test_root(t,"store-multi-result")
     helper:="package main\nimport \"core:fmt\"\ncalls: int\ndiscover :: proc() -> (string, bool) { calls += 1; fmt.printf(\"discover-count: %d\\n\",calls); return \"cache-root\", false }\nreport :: proc(value:string) { fmt.printf(\"stored-directory: %s\\n\",value) }\n"
     store_test_run(t,&p,root,helper,"discover-count: 1\nstored-directory: cache-root\nstored-directory: cache-root")
 }
@@ -72,7 +72,7 @@ store_execution_literal_writes_happen_between_consumers :: proc(t:^testing.T) {
     before:=e.create_call(&p,g,g.root_scope,{},0,"report",params,nil); after:=e.create_call(&p,g,g.root_scope,{},0,"report",params,nil)
     testing.expect(t,e.connect_value(&p,g,initial,0,before,0)==""); testing.expect(t,e.connect_value(&p,g,initial,0,after,0)=="")
     store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,initial,before,update,after})
-    store_test_run(t,&p,test_root("store-literal-order"),"package main\nimport \"core:fmt\"\nreport :: proc(value:i32) { fmt.printf(\"value: %d\\n\",value) }\n","value: 0\nvalue: 1")
+    store_test_run(t,&p,test_root(t,"store-literal-order"),"package main\nimport \"core:fmt\"\nreport :: proc(value:i32) { fmt.printf(\"value: %d\\n\",value) }\n","value: 0\nvalue: 1")
 }
 
 @test
@@ -87,7 +87,7 @@ store_folding_preserves_current_storage_and_original_call_result :: proc(t:^test
     testing.expect(t,e.connect_value(&p,g,store,0,report,0)=="" && e.connect_value(&p,g,call,0,report,1)=="")
     store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,call,store,update,report})
     testing.expect(t,e.folded_store_owner(g,store)==call && e.folded_store_owner(g,update)==0,"Only the immediate direct call-result write folds")
-    root:=test_root("store-fold-original")
+    root:=test_root(t,"store-fold-original")
     folded,folded_d:=e.generate(&p,root); testing.expect(t,len(folded_d)==0)
     e.node_by_id(g,call).stores_expanded=true
     expanded,expanded_d:=e.generate(&p,root); testing.expect(t,len(expanded_d)==0 && len(folded)==len(expanded))
@@ -118,7 +118,7 @@ store_execution_assignments_repeat_in_loops_and_selected_branch :: proc(t:^testi
     testing.expect(t,e.connect_value(&p,g,current,0,inside,0)==""); testing.expect(t,e.connect_value(&p,g,local,0,inside,1)=="")
     store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,body).entry,local,increment,assignment,inside})
     store_test_chain(t,&p,g,[]e.Id{entry,total,branch,loop})
-    store_test_run(t,&p,test_root("store-loop-branch"),"package main\nimport \"core:fmt\"\nreport :: proc(value,iteration:i32) { fmt.printf(\"total: %d iteration: %d\\n\",value,iteration) }\n","total: 5 iteration: 1\ntotal: 6 iteration: 1\ntotal: 8 iteration: 1")
+    store_test_run(t,&p,test_root(t,"store-loop-branch"),"package main\nimport \"core:fmt\"\nreport :: proc(value,iteration:i32) { fmt.printf(\"total: %d iteration: %d\\n\",value,iteration) }\n","total: 5 iteration: 1\ntotal: 6 iteration: 1\ntotal: 8 iteration: 1")
 }
 
 @test
@@ -131,11 +131,11 @@ store_execution_rejects_unreachable_writes_and_future_call_results :: proc(t:^te
     read:=store_test_named(&p,g,g.root_scope,.Read,"future","i32")
     params:=[]e.Parameter{{name="value",type_name="i32"}}; report:=e.create_call(&p,g,g.root_scope,{},0,"report",params,nil)
     testing.expect(t,e.connect_exec(&p,g,e.scope_by_id(g,g.root_scope).entry,report)==""); testing.expect(t,e.connect_value(&p,g,read,0,report,0)=="")
-    _,diagnostics:=e.generate(&p,test_root("store-unreachable")); testing.expect(t,len(diagnostics)>0,"Detached initialized Store blocks generation")
+    _,diagnostics:=e.generate(&p,test_root(t,"store-unreachable")); testing.expect(t,len(diagnostics)>0,"Detached initialized Store blocks generation")
     // Reconnect the executable path through Store, leaving its producer unexecuted.
     for i:=len(g.links)-1;i>=0;i-=1 { link:=g.links[i]; if link.to_node==report && e.socket_by_id(e.node_by_id(g,report),link.to_socket,false).kind==.Execution { ordered_remove(&g.links,i) } }
     store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,store,report})
-    _,diagnostics=e.generate(&p,test_root("store-future-result")); unavailable:=false
+    _,diagnostics=e.generate(&p,test_root(t,"store-future-result")); unavailable:=false
     for diagnostic in diagnostics { unavailable=unavailable || strings.contains(diagnostic.message,"before its execution") }; testing.expect(t,unavailable)
 }
 
@@ -152,5 +152,5 @@ store_execution_multi_assignment_captures_rhs_before_writing :: proc(t:^testing.
     params:=[]e.Parameter{{name="a",type_name="i32"},{name="b",type_name="i32"}}; report:=e.create_call(&p,g,g.root_scope,{},0,"report",params,nil)
     testing.expect(t,e.connect_value(&p,g,old_a,0,report,0)==""); testing.expect(t,e.connect_value(&p,g,old_b,0,report,1)=="")
     store_test_chain(t,&p,g,[]e.Id{e.scope_by_id(g,g.root_scope).entry,a,b,set_a,set_b,report})
-    store_test_run(t,&p,test_root("store-tuple-swap"),"package main\nimport \"core:fmt\"\nreport :: proc(a,b:i32) { fmt.printf(\"swap: %d %d\\n\",a,b) }\n","swap: 2 1")
+    store_test_run(t,&p,test_root(t,"store-tuple-swap"),"package main\nimport \"core:fmt\"\nreport :: proc(a,b:i32) { fmt.printf(\"swap: %d %d\\n\",a,b) }\n","swap: 2 1")
 }

@@ -5,6 +5,7 @@ import "core:os"
 import "core:fmt"
 import "core:hash"
 import "core:strings"
+import "core:sync"
 import "core:time"
 import "core:path/filepath"
 import "core:encoding/json"
@@ -12,13 +13,26 @@ import "core:encoding/json"
 join_path :: proc(parts:..string) -> string { path,_:=filepath.join(parts); return path }
 resolve_path :: proc(root,path:string) -> string { if os.is_absolute_path(path) { return absolute_path(path) }; return absolute_path(join_path(root,path)) }
 // Native smoke runs and tests use disposable projects outside the build tree.
+// Parallel tests can read the same clock tick in the same process.
+temporary_project_sequence:int
 temporary_project_path :: proc(name:string) -> string {
     directory,err:=os.temp_directory(context.allocator)
     if err!=nil { panic("Cannot locate the temporary directory") }
-    return join_path(directory,fmt.aprintf("odviser-%s-%d-%d",name,os.get_pid(),time.now()._nsec))
+    sequence:=sync.atomic_add(&temporary_project_sequence,1)
+    return join_path(resolve_temporary_directory(directory),fmt.aprintf("odviser-%s-%d-%d-%d",name,os.get_pid(),time.now()._nsec,sequence))
 }
 
 metadata_dir :: proc(root:string) -> string { return join_path(root,".odviser") }
+project_cache_dir :: proc(root:string) -> string { return join_path(metadata_dir(root),"cache") }
+
+// Either background job can publish first, including after a cache reset.
+// Create the ignore file once and preserve any project-specific rules.
+ensure_cache_ignore :: proc(dir:string) -> string {
+    ignore:=join_path(dir,".gitignore")
+    if os.exists(ignore) { return "" }
+    return write_metadata_file(ignore,transmute([]u8)string("# Rebuildable Odviser caches.\n*\n"),replace_existing=false)
+}
+
 project_path :: proc(root:string) -> string { return join_path(metadata_dir(root),"project.json") }
 same_path :: proc(a,b:string) -> bool {
     left,right:=canonical_path(a),canonical_path(b)
@@ -30,24 +44,20 @@ path_is_within :: proc(root,path:string) -> bool {
     when ODIN_OS==.Windows { a=strings.to_lower(a,context.temp_allocator); b=strings.to_lower(b,context.temp_allocator) }
     return a==b || strings.has_prefix(b,cat(strings.trim_right(a,"/"),"/"))
 }
-is_bundled_source :: proc(local_root, path: string) -> bool {
-    return path_is_within(join_path(local_root, "examples"), path) ||
-           path_is_within(join_path(local_root, "demos"), path)
-}
 validate_plain_path :: proc(path:string) -> string {
     current:=absolute_path(path)
     for {
         info,err:=os.lstat(current,context.temp_allocator)
+        // The index and Memory workers can create the same parent directory
+        // between these calls. Verify the newly visible entry before using it.
+        if err!=nil && os.exists(current) {
+            info,err=os.lstat(current,context.temp_allocator)
+            if err!=nil { return "Cannot verify workspace path" }
+        }
         if err==nil && info.type==.Symlink { return "Workspace and source paths cannot use symbolic links or junctions" }
-        if err!=nil && os.exists(current) { return "Cannot verify workspace path" }
         parent:=filepath.dir(current); if parent==current { break }; current=parent
     }
     return ""
-}
-validate_local_output :: proc(local_root,path:string) -> string {
-    if !path_is_within(local_root,path) { return "Saved files must stay inside Odviser" }
-    if is_bundled_source(local_root, path) { return "Bundled examples and demos are read-only" }
-    return validate_plain_path(path)
 }
 // Only metadata in the opened source tree belongs to that project.
 validate_project_metadata :: proc(root:string) -> string {
@@ -55,22 +65,22 @@ validate_project_metadata :: proc(root:string) -> string {
     return validate_plain_path(metadata_dir(root))
 }
 
-// Keep an existing authored document available for authoring.
+// project.json holds exploration metadata only when it is missing or was
+// written by exploration. Any other document there, including an authored
+// project, stays untouched and exploration uses layout.json instead.
 exploration_project_path :: proc(root:string) -> string {
     primary:=project_path(root)
     sidecar:=join_path(metadata_dir(root),"layout.json")
     if os.exists(sidecar) { return sidecar }
-    if os.exists(primary) && validate_plain_path(primary)=="" {
-        context.allocator=context.temp_allocator
-        data,err:=os.read_entire_file(primary,runtime.heap_allocator())
-        defer delete(data,runtime.heap_allocator())
-        if err==nil {
-            owner,found:=metadata_string_field(data,"exploration_source")
-            if found && owner=="" { return sidecar }
-            if !found { existing,load_err:=load_project(root); if load_err=="" && existing.exploration_source=="" { return sidecar } }
-        }
+    // Callers reject an unsafe primary path before reading or writing it.
+    if !os.exists(primary) || validate_plain_path(primary)!="" { return primary }
+    context.allocator=context.temp_allocator
+    data,err:=os.read_entire_file(primary,runtime.heap_allocator())
+    defer delete(data,runtime.heap_allocator())
+    if err==nil {
+        if owner,found:=metadata_string_field(data,"exploration_source"); found && owner=="." { return primary }
     }
-    return primary
+    return sidecar
 }
 // The writer puts ownership fields before the potentially large graph or catalog.
 metadata_string_field :: proc(data:[]u8,field:string) -> (string,bool) {
@@ -86,12 +96,9 @@ metadata_string_field :: proc(data:[]u8,field:string) -> (string,bool) {
     }
     return "",false
 }
-// Version recorded in saved exploration layouts and project history.
-SOURCE_LOCATION_VERSION :: 3
 save_exploration_project :: proc(root:string,p:^Project) -> string {
     if err:=validate_project_metadata(root); err!="" { return err }
     p.exploration_source="."
-    p.exploration_source_version=SOURCE_LOCATION_VERSION
     return write_project_file(exploration_project_path(root),p)
 }
 resolved_config :: proc(root:string,c:Config) -> Config {

@@ -150,7 +150,7 @@ when MAP_TEST_SOURCE!="" {
 memory_map_lifetime_matches_lifecycle_and_export :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    workspace:=report_test_workspace()
+    workspace:=report_test_workspace(t)
     a:=report_test_open("tests/fixtures/memory_allocator_lifetimes",workspace); defer report_test_close(a)
     v:=&a.cleanup_review; v.page=.Map
     ui.begin(&a.ui); map_test_panel(a); ui.end(&a.ui)

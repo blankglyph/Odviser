@@ -95,7 +95,7 @@ branch_test_chooser :: proc(t:^testing.T,p:^e.Project,name:string,include_else:=
 @test
 branches_compile_first_match_multiple_elseifs_and_continuation :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("branches-runtime"); p:=e.new_project()
+    root:=test_root(t,"branches-runtime"); p:=e.new_project()
     choose:=branch_test_chooser(t,&p,"choose"); without_else:=branch_test_chooser(t,&p,"without_else",false)
     main:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,main); predecessor:=e.scope_by_id(g,g.root_scope).entry
     values:=[][3]string{{"true","true","true"},{"false","true","true"},{"false","false","true"},{"false","false","false"},{"false","false","false"}}
@@ -142,7 +142,7 @@ branches_own_typed_conditions_visible_exec_arms_and_safe_scopes :: proc(t:^testi
 @test
 branches_duplicate_delete_and_history_keep_arm_ownership_and_wires :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("branches-history"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
+    root:=test_root(t,"branches-history"); p:=e.new_project(); gid:=e.create_graph(&p,"main",".","main"); g:=e.graph_by_id(&p,gid)
     branch:=e.create_node(&p,g,.Branch,g.root_scope,{}); scope,err:=e.add_branch_elif(&p,g,branch); testing.expect(t,err=="")
     declare:=e.create_node(&p,g,.Declare,scope,{}); e.node_by_id(g,declare).name="local"; testing.expect(t,e.connect_exec(&p,g,e.scope_by_id(g,scope).entry,declare)=="")
     history:e.History; e.checkpoint(&history,&p); copies:=e.duplicate_nodes(&p,g,[]e.Id{branch}); testing.expect(t,len(copies)==1); if len(copies)!=1 { return }
@@ -165,7 +165,7 @@ branches_duplicate_delete_and_history_keep_arm_ownership_and_wires :: proc(t:^te
 @test
 branches_source_elseifs_preserve_lazy_conditions_and_typed_statement_trees :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
-    root:=test_root("branches-source")
+    root:=test_root(t,"branches-source")
     source:="package branch_source\nprobe :: proc(value:i32)->bool { return value>0 }\nreport :: proc(value:i32) {}\nmain :: proc() {\n if probe(1) { report(1) } else if ready:=probe(2); ready { report(2) } else if probe(3) { report(3) } else { report(4) }\n}\n"
     path:=e.join_path(root,"main.odin"); testing.expect(t,os.write_entire_file(path,source)==nil); config:=e.Config{target="windows_amd64"}; catalog:=e.build_catalog(root,&config)
     entry:=dataflow_fixture_entry(&catalog,"main"); testing.expect(t,entry!=nil); if entry==nil { return }; g:=e.body_projection(entry,&catalog)

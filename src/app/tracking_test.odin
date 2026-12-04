@@ -38,7 +38,7 @@ tracking_test_warning :: proc(a:^Editor,procedure:string)->int {
 tracking_real_snapshot_preserves_findings_and_opens_graph :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    dir:=report_test_workspace(); a:=report_test_open(TRACKING_FIXTURE,dir); defer report_test_close(a)
+    dir:=report_test_workspace(t); a:=report_test_open(TRACKING_FIXTURE,dir); defer report_test_close(a)
     mem.dynamic_arena_init(&a.session_arena); defer mem.dynamic_arena_destroy(&a.session_arena)
     input,run_id:string
     when #config(ODVISER_TRACKING_SAMPLE,"")!="" {
@@ -145,7 +145,7 @@ tracking_real_snapshot_preserves_findings_and_opens_graph :: proc(t:^testing.T) 
 tracking_import_keeps_unmatched_and_ambiguous_records :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    dir:=report_test_workspace(); a:=report_test_open(TRACKING_FIXTURE,dir); defer report_test_close(a)
+    dir:=report_test_workspace(t); a:=report_test_open(TRACKING_FIXTURE,dir); defer report_test_close(a)
     snapshot:=sample.observe("locations",false)
     clean:=snapshot.records[0]; for r in snapshot.records { if r.procedure=="retained" { clean=r; break } }
     sites:=[dynamic]e.Source_Location{}
@@ -192,7 +192,7 @@ tracking_import_keeps_unmatched_and_ambiguous_records :: proc(t:^testing.T) {
 tracking_reimport_checks_compiled_revision_and_empty_snapshots :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    base:=report_test_workspace(); src:=e.join_path(base,"source")
+    base:=report_test_workspace(t); src:=e.join_path(base,"source")
     testing.expect(t,os.make_directory_all(src)==nil)
     snapshot:=sample.observe("revisions",false)
     file:=e.join_path(src,"workload.odin"); work:=report_test_text(t,e.join_path(TRACKING_FIXTURE,"workload.odin"))
@@ -229,7 +229,7 @@ tracking_reimport_checks_compiled_revision_and_empty_snapshots :: proc(t:^testin
 tracking_site_cannot_identify_a_caller :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    dir:=report_test_workspace(); a:=report_test_open("tests/fixtures/memory_call_fates",dir); defer report_test_close(a)
+    dir:=report_test_workspace(t); a:=report_test_open("tests/fixtures/memory_call_fates",dir); defer report_test_close(a)
     v:=&a.cleanup_review
     site:e.Cleanup_Site
     for alloc in v.index.allocations { if a.catalog.entries[alloc.site.entry].name=="remember" { site=alloc.site; break } }
