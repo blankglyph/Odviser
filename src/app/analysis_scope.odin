@@ -7,6 +7,7 @@ import "core:path/filepath"
 import e "../engine"
 
 editor_source_exclusion :: proc(a:^Editor,path:string,directory:=false) -> e.Exclusion_Reason {
+    context.allocator=context.temp_allocator
     if c:=a.catalog; c!=nil { return e.source_exclusion(c.analysis_settings.exclusions,c.root,path,directory,c.test_scope) }
     if job:=a.index_job; job!=nil { return e.source_exclusion(job.config.exclusions,e.canonical_path(job.root),path,directory) }
     return .None

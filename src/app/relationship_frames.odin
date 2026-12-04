@@ -130,6 +130,7 @@ set_relationship_file_grouping :: proc(a:^Editor, grouped:bool) {
     cancel_canvas_gesture(a)
     store_view(a)
     a.group_by_file=grouped
+    a.persistence.workspace_dirty=true
     if grouped { apply_file_frame_positions(a) }
     else {
         a.relationship_files.active=false

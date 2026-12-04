@@ -11,6 +11,8 @@ import e "../engine"
 import trace "../tracking"
 
 Tracking_View :: struct {
+    revision:[32]u8,
+    conflict:bool,
     panel,loaded,waiting_for_syntax:bool,
     input:Text_Buffer,
     overlay:^Tracking_Overlay,
@@ -201,20 +203,46 @@ tracking_import :: proc(a:^Editor,path:string,save:=true)->bool {
     info,stat_err:=os.fstat(file,context.allocator)
     if stat_err!=nil || info.type!=.Regular || info.size>32*1024*1024 { a.status="Choose a regular tracking JSON file up to 32 MiB."; return false }
     data,read_err:=os.read_entire_file(file,context.allocator)
+    if read_err!=nil { set_status(a,"Cannot read tracking snapshot: %v",read_err); return false }
+    state:=&a.cleanup_review.tracking
+    digest:=e.exploration_digest(data)
+    // A readable but invalid saved snapshot can be explicitly replaced under
+    // the alpha policy. Never adopt the revision of a rejected import source.
+    if !save { state.revision=digest }
     body:=strings.trim_prefix(string(data),"\uFEFF")
-    if read_err!=nil || json.unmarshal_string(body,&o.snapshot,.JSON)!=nil { a.status="Could not read tracking snapshot JSON."; return false }
+    if json.unmarshal_string(body,&o.snapshot,.JSON)!=nil { a.status="Could not read tracking snapshot JSON."; return false }
     if err:=tracking_validate(&o.snapshot); err!="" { a.status=err; return false }
     tracking_overlay(a,o)
     if save {
         dest,path_err:=tracking_path(a); if path_err!="" { set_status(a,"%s",path_err); return false }
-        if !e.same_path(dest,path) { if err:=e.write_metadata_file(dest,data); err!="" { set_status(a,"%s",err); return false } }
+        if !e.same_path(dest,path) {
+            if err:=e.write_project_document(dest,data,&state.revision); err!="" {
+                state.conflict=true
+                set_status(a,"Tracking import failed. %s",err)
+                return false
+            }
+        }
     }
-    state:=&a.cleanup_review.tracking
+    state.revision=digest
+    state.conflict=false
     tracking_discard(state.overlay)
     state.overlay=o; installed=true; state.loaded=true; state.selected= -1; state.page=0; state.record_page=0
     if save { set_status(a,"Tracking run %s: %d of %d observations matched a static site.",o.snapshot.run,o.matched,len(o.snapshot.records)) }
     return true
 }
+// Reload is explicit. Keep the previous observations and the chosen import
+// path available if the replacement cannot be read or decoded.
+tracking_reload :: proc(a:^Editor) {
+    path,err:=tracking_path(a)
+    if err!="" { set_status(a,"%s",err); return }
+    state:=&a.cleanup_review.tracking
+    if _,io_err:=os.lstat(path,context.temp_allocator); io_err==.Not_Exist {
+        tracking_discard(state.overlay)
+        state.overlay=nil; state.revision={}; state.conflict=false; state.loaded=true
+        a.status="Saved observations were removed. Import again to create a new snapshot."
+    } else if tracking_import(a,path,false) { a.status="Reloaded saved observations. Import again to replace them." }
+}
+
 tracking_restore :: proc(a:^Editor) {
     state:=&a.cleanup_review.tracking
     if a.root=="" { return }

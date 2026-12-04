@@ -32,6 +32,7 @@ set_relationship_filters :: proc(a:^Editor,filters:e.Relationship_Filter) {
     selected_key:=""
     if node:=e.node_by_id(g,a.selected); node!=nil { selected_key=node.callee }
     a.relationship_filters=filters
+    a.persistence.workspace_dirty=true
     reload_relationship_view(a)
     if selected_key!="" {
         for node in a.view.nodes {

@@ -9,6 +9,7 @@ import gfx "../desktop"
 // different permissions. A cache error must never mark the document saved.
 Project_Persistence :: struct {
     revision:e.Exploration_Revision,
+    workspace_revisions:[2][32]u8, // authored and exploration workspaces are separate files
     session_only,document_failed,workspace_failed,workspace_dirty:bool,
     view_snapshot_pending,workspace_reset:bool,
     index_failed,memory_failed,scope_unreadable,workspace_unreadable:bool,

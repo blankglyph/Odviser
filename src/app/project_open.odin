@@ -82,17 +82,34 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
         err=strings.clone(err,session)
     }
     if err!="" { a.status=err; return false }
-    if same_path(root,a.root) && exploring==a.explore_only && !(a.protected_project && !protected) &&
+    reopening:=same_path(root,a.root) && exploring==a.explore_only
+    if reopening && !(a.protected_project && !protected) &&
+       !a.persistence.workspace_failed && !a.persistence.workspace_unreadable &&
        (!a.persistence.revision.loaded || revision==a.persistence.revision) {
         a.popup=.None; return true
     }
+    before:=a.persistence.revision
     if !allow_editor_leave(a,confirm) { return false }
+    // A workspace conflict can cause a same-folder reopen. Saving the
+    // document on leave may have superseded the staged copy above.
+    if reopening && before!=a.persistence.revision {
+        p=a.project; revision=a.persistence.revision
+    }
 
     if !install_project(a,p) { a.status="Cannot prepare the project document"; return false }
+    // Both the requested path and recent menu can borrow the outgoing session.
+    // Keep just those strings through teardown. The incoming document already
+    // owns its data independently of the session and the staging arena.
+    incoming:=strings.clone(root,mem.dynamic_arena_allocator(staging))
+    recent:=a.recent_projects
+    for &item in recent { item.root=strings.clone(item.root,mem.dynamic_arena_allocator(staging)) }
     release_editor_workspace(a)
     ui.reset_workspace(&a.ui)
+    mem.dynamic_arena_free_all(&a.session_arena)
+    a.recent_projects={}
+    cache_recent_projects(a,recent)
     initialize_editor_workspace(a)
-    a.root=strings.clone(root); a.explore_only=exploring; a.protected_project=protected
+    a.root=strings.clone(incoming); a.explore_only=exploring; a.protected_project=protected
     a.persistence.revision=revision
     apply_project_defaults(a)
     refresh_index(a)

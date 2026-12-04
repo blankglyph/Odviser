@@ -294,7 +294,7 @@ graph_header :: proc(a:^Editor) {
             } else {
                 label :: "Definition links"
                 ui.layout_row(ctx,{24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label),82},24)
-                _=ui.checkbox(ctx,label,&a.definition_links_enabled)
+                if .CHANGE in ui.checkbox(ctx,label,&a.definition_links_enabled) { a.persistence.workspace_dirty=true }
                 if source_memory_available(a) { memory_toggle(a) }
             }
             ui.end_window(ctx)
@@ -334,7 +334,7 @@ graph_header :: proc(a:^Editor) {
             if button(ctx,"Fit all") { frame_graph(a,false) }
             if button(ctx,"Fit node") { frame_graph(a,true) }
             depth:=ui.integer_stepper(ctx,"Depth",a.relation_depth,1,e.MAX_RELATION_DEPTH)
-            if depth!=a.relation_depth { a.relation_depth=depth; reload_relationship_view(a) }
+            if depth!=a.relation_depth { a.persistence.workspace_dirty=true; a.relation_depth=depth; reload_relationship_view(a) }
             ui.end_window(ctx); return
         }
         if import_root_view(a) {
@@ -416,20 +416,25 @@ catalog_panel :: proc(a:^Editor,h:f32) {
         if button(ctx,"New directory") { explorer_create_under_selection(a,.Directory) }
     }
     row(ctx,24)
+    was_open:=a.catalog_filters_open
     if ui.disclosure(ctx,"Filters",&a.catalog_filters_open) {
+        kinds:=a.hidden_catalog_kinds
         catalog_kind_checkboxes(a)
+        if kinds!=a.hidden_catalog_kinds { a.persistence.workspace_dirty=true }
         columns(ctx,2,18); ui.caption(ctx,"Package filter"); ui.caption(ctx,"Tag filter")
         columns(ctx,2,24)
-        _=ui.textbox(ctx,a.filter_package.bytes[:],&a.filter_package.length)
-        _=ui.textbox(ctx,a.filter_tag.bytes[:],&a.filter_tag.length)
+        if .CHANGE in ui.textbox(ctx,a.filter_package.bytes[:],&a.filter_package.length) { a.persistence.workspace_dirty=true }
+        if .CHANGE in ui.textbox(ctx,a.filter_tag.bytes[:],&a.filter_tag.length) { a.persistence.workspace_dirty=true }
         columns(ctx,2,24); changed:=.CHANGE in ui.checkbox(ctx,"Dependencies",&a.include_dependencies); changed = (.CHANGE in ui.checkbox(ctx,"Test files",&a.include_tests)) || changed
-        columns(ctx,2,24); _=ui.checkbox(ctx,"Favorites",&a.favorite_only); changed = (.CHANGE in ui.checkbox(ctx,"Inactive",&a.show_inactive)) || changed
-        if changed { a.catalog_reset_scroll=true; if a.view_mode==.Relationships { reload_relationship_view(a) } }
+        columns(ctx,2,24); if .CHANGE in ui.checkbox(ctx,"Favorites",&a.favorite_only) { a.persistence.workspace_dirty=true }
+        changed = (.CHANGE in ui.checkbox(ctx,"Inactive",&a.show_inactive)) || changed
+        if changed { a.persistence.workspace_dirty=true; a.catalog_reset_scroll=true; if a.view_mode==.Relationships { reload_relationship_view(a) } }
         if a.catalog!=nil && !a.protected_project {
             row(ctx,24); excluded:=a.catalog.analysis_settings.exclusions.tests
             if .CHANGE in ui.checkbox(ctx,"Exclude test files from analysis",&excluded) { set_analysis_exclusion(a,"",excluded); return }
         }
     }
+    if was_open!=a.catalog_filters_open { a.persistence.workspace_dirty=true }
     if len(a.project.graphs)>0 && !a.explore_only && a.view_mode==.VisualCode {
         row(ctx,22); ui.heading(ctx,"Authored procedures")
         for g in a.project.graphs {
@@ -608,8 +613,8 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
         a.edit_annotation_key=strings.clone(entry.key); a.inspect_id=e.Id(0xffffffffffffffff)
     }
     row(ctx); if .CHANGE in ui.checkbox(ctx,"Favorite",&annotation.favorite) { a.dirty=true }
-    if field(ctx,"Tags",&a.edit_tags) { annotation.tags=own_text(&a.edit_tags); a.dirty=true }
-    if field(ctx,"Notes",&a.edit_notes) { annotation.notes=own_text(&a.edit_notes); a.dirty=true }
+    if field(ctx,"Tags",&a.edit_tags) { edit_annotation_text(a,&annotation.tags,&a.edit_tags) }
+    if field(ctx,"Notes",&a.edit_notes) { edit_annotation_text(a,&annotation.notes,&a.edit_notes) }
     row(ctx)
     if button(ctx,"Save annotation") { a.status=save_editor(a,include_workspace=false); if a.status=="" { a.status="Annotation saved to the local workspace" } }
 }

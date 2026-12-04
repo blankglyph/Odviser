@@ -56,8 +56,7 @@ Mode_View :: struct {
 Editor :: struct {
     using workspace:Editor_Workspace,
     project:e.Project,
-    // session_arena holds editor state that lives as long as the process
-    // (paths, keys, labels). The project document has its own arena below.
+    // Session paths, keys and labels expire when switching projects.
     session_arena,view_arena,generated_arena:mem.Dynamic_Arena,
     // One arena per project generation; see install_project_data.
     document_arena:^mem.Dynamic_Arena,
@@ -225,7 +224,22 @@ checkpoint :: proc(a:^Editor) {
     old:=context.allocator; context.allocator=runtime.default_context().allocator; e.checkpoint(&a.history,&a.project); context.allocator=old; a.dirty=true
     // Callers keep pointers into the project across this call, so compaction
     // waits for the start of the next frame.
+    count_document_edit(a)
+}
+
+count_document_edit :: proc(a:^Editor) {
     a.document_edits+=1; if a.document_edits>=DOCUMENT_COMPACT_EDITS { a.document_compact_due=true }
+}
+
+document_allocator :: proc(a:^Editor) -> mem.Allocator {
+    if a.document_arena!=nil { return mem.dynamic_arena_allocator(a.document_arena) }
+    return context.allocator
+}
+
+edit_annotation_text :: proc(a:^Editor,field:^string,input:^Text_Buffer) {
+    field^=strings.clone(text_get(input),document_allocator(a))
+    a.dirty=true
+    count_document_edit(a)
 }
 
 // The project document owns one arena per generation. Loading, undo/redo and
@@ -286,6 +300,7 @@ editor_history_step :: proc(a:^Editor,redo:bool) -> bool {
 clear_editor_history :: proc(a:^Editor) { old:=context.allocator; context.allocator=runtime.default_context().allocator; e.clear_history(&a.history); context.allocator=old }
 store_view :: proc(a:^Editor) {
     if a.view_mode==.Source || !a.viewing || a.view_key=="" { return }
+    context.allocator=document_allocator(a)
     e.store_layout(&a.project,projected_layout_key(a),&a.view)
     // Navigation snapshots are automatic. Actual edits mark the document
     // dirty at the point of change, even before leaving the active view.
@@ -436,11 +451,18 @@ open_body :: proc(a:^Editor,entry:^e.Catalog_Entry,keep_navigation:=false) {
     set_status(a,"%s body / Double-click a call to open it. Tab returns to the parent.",entry.name)
     tracking_restore(a)
 }
+retain_bookmark :: proc(previous,value:string,allocator:=context.allocator) -> string {
+    if previous==value { return previous }
+    return strings.clone(value,allocator)
+}
+
 open_relations :: proc(a:^Editor,kind:e.Relation_Kind,focus:="",keep_filters:=false) {
     if a.view_mode!=.Relationships { a.status="Switch to Relationships to inspect dependencies."; return }
-    if a.catalog==nil { return }; store_view(a); a.relation_kind=kind; a.relation_focus=strings.clone(focus); a.relation_overview=false; a.source_location={}
+    if a.catalog==nil { return }; store_view(a); a.relation_kind=kind; a.relation_focus=retain_bookmark(a.relation_focus,focus); a.relation_overview=false; a.source_location={}
     if !keep_filters { a.relationship_filters=nil }
-    a.view_key=fmt.aprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",kind,focus,a.include_dependencies,a.include_tests,a.show_inactive,a.relation_depth,active_relationship_filters(a)); clear(&a.navigation); mem.dynamic_arena_free_all(&a.view_arena); old:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
+    key:=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",kind,focus,a.include_dependencies,a.include_tests,a.show_inactive,a.relation_depth,active_relationship_filters(a))
+    a.view_key=retain_bookmark(a.view_key,key)
+    clear(&a.navigation); mem.dynamic_arena_free_all(&a.view_arena); old:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
     a.view=e.relationship_projection(a.catalog,kind,focus,relationship_projection_options(a))
     a.view.name=fmt.aprintf("%v relationships",kind) if a.relationship_filters==nil else "Relationships"
     context.allocator=old; a.viewing=true; a.scope=a.view.root_scope; a.selected=0; a.inspect_id=0; clear(&a.selection); if !restore_projected_layout(a) { frame_relationship_view(a,focus) }
@@ -600,7 +622,9 @@ main :: proc() {
         fmt.eprintln("--profile-memory-navigation requires --explore SOURCE --profile-frames COUNT")
         os.exit(2)
     }
-    context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
+    // Startup arguments and disposable smoke paths can span several projects.
+    startup:mem.Dynamic_Arena; mem.dynamic_arena_init(&startup); defer mem.dynamic_arena_destroy(&startup)
+    context.allocator=mem.dynamic_arena_allocator(&startup)
     if a.exploration_smoke && (!explicit_project || !a.explore_only) {
         fmt.eprintln("--exploration-smoke requires --explore with a disposable source project"); os.exit(2)
     }
@@ -676,6 +700,7 @@ main :: proc() {
     // deferred below have stopped. A failed smoke exits earlier and keeps it.
     smoke_root:=strings.clone(a.root) if startup_uses_smoke_fixture(a) else ""
     defer if smoke_root!="" { _=os.remove_all(smoke_root) }
+    context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
     if err:=prepare_editor_project(a); err!="" {
         fmt.eprintln(err)
         if !startup_run_is_automated(a) { gfx.show_startup_error(fmt.tprintf("%s\n\n%s",a.root,err)) }

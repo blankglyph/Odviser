@@ -159,8 +159,13 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
         delete(v.evidence.confirmed); delete(v.evidence.possible)
         mem.dynamic_arena_destroy(&v.result_arena); mem.dynamic_arena_destroy(&v.index_arena)
     }
-    page:=v.page
-    v^={generation=v.generation+1,page=page}
+    // Rebuilding analysis must not erase workspace preferences. Retain only
+    // value fields, never rows, evidence, selections or worker-owned strings.
+    filters:[Overview_Section]Memory_List_Filter
+    for &list,section in v.lists { filters[section]=list.filter }
+    v^={generation=v.generation+1,page=v.page,overview_section=v.overview_section,
+        filter=v.filter,channel_filter=v.channel_filter,show_limits=v.show_limits,handoff_stage=v.handoff_stage}
+    for &list,section in v.lists { list.filter=filters[section] }
 }
 select_cleanup_reset :: proc(v:^Cleanup_Review_View,index:int,only: int = -1) {
     v.reset=index; v.finding= -1; v.only=only
