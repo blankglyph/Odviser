@@ -146,7 +146,7 @@ show_startup_error :: proc(message:string) {
 
 confirm_discard_changes :: proc(reason:string) -> bool {
     if state.window==nil { return false }
-    message:=strings.concatenate({"Odviser couldn't save your changes.\n\n",reason,"\n\nStay to retry Save, or discard the unsaved changes and continue."},context.temp_allocator)
+    message:=strings.concatenate({reason,"\n\nStay to keep editing, or discard the unsaved changes and continue."},context.temp_allocator)
     buttons:=[2]sdl.MessageBoxButtonData{
         {flags={.RETURNKEY_DEFAULT,.ESCAPEKEY_DEFAULT},buttonID=0,text="Stay"},
         {buttonID=1,text="Discard changes"},

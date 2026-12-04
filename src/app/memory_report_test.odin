@@ -23,7 +23,7 @@ memory_finding_review_controls :: proc(t:^testing.T) {
     path_test_click(t,a,path_test_details,"Reason for accepting this finding",true)
     ui.input_text(&a.ui,"Example draft reason")
     ui.begin(&a.ui); path_test_details(a); ui.end(&a.ui)
-    testing.expect_value(t,text_get(&review.reason),"Example draft reason")
+    testing.expect_value(t,text_get(&a.review_draft.reason),"Example draft reason")
 
     path_test_click(t,a,path_test_details,"Close review",true)
     testing.expect(t,!review.editor_open && source_link_smoke_text(a,"Review finding"))

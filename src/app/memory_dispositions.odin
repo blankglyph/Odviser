@@ -31,13 +31,11 @@ Memory_Reviews :: struct {
     // Digest of the exact bytes read, including reopened decisions. A missing
     // key means this editor observed no record for the finding.
     revisions:map[string]string,
-    conflict:string,
     tokens:map[int]Memory_Decl_Tokens, enclosing:map[int]int,
     anchors,keys:map[int]string,
     candidates:map[string][dynamic]int,
     scanned:map[string]bool,
     editing:int, // one-based warning index for the review draft
-    reason:Text_Buffer,
     scope:Memory_Report_Scope,
 }
 memory_digest :: proc(s:string)->string {
@@ -246,6 +244,7 @@ memory_reviews_load :: proc(a:^Editor) {
     if r.loaded || a.root=="" { return }
     context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
     r.loaded=true
+    defer restore_review_draft(a)
     dir,err:=memory_review_directory(a)
     if err!="" { r.load_error=strings.clone(err); return }
     if !os.exists(dir) { return }
@@ -288,7 +287,12 @@ reload_memory_review :: proc(a:^Editor,i:int)->bool {
     }
     remember_memory_review(r,key,saved,digest)
     refresh_review_rows(a)
-    r.conflict=""
+    if review_draft_matches(a,i) {
+        d:=&a.review_draft
+        d.revision=review_revision(digest); d.conflict=false
+        d.original={}
+        if saved.intentional { text_set(&d.original,saved.reason) }
+    }
     a.status="Loaded the latest review. Your draft was kept."
     if digest=="" { a.status="The review was deleted. Your draft was kept." }
     else if !saved.intentional { a.status="The finding was reopened. Your draft was kept." }
@@ -309,6 +313,19 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
     dir,err:=memory_review_directory(a); if err!="" { set_status(a,"%s",err); return false }
     anchor:=memory_review_anchor(a,i); memory_review_scan(a,anchor); key:=memory_review_key(a,i)
     w:=v.overview.warnings[i]; decl:=&a.catalog.entries[w.site.entry]
+    d:=&a.review_draft
+    if review_draft_pending(a) {
+        if !review_draft_matches(a,i) {
+            a.status="The pending draft does not match this finding. Copy or discard it in Review and export."
+            return false
+        }
+        if d.conflict || d.revision!=review_revision(r.revisions[key]) {
+            d.conflict=true
+            a.status="Review changed on disk. Reload the latest review before retrying. Your draft was kept."
+            return false
+        }
+        if !intentional { a.status="Submit or discard your edited reason before reopening the finding."; return false }
+    }
     if !intentional {
         if _,accepted:=memory_disposition(a,i); !accepted { a.status="No current intentional finding to reopen."; return false }
     }
@@ -335,7 +352,11 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
             a.status="The saved review belongs to a different finding."; return false
         }
         if digest!=r.revisions[key] {
-            r.conflict=key
+            if !review_draft_pending(a) {
+                _=begin_review_draft(a,i)
+                if intentional { text_set(&d.reason,reason) }
+            }
+            d.conflict=true
             a.status="Review changed on disk. Reload the latest review before retrying. Your draft was kept."
             return false
         }
@@ -346,8 +367,7 @@ memory_save_disposition :: proc(a:^Editor,i:int,reason:string,intentional:bool)-
     context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
     remember_memory_review(r,key,record,memory_digest(string(data)))
     refresh_review_rows(a)
-    r.conflict=""
-    r.editing=0; r.reason={}; r.editor_open=false; r.loaded=true
+    discard_review_draft(a)
     a.status="Saved intentional finding." if intentional else "Reopened finding."
     return true
 }
@@ -361,29 +381,32 @@ memory_review_editor :: proc(a:^Editor) {
     rect:=ui.layout_next(ctx)
     id:=ui.get_id(ctx,"Review finding")
     if ui.button_pressed(ctx,id,rect) {
-        open=!open
-        r.editor_open=open
-        if open && r.editing!=i+1 {
-            r.editing=i+1; r.reason={}
-            if accepted { text_set(&r.reason,record.reason) }
-            memory_review_scan(a,memory_review_anchor(a,i))
-        }
+        if open { r.editor_open=false; open=false }
+        else { open=begin_review_draft(a,i) }
     }
     ui.draw_control_frame(ctx,id,rect,.BUTTON)
     ui.draw_control_text(ctx,"Close review" if open else "Review finding",rect,.TEXT,{.ALIGN_CENTER})
     if !open { return }
-    row(ctx); _=ui.textbox_raw(ctx,r.reason.bytes[:],&r.reason.length,ui.get_id(ctx,"Review reason"),ui.layout_next(ctx),"Reason for accepting this finding")
-    if r.conflict!="" && r.conflict==r.keys[i] {
+    d:=&a.review_draft
+    ui.push_id(ctx,r.keys[i]); defer ui.pop_id(ctx)
+    row(ctx); _=ui.textbox_raw(ctx,d.reason.bytes[:],&d.reason.length,ui.get_id(ctx,"Review reason"),ui.layout_next(ctx),"Reason for accepting this finding")
+    if d.conflict {
         row(ctx); ui.text(ctx,"Review changed on disk. Your draft is still here.")
         row(ctx); if button(ctx,"Reload latest review and keep draft") { _=reload_memory_review(a,i) }
-        return
+    } else {
+        count:=len(r.candidates[r.keys[i]])
+        row(ctx)
+        if button(ctx,fmt.tprintf("Mark %d equivalent findings intentional",count) if count>1 else "Mark intentional") {
+            _=memory_save_disposition(a,i,text_get(&d.reason),true)
+            return
+        }
+        if accepted && !review_draft_pending(a) {
+            row(ctx); if button(ctx,"Reopen finding") { _=memory_save_disposition(a,i,record.reason,false) }
+        }
     }
-    count:=len(r.candidates[r.keys[i]])
-    row(ctx)
-    if button(ctx,fmt.tprintf("Mark %d equivalent findings intentional",count) if count>1 else "Mark intentional") {
-        _=memory_save_disposition(a,i,text_get(&r.reason),true)
+    if review_draft_pending(a) {
+        row(ctx); if button(ctx,"Discard draft") { discard_review_draft(a); a.status="Discarded the Memory review draft." }
     }
-    if accepted { row(ctx); if button(ctx,"Reopen finding") { _=memory_save_disposition(a,i,record.reason,false) } }
 }
 memory_review_history :: proc(a:^Editor) {
     ctx:=&a.ui; v:=&a.cleanup_review; r:=&v.reviews

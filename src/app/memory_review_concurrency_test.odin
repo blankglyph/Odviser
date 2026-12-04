@@ -22,7 +22,7 @@ memory_review_stale_reason_and_reopen :: proc(t:^testing.T) {
     before,accepted:=memory_disposition(b,j)
     if !testing.expect(t,accepted && before.reason=="Original") { return }
     path_test_click(t,b,path_test_details,"Review finding",true)
-    draft:=&b.cleanup_review.reviews.reason
+    draft:=&b.review_draft.reason
     text_set(draft,"B's draft")
     testing.expect(t,memory_save_disposition(a,i,"A's revision",true))
     dir,_:=memory_review_directory(a); path:=e.join_path(dir,memory_review_name(before.fingerprint))
