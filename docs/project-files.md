@@ -15,7 +15,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Authored Odin package | `odviser_generated.odin`, or a selected `.odin` file | A whole generated file by default. A procedure created in an Explorer file goes into a marked section of that file. |
 | Generated source | Adjacent `.map.json` file | Which graph and node produced a given line. The compiler job receives a copy of the current mappings in memory. |
 | Authored project | `.odviser/build/program` (or `program.exe`) | The program compiled from this project. The Odviser editor executable itself lives in the repository's top-level `build` folder. |
-| Explored project | `.odviser/project.json` or `.odviser/layout.json` | Exploration metadata includes arrangements and notes. A sidecar preserves an authored project or a moved legacy primary. |
+| Explored project | `.odviser/project.json` or `.odviser/layout.json` | Exploration metadata includes arrangements and notes. A sidecar preserves an authored project or an older absolute-path primary. |
 | Explored project | `.odviser/catalog.json` | **Save** exports a [source catalog for inspection](#catalog-export). |
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
@@ -29,15 +29,20 @@ A folder picked in the editor or passed on the command line opens at the selecte
 
 Copy `.odviser/memory-reviews/` and `.odviser/tracking-snapshot.json` with the project to keep review reasons and the active run. Decisions apply only when the finding evidence, build target, defines, test mode and equivalent finding count still match. Changed findings remain in review history. Reopening a finding in one copy leaves the other copy unchanged.
 
-Odviser can read older review files in place. A new decision takes precedence over previous versions, including when you reopen a finding. Conflicting older decisions are flagged for review. Keep older `tracking-<hash>.json` files until you have [restored or imported the desired run](tracking-snapshot.md).
-
 Notes, tags, favorites, and saved graph positions follow project-local declarations when the folder moves. Odviser stores relative paths in declaration keys and in both ends of a saved call path. External declarations keep their own paths. These associations still depend on the file and declaration names, and some views also use source offsets.
 
-For older projects, save once at the original location before copying. Odviser can also rebase an older layout that explicitly records its previous source folder. Without that information, it preserves unmatched absolute keys instead of guessing which declarations they belong to.
+Local compiler paths, entry packages, working directories and exclusions travel with the project. External paths still refer to their original locations. A bare compiler command such as `odin` still uses the system search path.
 
 Save the workspace before copying the project, and include its `.odviser` folder. Version 2 of both workspace files stores project-local source bookmarks relative to the opened folder. Active tabs, unopened tabs, and saved navigation resolve those bookmarks against the new location. A missing local file stays unavailable even if the original project still exists.
 
-Version 1 workspaces have absolute filenames and no saved project root. Odviser can reuse paths inside the opened project and external source files present in its current index. Other old source paths are skipped. To make an older workspace portable, open and save it in its original location before copying it.
+## Upgrading during alpha
+
+Back up `.odviser` before upgrading. Cross-version migration is unsupported. Opening a project does not scan other locations for old files.
+
+- Current exploration documents use `exploration_source` set to `"."`. Odviser skips absolute owners and never merges notes or layouts across documents. It preserves an older primary and uses `layout.json` for new saves. Saving can replace an old absolute-owner layout. Unreadable, malformed, conflicting or unsupported project documents block replacement.
+- An invalid or outdated tab workspace starts with defaults. The next workspace save, including on close or project switch, replaces it. An access failure protects the unreadable file.
+- Only `v2-*.json` reviews and `tracking-snapshot.json` restore automatically. Older files remain in place. You can [import a supported tracking snapshot](tracking-snapshot.md) manually.
+- Incompatible binary caches rebuild as needed. Odviser leaves obsolete files outside its current cache paths alone.
 
 ## Resetting the caches
 

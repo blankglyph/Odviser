@@ -112,20 +112,24 @@ load_project_file :: proc(path:string) -> (p:Project,err:string) {
     return decode_project_file(path,data)
 }
 decode_project_file :: proc(path:string,data:[]u8,exploration:=false) -> (p:Project,err:string) {
-    flags:json.Unmarshal_Flags
-    if exploration { flags={.Disallow_Unknown_Fields,.Disallow_Integer_Wrap} }
-    if j:=json.unmarshal(data,&p,spec=.JSON if exploration else json.DEFAULT_SPECIFICATION,flags=flags); j!=nil {
+    if exploration {
+        // Current alpha documents may include two retired fields. Accept
+        // those names without allowing arbitrary fields in files we replace.
+        document:struct {
+            using _:Project,
+            exploration_source_version:int,
+            exploration_primary_hash:string,
+        }
+        if j:=json.unmarshal(data,&document,spec=.JSON,flags={.Disallow_Unknown_Fields,.Disallow_Integer_Wrap}); j!=nil {
+            return p,fmt.aprintf("Invalid project JSON: %v",j)
+        }
+        p=document
+    } else if j:=json.unmarshal(data,&p); j!=nil {
         return p,fmt.aprintf("Invalid project JSON: %v",j)
     }
     restore_literal_bytes(&p)
     if !normalize_project(&p) { return p,"Unsupported project version; source and project were left intact" }
     root:=absolute_path(filepath.dir(filepath.dir(path)))
-    // Normalize legacy absolute keys even at the original location (native
-    // separators or drive casing can differ from the catalog). Never read
-    // the old tree to resolve a moved document.
-    if os.is_absolute_path(p.exploration_source) {
-        project_identities(&p,p.exploration_source,true)
-    }
     project_identities(&p,root,false)
     return
 }

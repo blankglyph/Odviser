@@ -100,8 +100,6 @@ Workspace_Layout :: struct { left_width,right_width,bottom_height:f32, active_gr
 Project :: struct {
     version: int,
     exploration_source: string,
-    exploration_source_version: int `json:"exploration_source_version,omitempty"`, // Legacy ownership field, cleared on migration.
-    exploration_primary_hash: string `json:"exploration_primary_hash,omitempty"`, // Primary already recovered into this sidecar.
     next_id: Id,
     config: Config,
     graphs: [dynamic]Graph,

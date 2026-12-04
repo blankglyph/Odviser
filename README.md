@@ -191,7 +191,7 @@ Open the included control-flow examples with layouts and exports saved under `bu
 
 Every project, including bundled demos, stores browsing state and analysis caches in its own `.odviser` folder. **File → Save** or **Ctrl+S** saves the layout and source catalog. **Edit → Settings → Odviser metadata folder** shows the exact path.
 
-Odviser reads older exploration documents with absolute source paths from the opened project's `.odviser` folder. The next save uses portable paths. After a move or copy, Odviser keeps the old `project.json` intact and saves recovered exploration data in `layout.json`. Authored projects also use `layout.json` for exploration. If the files contain conflicting edits, Odviser reports the conflict and leaves both files intact.
+During alpha, back up `.odviser` before upgrading. Odviser supports moving and copying [current projects](docs/project-files.md#moving-or-copying-a-workspace) with their metadata. It skips older absolute-path exploration data and uses `layout.json` when the primary document belongs to an authored project or an older exploration. Conflicting current documents are left intact.
 
 If Odviser cannot write to `.odviser`, the status bar shows **Session only**. Source, Visual Code, Relationships and Memory still work. Odviser can use readable caches and keeps new analysis in memory. It never moves project data elsewhere. Restore write access and use **Save** to retry. If notes or layouts cannot be saved when switching projects or closing, choose **Stay** to keep editing or **Discard changes** to leave. A cache warning alone does not prevent saving or leaving.
 

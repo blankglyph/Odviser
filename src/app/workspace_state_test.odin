@@ -95,8 +95,17 @@ workspace_rejects_stale_source_paths :: proc(t:^testing.T) {
          selection={kind=.Container,container_kind=.File,path=old,entry_source={file=old}}},
         {mode=.Source,source_file="../project-original/main.odin",source_whole_file=true},
     }
-    legacy:=Workspace_State{version=1,tabs=tabs[:]}
-    data,err:=json.marshal(legacy)
+    for invalid in ([]string{`{"version":1,"tabs":[{}],"left_width":123}`,`{"version":999,"tabs":[{}]}`,"{"}) {
+        testing.expect_value(t,e.write_metadata_file(editor_workspace_path(a),transmute([]u8)invalid),"")
+        load_editor_workspace(a)
+        testing.expect(t,a.workspace_to_restore==nil && a.persistence.workspace_reset && !a.persistence.workspace_unreadable)
+        testing.expect(t,strings.contains(persistence_notice(a),"workspace"))
+    }
+    testing.expect_value(t,write_editor_workspace(a),"")
+    testing.expect(t,!a.persistence.workspace_reset)
+    load_editor_workspace(a)
+    testing.expect(t,a.workspace_to_restore!=nil && a.workspace_to_restore.version==WORKSPACE_STATE_VERSION)
+    data,err:=json.marshal(Workspace_State{version=WORKSPACE_STATE_VERSION,tabs=tabs[:]})
     if !testing.expect(t,err==nil && e.write_metadata_file(editor_workspace_path(a),data)=="") { return }
     load_editor_workspace(a)
     if !testing.expect(t,restore_editor_workspace(a)) { return }
@@ -112,7 +121,7 @@ workspace_rejects_stale_source_paths :: proc(t:^testing.T) {
     paths:=Workspace_Paths{root=root,catalog=&catalog}
     testing.expect_value(t,workspace_file(&paths,old),old)
     testing.expect_value(t,workspace_file(&paths,"./main.odin"),e.join_path(root,"main.odin"))
-    testing.expect_value(t,workspace_file(&paths,e.join_path(root,"legacy.odin")),e.join_path(root,"legacy.odin"))
+    testing.expect_value(t,workspace_file(&paths,e.join_path(root,"unindexed.odin")),"")
 }
 
 @test
@@ -345,7 +354,7 @@ window_placement_save_and_load :: proc(t:^testing.T) {
 }
 
 @test
-workspace_restores_legacy_definition_tab_icon :: proc(t:^testing.T) {
+workspace_restores_saved_definition_tab_icon :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
@@ -358,7 +367,7 @@ workspace_restores_legacy_definition_tab_icon :: proc(t:^testing.T) {
     source:=entry.source
     saved:=[2]Workspace_Tab_State{
         {title=entry.name,mode=.Source,source_file=source.file,source_whole_file=true,
-            source_target=source.line,source_location=source,outline_symbol=entry.name,
+            source_target=source.line,source_location=source,outline_symbol=entry.name,outline_symbol_kind=entry.kind,
             selection={kind=.Container,container_kind=.File,path=source.file}},
         {title="Memory overview",mode=.Source,map_kind=.MemoryOverview},
     }
@@ -366,7 +375,7 @@ workspace_restores_legacy_definition_tab_icon :: proc(t:^testing.T) {
     a.workspace_to_restore=&state
     if !testing.expect(t,restore_editor_workspace(a)) { return }
     actual,is_declaration:=a.tabs.items[0].symbol.(e.Catalog_Kind)
-    testing.expect(t,is_declaration && actual==.Procedure,"The legacy procedure icon appears before opening its tab")
+    testing.expect(t,is_declaration && actual==.Procedure,"The saved procedure icon appears before opening its tab")
     switch_editor_tab(a,0)
     title,symbol:=editor_tab_caption(a)
     active,active_is_declaration:=symbol.(e.Catalog_Kind)

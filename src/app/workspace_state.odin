@@ -157,7 +157,9 @@ write_editor_workspace :: proc(a:^Editor) -> string {
     data,err:=json.marshal(state,{pretty=true,use_enum_names=true})
     if err!=nil { return "Could not encode workspace state." }
     context.allocator=allocator
-    return e.write_metadata_file(path,data)
+    if failure:=e.write_metadata_file(path,data); failure!="" { return failure }
+    a.persistence.workspace_reset=false
+    return ""
 }
 
 load_editor_workspace :: proc(a:^Editor) {
@@ -166,10 +168,14 @@ load_editor_workspace :: proc(a:^Editor) {
     if a.protected_project || e.validate_plain_path(path)!="" { return }
     context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
     data,err:=os.read_entire_file(path,context.temp_allocator)
-    if err!=nil { a.persistence.workspace_unreadable=err==.Permission_Denied || os.exists(path); return }
+    if err!=nil { a.persistence.workspace_unreadable=err!=.Not_Exist; return }
     state:=new(Workspace_State)
-    if json.unmarshal(data,state)!=nil || len(state.tabs)==0 { return }
-    if state.version!=1 && state.version!=WORKSPACE_STATE_VERSION { return }
+    if json.unmarshal(data,state,spec=.JSON,flags={.Disallow_Integer_Wrap})!=nil ||
+       state.version!=WORKSPACE_STATE_VERSION || len(state.tabs)==0 {
+        a.persistence.workspace_reset=true
+        return
+    }
+    a.persistence.workspace_reset=false
     a.workspace_to_restore=state
     if state.left_width>0 && state.right_width>0 && state.bottom_height>0 {
         a.left_width=state.left_width; a.right_width=state.right_width; a.bottom_height=state.bottom_height
@@ -227,7 +233,7 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
         case .MemoryOverview: tab.map_kind=.MemoryOverview; tab.symbol=ui.Icon.MEMORY
         case:
             if saved.mode==.Source && saved.source_whole_file {
-                if kind,ok:=workspace_outline_icon(a,&saved).?; ok { tab.symbol=kind }
+                if kind,ok:=saved.outline_symbol_kind.?; ok && !saved.outline_file_caption && saved.outline_symbol!="" { tab.symbol=kind }
             } else if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
         }
         append(&a.tabs.items,tab)
@@ -259,25 +265,6 @@ parked_workspace_selection :: proc(a:^Editor,page:^Editor_Tab_Content) -> View_S
 workspace_tab_entry :: proc(a:^Editor,selection:View_Selection) -> ^e.Catalog_Entry {
     if entry:=view_selection_entry(a,selection); entry!=nil { return entry }
     if a.catalog!=nil && selection.entry_key!="" { return e.unique_active_catalog_entry(a.catalog,selection.entry_key) }
-    return nil
-}
-
-workspace_outline_icon :: proc(a:^Editor,saved:^Workspace_Tab_State) -> Maybe(e.Catalog_Kind) {
-    if saved.outline_file_caption || saved.outline_symbol=="" || saved.source_target<=0 { return nil }
-    if saved.outline_symbol_kind!=nil { return saved.outline_symbol_kind }
-
-    // An older workspace stores the symbol's name and line, even when the
-    // Explorer selection is just its file. Resolve that bookmark directly.
-    if a.catalog!=nil {
-        for entry in a.catalog.entries {
-            if entry.name==saved.outline_symbol && entry.source.line==saved.source_target &&
-               same_path(entry.source.file,saved.source_file) { return entry.kind }
-        }
-    }
-    // Older member bookmarks do not necessarily have their own catalog entry.
-    content:=source_content_for_file(saved.source_file)
-    symbols,_:=source_outline_symbols(content,context.temp_allocator)
-    if at:=source_outline_find(symbols[:],saved.outline_symbol,saved.source_target); at>=0 { return symbols[at].catalog_kind }
     return nil
 }
 

@@ -9,7 +9,7 @@ import "core:testing"
 import e "../engine"
 
 @test
-portable_identity_preserves_external_and_legacy_declarations :: proc(t:^testing.T) {
+portable_identity_preserves_external_and_local_declarations :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     base:=test_project_path(t)
@@ -46,15 +46,20 @@ portable_identity_preserves_external_and_legacy_declarations :: proc(t:^testing.
     append(&p.generated,e.Generated_Record{path=e.join_path(root,"odviser_generated.odin"),content_hash=42})
     node:=&e.graph_by_id(&p,id).nodes[0]
     node.source=local.source; node.callee=local.key
-    // The old writer stored live keys. Load and resave at the original root
-    // before copying to a different depth, with the dependency left in place.
-    if !testing.expect_value(t,e.write_metadata_file(e.project_path(root),e.snapshot(&p)),"") { return }
-    legacy,err:=e.load_project(root)
-    if !testing.expect_value(t,err,"") || !testing.expect_value(t,e.save_project(root,&legacy),"") { return }
+    p.config.compiler=e.join_path(root,"odin")
+    p.config.entry_package=e.join_path(root,"app")
+    p.config.working_directory=root
+    p.config.exclusions.paths=[]string{e.join_path(root,"ignored"),e.join_path(external,"ignored")}
+    if !testing.expect_value(t,e.save_project(root,&p),"") { return }
+    testing.expect(t,p.config.exclusions.paths[0]==e.join_path(root,"ignored") && p.config.working_directory==root)
     data,_:=os.read_entire_file(e.project_path(root),context.allocator)
     if !testing.expect_value(t,e.write_metadata_file(e.project_path(other),data),"") { return }
     loaded,load_err:=e.load_project(other)
     if !testing.expect_value(t,load_err,"") { return }
+    testing.expect(t,e.same_path(loaded.config.compiler,e.join_path(other,"odin")))
+    testing.expect(t,loaded.config.entry_package=="app" && loaded.config.working_directory==".")
+    testing.expect(t,e.same_path(loaded.config.exclusions.paths[0],e.join_path(other,"ignored")) &&
+                     loaded.config.exclusions.paths[1]==p.config.exclusions.paths[1])
     fresh:=e.build_catalog(other,&loaded.config)
     new_local:=e.catalog_entry(&fresh,e.cat(fresh.root,"::start"))
     ext:=e.catalog_entry(&fresh,dependency.key)
@@ -71,16 +76,6 @@ portable_identity_preserves_external_and_legacy_declarations :: proc(t:^testing.
         view:e.Graph
         testing.expectf(t,e.apply_layout(&loaded,key,&view) && view.pan==g.pan,"Missing %s",key)
     }
-    // An already copied legacy sidecar with an explicit old owner can be
-    // recovered even if nobody first saved the original in the new format.
-    p.exploration_source=root
-    sidecar:=e.join_path(e.metadata_dir(other),"layout.json")
-    if !testing.expect_value(t,e.write_metadata_file(sidecar,e.snapshot(&p)),"") { return }
-    migrated,message:=load_exploration_workspace(other)
-    if !testing.expect_value(t,message,"") { return }
-    testing.expect(t,e.annotation(&migrated,new_local.key).notes==e.cat("Local note containing ",local.key))
-    testing.expect(t,e.apply_layout(&migrated,call_key(ext,new_local),&g))
-    testing.expect(t,e.apply_layout(&migrated,call_key(new_local,ext),&g))
 }
 
 @test
