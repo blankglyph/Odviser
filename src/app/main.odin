@@ -92,7 +92,7 @@ Editor_Workspace :: struct {
     // Parsed files survive catalog refreshes within the same project.
     syntax_store:e.Syntax_Store,
     history:e.History,
-    save_catalog_pending:bool,
+    pending_catalog_root:string, // Explicit Save only. Follows replacement indexes in this workspace.
     workspace_to_restore:^Workspace_State,
     workspace_memory_to_restore:Maybe(Workspace_Memory_State),
     include_dependencies,include_tests:bool,
@@ -291,10 +291,18 @@ save_editor :: proc(a:^Editor,include_workspace:=true) -> string {
     if err=="" { a.dirty=false }; return err
 }
 save_editor_on_leave :: proc(a:^Editor) -> string {
-    if a.protected_project { return "" }
-    if a.dirty { return save_editor(a) }
-    if startup_run_is_automated(a) { return "" }
-    return save_editor_workspace(a)
+    err:string
+    if !a.protected_project {
+        if a.dirty { err=save_editor(a) }
+        else if !startup_run_is_automated(a) { err=save_editor_workspace(a) }
+    }
+    // No more UI frames are guaranteed. Finish an explicit export before
+    // the outgoing job is stopped, even if the last autosave failed.
+    if export_err:=service_pending_catalog_save(a,leaving=true); export_err!="" {
+        if err!="" { return fmt.aprintf("%s\n%s",err,export_err) }
+        return export_err
+    }
+    return err
 }
 open_graph :: proc(a:^Editor,id:e.Id,keep_navigation:=false) { store_view(a); forget_view_selection(a); a.explorer_selected_path=""; a.view_mode=.VisualCode; a.visual_code_selection_unavailable=false; if !keep_navigation { clear(&a.navigation) }; a.viewing=false; a.entry_key=""; a.body_entry_key=""; a.catalog_selected_index=-1; a.source_location={}; a.relation_overview=false; a.relation_focus=""; a.active_graph=id; g:=current_graph(a); if g!=nil { a.scope=g.root_scope }; a.selected=0; clear(&a.selection); a.inspect_id=0 }
 Source_Open_Destination :: enum { Preview, New_Tab }
@@ -416,16 +424,21 @@ open_relations :: proc(a:^Editor,kind:e.Relation_Kind,focus:="",keep_filters:=fa
     context.allocator=old; a.viewing=true; a.scope=a.view.root_scope; a.selected=0; a.inspect_id=0; clear(&a.selection); if !restore_projected_layout(a) { frame_relationship_view(a,focus) }
     set_status(a,"%v map: %d declarations / %d connections. Fit all shows the complete view; pan and zoom to inspect.",kind,len(a.view.nodes),len(a.view.links))
 }
+editor_index_config :: proc(a:^Editor) -> (e.Config,string) {
+    config:=a.project.config
+    scope,err:=read_analysis_scope(a.root,config.exclusions)
+    config.exclusions=scope
+    return config,err
+}
+
 start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     e.destroy_job(a.index_job); a.index_job=nil
     a.index_completion_until=0
     a.pending_index_edit={}
     a.cache_result_reported=false
     context.allocator=context.temp_allocator
-    config:=a.project.config
-    scope,err:=read_analysis_scope(a.root,config.exclusions)
+    config,err:=editor_index_config(a)
     if err!="" { set_status(a,"%s",err); return }
-    config.exclusions=scope
     a.index_job=e.start_job(.Index,a.root,config,cache_path=editor_index_cache_path(a),ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {

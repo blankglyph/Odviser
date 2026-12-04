@@ -6,7 +6,7 @@ import "core:time"
 
 read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job) -> (pkg:Catalog_Package_Files) {
     pkg.path=path
-    dir,err:=os.open(path); if err!=nil { return }; defer os.close(dir)
+    dir,err:=os.open(path); if err!=nil { pkg.read_failed=true; return }; defer os.close(dir)
     it:=os.read_directory_iterator_create(dir); defer os.read_directory_iterator_destroy(&it)
     for info in os.read_directory_iterator(&it) {
         if job!=nil && is_stopping(job) { return }
@@ -14,5 +14,7 @@ read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job) -
             catalog_directory_entry(&pkg,children,info.name,info.type==.Directory,info.size,time.time_to_unix_nano(info.modification_time))
         }
     }
+    _,read_err:=os.read_directory_iterator_error(&it)
+    pkg.read_failed=read_err!=nil
     return
 }

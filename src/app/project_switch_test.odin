@@ -69,7 +69,7 @@ when ODIN_TEST {
         service_index_job(a); ensure_editor_tab(a)
         a.process_job=switch_test_job(a,.Check,&process_retired)
         a.scan_job=switch_test_job(a,.Scan,&scan_retired)
-        a.process_reported=true; a.source_changes=3; a.syntax_retry=true; a.save_catalog_pending=true
+        a.process_reported=true; a.source_changes=3; a.syntax_retry=true; a.pending_catalog_root=a.root
         a.pending_index_edit.name="old"; a.source_links.catalog=a.catalog
         a.source_memory.catalog=a.catalog; a.source_memory.pending=17
         text_set(&a.query,"first-search")
@@ -78,7 +78,7 @@ when ODIN_TEST {
         if !testing.expect(t,open_project_directory(a,second),a.status) { return }
         testing.expect(t,index_retired && process_retired && scan_retired)
         testing.expect(t,a.catalog==nil && a.process_job==nil && a.scan_job==nil && !a.process_reported && a.source_changes==0)
-        testing.expect(t,!a.syntax_retry && !a.save_catalog_pending && a.pending_index_edit.name=="")
+        testing.expect(t,!a.syntax_retry && a.pending_catalog_root=="" && a.pending_index_edit.name=="")
         testing.expect(t,a.source_links.catalog==nil && a.source_memory.catalog==nil && a.source_memory.pending==0)
         testing.expect(t,a.cleanup_review.pending==nil && !a.cleanup_review.ready && a.cleanup_review.catalog==nil)
         await_reindexed_memory(t,a)

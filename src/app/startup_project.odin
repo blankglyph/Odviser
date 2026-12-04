@@ -9,6 +9,7 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import e "../engine"
 
@@ -248,6 +249,7 @@ when ODIN_TEST {
         first:=e.join_path(fixture,"project-a")
         second:=e.join_path(fixture,"project-b")
         for dir in ([]string{first,second}) { if !testing.expect(t,os.make_directory_all(dir)==nil) { return } }
+        testing.expect(t,os.write_entire_file(e.join_path(second,"first.odin"),"package fixture\nfirst :: 1\n")==nil)
 
         a:=new(Editor); a.local_root=local; a.settings_root=e.join_path(fixture,"settings"); a.root=first
         mem.dynamic_arena_init(&a.view_arena); defer mem.dynamic_arena_destroy(&a.view_arena)
@@ -259,31 +261,34 @@ when ODIN_TEST {
         if !testing.expect(t,open_project_directory(a,second) && same_path(a.root,second),a.status) { return }
         catalog_path:=e.join_path(e.metadata_dir(second),"catalog.json")
         e.annotation(&a.project,"main").notes="newer note"
-        a.catalog=&e.Catalog{root=second,file_count=11}
+        thread.join(a.index_job.worker)
+        a.catalog=&a.index_job.catalog
         main_menu_run(a,.Save)
-        if !testing.expect(t,!a.save_catalog_pending && a.status=="Workspace and source catalog saved",a.status) { return }
+        if !testing.expect(t,a.pending_catalog_root=="" && a.status=="Workspace and source catalog saved",a.status) { return }
         current,_:=os.read_entire_file(catalog_path,context.allocator); decoded:Exploration_Report
-        testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==11 && same_path(decoded.source_root,second))
+        testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==1 && same_path(decoded.source_root,second))
 
         {
             // Save during indexing keeps the existing catalog until the new one is ready.
             index_job:=a.index_job
             defer { a.index_job=index_job }
-            indexing:e.Job
+            indexing:=e.Job{root=second,kind=.Index}
             a.index_job=&indexing
             a.catalog=nil
             e.annotation(&a.project,"main").notes="note saved while indexing"
             main_menu_run(a,.Save)
-            if !testing.expect(t,a.save_catalog_pending && !a.dirty,a.status) { return }
+            if !testing.expect(t,a.pending_catalog_root==a.root && !a.dirty,a.status) { return }
             layout,layout_err:=e.load_project_file(e.exploration_project_path(second))
             testing.expect(t,layout_err=="" && e.annotation(&layout,"main").notes=="note saved while indexing")
             unchanged,_:=os.read_entire_file(catalog_path,context.allocator)
             testing.expect(t,string(unchanged)==string(current))
-            a.catalog=&e.Catalog{root=second,file_count=12}
+            testing.expect(t,os.write_entire_file(e.join_path(second,"second.odin"),"package fixture\nsecond :: 2\n")==nil)
+            indexing.catalog=e.build_catalog(second,&a.project.config)
+            indexing.preview_ready=true; a.catalog=&indexing.catalog
             service_pending_catalog_save(a)
-            testing.expect(t,!a.save_catalog_pending && a.status=="Workspace and source catalog saved")
+            testing.expect(t,a.pending_catalog_root=="" && a.status=="Workspace and source catalog saved")
             current,_=os.read_entire_file(catalog_path,context.allocator)
-            testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==12)
+            testing.expect(t,json.unmarshal(current,&decoded)==nil && decoded.file_count==2)
         }
         testing.expect(t,!os.exists(e.join_path(second,"catalog.json")) && !os.exists(e.metadata_dir(first)))
         if !testing.expect(t,open_project_directory(a,first) && open_project_directory(a,second)) { return }

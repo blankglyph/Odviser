@@ -69,6 +69,7 @@ Catalog :: struct {
     imported_directories:[dynamic]string, // includes source-visible imports that had no files yet
     // Set when the owning job asked indexing to stop; the catalog is incomplete.
     cancelled:bool,
+    unreadable_source:string, // First file or directory missing from this snapshot due to a read error.
     // Every indexed file with the size, time, and content hash it was indexed from,
     // so the editor can tell when source on disk no longer matches the catalog.
     sources:[dynamic]Catalog_Source,
@@ -340,7 +341,7 @@ locate_declaration_syntax :: proc(file:^ast.File,entries:[]Catalog_Entry,out:[]E
     return next==len(entries)
 }
 // One package directory of a parse wave. Files keep directory order.
-Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded:bool, files:[dynamic]Catalog_Parsed_File }
+Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded,read_failed:bool, files:[dynamic]Catalog_Parsed_File }
 // A file read for indexing. Files whose content hash matches an index cache record
 // are not parsed: record is set, and file is a placeholder holding path, package
 // name, and source text.
@@ -370,6 +371,9 @@ discover_catalog_packages :: proc(s:^Index_State) -> (wave:[dynamic]Catalog_Pack
             path:=dirs[i]; if s.seen[path] { continue }; s.seen[path]=true
             first_child:=len(dirs)
             pkg:=analysis_catalog_directory(s,path,&dirs)
+            // Only the explicit directory walk requires each directory to
+            // exist. Import resolution also probes optional package paths.
+            if pkg.read_failed && c.unreadable_source=="" { c.unreadable_source=path }
             // A bundled compiler ships its own standard library and examples.
             // Discover these on explicit request or import, just like an
             // installed toolchain, without hiding neighboring vendored code.
@@ -485,7 +489,10 @@ index_catalog_package :: proc(s:^Index_State,pkg:^Catalog_Package_Files) {
     test_directory:=source_test_directory(path,root)
     skipped_tag:=false
     for task in pkg.files {
-        if !task.read { continue }
+        if !task.read {
+            if s.catalog.unreadable_source=="" { s.catalog.unreadable_source=task.fullpath }
+            continue
+        }
         if task.test_tag {
             s.catalog.test_scope.tagged_files[canonical_path(task.fullpath)]=true
             if s.config.exclusions.tests {
@@ -787,10 +794,7 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
     if job!=nil { c.syntax_store=job.syntax_store }
     signature:=index_cache_signature(c.root,config)
     c.analysis_settings=resolved
-    c.analysis_configuration=signature
-    for setting in ([3]string{config.compiler,config.entry_package,config.working_directory}) {
-        c.analysis_configuration=index_order_append(c.analysis_configuration,setting)
-    }
+    c.analysis_configuration=analysis_signature(signature,config)
     s.record_queries=cache_path!="" && !inspect_only
     if cache_path!="" && !ignore_cache {
         index_stage(job,.Load_Cache)

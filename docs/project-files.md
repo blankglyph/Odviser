@@ -46,6 +46,10 @@ Close Odviser and delete only **`.odviser/cache/` inside the affected project**.
 - **Memory Overview** rebuilds during background preload or when requested if preload is off. It verifies the source and checks the snapshot against the catalog, build settings, and test mode. Missing or invalid snapshots trigger fresh analysis. The two test modes have separate files.
 - **Session data** such as parsed syntax trees, canvas lookups, and the Explorer tree stays in RAM. Switching projects retires the previous project's analysis jobs. The saved `catalog.json` is an export for inspection. Odviser does not use it to rebuild the index.
 
+In an explored project, **Save** writes notes, layouts and workspace state immediately. If indexing is still preparing the catalog, repeated saves share one pending export. Switching projects or closing Odviser waits for that export when necessary. Ordinary autosaves leave `catalog.json` alone.
+
+If indexing is cancelled, the index is incomplete, or the export fails, Odviser reports the error and leaves the previous export intact. A failure while switching keeps the outgoing project open. Correct the problem, refresh the index if needed, and choose **Save** to retry.
+
 Both disk caches save automatically, independently of **Save**. A failed cache write leaves the analysis usable in memory. The editor reports index write failures in the status line. Memory snapshot writes are best effort. Neither writer redirects data to a shared cache.
 
 ## App-wide settings

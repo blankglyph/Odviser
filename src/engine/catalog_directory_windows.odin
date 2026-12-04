@@ -8,7 +8,10 @@ read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job) -
     pkg.path=path
     data:win.WIN32_FIND_DATAW
     handle:=win.FindFirstFileW(win.utf8_to_wstring(join_path(path,"*")),&data)
-    if handle==win.INVALID_HANDLE_VALUE { return }
+    if handle==win.INVALID_HANDLE_VALUE {
+        pkg.read_failed=win.GetLastError()!=win.ERROR_FILE_NOT_FOUND
+        return
+    }
     defer win.FindClose(handle)
     for {
         if job!=nil && is_stopping(job) { return }
@@ -20,7 +23,10 @@ read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job) -
             size:=i64(data.nFileSizeHigh)<<32 | i64(data.nFileSizeLow)
             catalog_directory_entry(&pkg,children,name,attributes & win.FILE_ATTRIBUTE_DIRECTORY!=0,size,win.FILETIME_as_unix_nanoseconds(data.ftLastWriteTime))
         }
-        if !win.FindNextFileW(handle,&data) { break }
+        if !win.FindNextFileW(handle,&data) {
+            pkg.read_failed=win.GetLastError()!=win.ERROR_NO_MORE_FILES
+            break
+        }
     }
     return
 }
