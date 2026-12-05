@@ -304,7 +304,7 @@ clear_editor_history :: proc(a:^Editor) { old:=context.allocator; context.alloca
 store_view :: proc(a:^Editor) {
     if a.view_mode==.Source || !a.viewing || a.view_key=="" { return }
     context.allocator=document_allocator(a)
-    e.store_layout(&a.project,projected_layout_key(a),&a.view,&a.restored_layout)
+    e.store_layout(&a.project,projected_layout_key(a),&a.view,&a.restored_layout,relationships=relation_view(a))
     // Navigation snapshots are automatic. Actual edits mark the document
     // dirty at the point of change, even before leaving the active view.
     a.persistence.view_snapshot_pending=true

@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:mem"
 import "core:path/filepath"
 import "core:reflect"
+import "core:slice"
 import "core:strings"
 import e "../engine"
 import gfx "../desktop"
@@ -258,27 +259,38 @@ supersede_refresh :: proc(a:^Editor) {
     tab.workspace_tab=nil
 }
 
-// Switching to Source before publication still targets the suspended
-// selection. Keep the outgoing graph as a mode bookmark, just as a normal
-// switch would, without trying to read the previous catalog.
-refresh_switch_to_source :: proc(a:^Editor) -> bool {
-    if len(a.tabs.items)==0 { return false }
+// Switch suspended views by identity. Mode history uses session storage,
+// while the pending tab owns and releases its graph selection separately.
+refresh_switch_mode :: proc(a:^Editor,mode:View_Mode) -> bool {
+    if len(a.tabs.items)==0 || mode==.VisualCode { return false }
     tab:=a.tabs.items[a.tabs.active]
     if !tab.refreshing { return false }
     saved:=tab.workspace_tab
-    graph,ok:=saved.graph.?
-    if !ok { return false }
-    ids:=graph.selection
-    graph.selection=make([dynamic]e.Id,allocator=mem.dynamic_arena_allocator(&a.session_arena))
-    append(&graph.selection,..ids[:])
-    delete(ids)
-    saved.mode_views[int(saved.mode)]={valid=true,location=graph,selection=saved.selection,
-        navigation=saved.navigation,visual_code_selection_unavailable=saved.visual_code_unavailable}
-    saved.graph=nil; saved.navigation={}; saved.mode=.Source
-    saved.source_file=saved.selection.entry_source.file
-    saved.source_whole_file=saved.source_location.file!=""
-    if saved.source_whole_file { saved.source_file=saved.source_location.file }
-    a.view_mode=.Source; a.source_view_selection=saved.selection
+    if graph,ok:=saved.graph.?; ok {
+        ids:=graph.selection
+        graph.selection=slice.clone_to_dynamic(ids[:],mem.dynamic_arena_allocator(&a.session_arena))
+        delete(ids)
+        saved.mode_views[int(saved.mode)]={valid=true,location=graph,selection=saved.selection,
+            navigation=saved.navigation,visual_code_selection_unavailable=saved.visual_code_unavailable}
+        saved.graph=nil; saved.navigation={}
+    }
+    saved.mode=mode; a.view_mode=mode
+    if mode==.Source {
+        saved.source_file=saved.selection.entry_source.file
+        saved.source_whole_file=saved.source_location.file!=""
+        if saved.source_whole_file { saved.source_file=saved.source_location.file }
+        a.source_view_selection=saved.selection
+    } else {
+        state:=&saved.mode_views[int(mode)]
+        if state.valid && state.selection==saved.selection {
+            location:=state.location
+            location.selection=slice.clone_to_dynamic(location.selection[:],runtime.heap_allocator())
+            saved.graph=location
+            saved.navigation=slice.clone_to_dynamic(state.navigation[:],mem.dynamic_arena_allocator(&a.session_arena))
+            a.relation_kind=location.relation_kind
+            a.relation_overview=location.kind==.Overview
+        }
+    }
     clear_mode_interaction(a)
     return true
 }

@@ -134,7 +134,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
         open_body(a,entry,true)
     case .CallPath:
         a.view_mode=.Relationships
-        if !open_call_query(a,previous.call_query) { return false }
+        if !restore_call_query(a,previous.call_query) { return false }
         if previous.call_site.file!="" {
             for link,site in a.call_map.sites {
                 if a.catalog.relations[site.relation].source==previous.call_site { a.call_site=link; break }
@@ -143,6 +143,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
     case .Relations,.Overview:
         a.view_mode=.Relationships
         if a.catalog==nil { a.status="Wait for indexing before returning to the map."; return false }
+        if previous.relation_focus!="" && relationship_target(a.catalog,previous.relation_focus)==nil { return false }
         store_view(a)
         a.relation_kind=previous.relation_kind
         a.relation_focus=previous.relation_focus
@@ -166,9 +167,13 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
     if e.scope_by_id(g,a.scope)==nil && g.root_scope!=0 { a.scope=g.root_scope }
     a.selected=previous.selected
     clear(&a.selection)
-    // Relationship node IDs follow projection order. Changing visibility can
-    // assign the old ID to an entirely different declaration.
-    if relation_view(a) && previous.view_key!=a.view_key {
+    // Visibility or source edits can reassign a card ID even with the same key.
+    remap:=relation_view(a) && previous.view_key!=a.view_key
+    if relation_view(a) && previous.selected!=0 && previous.entry_key!="" {
+        node:=e.node_by_id(g,previous.selected)
+        remap=remap || node==nil || node.callee!=previous.entry_key
+    }
+    if remap {
         a.selected=0
         if previous.selected!=0 && previous.entry_key!="" {
             for node in g.nodes {

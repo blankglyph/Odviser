@@ -15,6 +15,21 @@ call_path_active :: proc(a:^Editor) -> bool {
     return relation_view(a) && strings.has_prefix(a.view_key,"relationships:path:")
 }
 
+// Edits above either endpoint can change its offset. Keep the new source
+// identity in session storage so the next refresh can retire this catalog.
+restore_call_query :: proc(a:^Editor,query:Call_Query) -> bool {
+    current:=query
+    for endpoint,i in ([2]^View_Selection{&current.origin,&current.target}) {
+        if i==1 && query.mode!=.Between { break }
+        entry:=relationship_target(a.catalog,endpoint.entry_key)
+        if !e.call_path_procedure(entry) { return false }
+        if entry.source!=endpoint.entry_source {
+            endpoint^=own_view_selection(a,declaration_view_selection(entry))
+        }
+    }
+    return open_call_query(a,current)
+}
+
 open_call_query :: proc(a:^Editor,query:Call_Query) -> bool {
     origin:=view_selection_entry(a,query.origin)
     target:=view_selection_entry(a,query.target)

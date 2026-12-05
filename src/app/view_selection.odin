@@ -119,7 +119,15 @@ view_selection_entry :: proc(a:^Editor,selection:View_Selection) -> ^e.Catalog_E
 }
 
 mode_view_matches_selection :: proc(a:^Editor,state:^Mode_View,selection:View_Selection,mode:View_Mode) -> bool {
-    if !state.valid || state.selection!=selection { return false }
+    if !state.valid { return false }
+    if state.selection!=selection {
+        // After reindexing, a dormant map may still have the old offset.
+        // Only follow a moved declaration when the key identifies one row.
+        if mode!=.Relationships || selection.kind!=.Declaration || state.selection.kind!=.Declaration ||
+           selection.entry_key!=state.selection.entry_key { return false }
+        target:=relationship_target(a.catalog,selection.entry_key)
+        if target==nil || target.source!=selection.entry_source { return false }
+    }
     if mode==.Relationships {
         if state.location.kind==.CallPath { return true }
         // A card can be selected on a project map or in another declaration's neighborhood.

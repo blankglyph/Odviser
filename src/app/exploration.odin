@@ -33,6 +33,33 @@ active_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
     return {e.relationship_category(a.relation_kind)}
 }
 
+// A suspended map still has live tab controls. Only the projection needs
+// the new catalog. Call paths have a separate toolbar without edge filters.
+relationship_controls_available :: proc(a:^Editor,grouping:=false) -> bool {
+    if a.view_mode!=.Relationships { return false }
+    if a.viewing { return grouping || !call_path_active(a) }
+    if len(a.tabs.items)==0 { return false }
+    tab:=a.tabs.items[a.tabs.active]
+    if !tab.refreshing { return false }
+    graph,ok:=tab.workspace_tab.graph.?
+    return grouping || !ok || graph.kind!=.CallPath
+}
+
+// Neighborhood projections merge declarations by key. A missing key would
+// synthesize an unresolved card, and a duplicate would pick the first row.
+// Allow a sole inactive declaration as well as a unique active target.
+relationship_target :: proc(c:^e.Catalog,key:string) -> ^e.Catalog_Entry {
+    if c==nil || key=="" { return nil }
+    if entry:=e.unique_active_catalog_entry(c,key); entry!=nil { return entry }
+    found:^e.Catalog_Entry
+    for &entry in c.entries {
+        if entry.key!=key { continue }
+        if found!=nil { return nil }
+        found=&entry
+    }
+    return found
+}
+
 relationship_projection_options :: proc(a:^Editor) -> e.Projection_Options {
     options:=projection_options(a)
     options.relationship_filters=active_relationship_filters(a)
@@ -40,12 +67,13 @@ relationship_projection_options :: proc(a:^Editor) -> e.Projection_Options {
 }
 
 set_relationship_filters :: proc(a:^Editor,filters:e.Relationship_Filter) {
+    if !relationship_controls_available(a) { return }
+    a.relationship_filters=filters
+    a.persistence.workspace_dirty=true
     g:=current_graph(a)
     if g==nil { return }
     selected_key:=""
     if node:=e.node_by_id(g,a.selected); node!=nil { selected_key=node.callee }
-    a.relationship_filters=filters
-    a.persistence.workspace_dirty=true
     reload_relationship_view(a)
     if selected_key!="" {
         for node in a.view.nodes {

@@ -267,7 +267,7 @@ switch_view_mode :: proc(a:^Editor,mode:View_Mode) {
         }
         return
     }
-    if mode==.Source && refresh_switch_to_source(a) { return }
+    if refresh_switch_mode(a,mode) { return }
     supersede_refresh(a)
     selection:=own_view_selection(a,current_view_selection(a))
     entry:=view_selection_entry(a,selection)

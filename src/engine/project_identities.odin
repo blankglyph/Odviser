@@ -33,7 +33,12 @@ project_identities :: proc(p:^Project,root:string,saving:bool) {
     // only within this root and direction, never across project switches.
     paths:=make(map[string]string,context.temp_allocator)
     for &item in p.annotations { item.key=declaration_identity(root,item.key,saving,&paths) }
-    for &layout in p.layouts { layout.key=layout_identity(root,layout.key,saving,&paths) }
+    for &layout in p.layouts {
+        layout.key=layout_identity(root,layout.key,saving,&paths)
+        if len(layout.relationship_keys)==0 { continue }
+        if saving { layout.relationship_keys=slice.clone_to_dynamic(layout.relationship_keys[:]) }
+        for &key in layout.relationship_keys { key=declaration_identity(root,key,saving,&paths) }
+    }
     for &decl in p.types { decl.package_dir=project_relative_name(root,decl.package_dir) }
     for &record in p.generated { record.path=project_relative_name(root,record.path) }
     for &g in p.graphs {

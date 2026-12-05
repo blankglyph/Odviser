@@ -95,7 +95,11 @@ Config :: struct {
 Annotation :: struct { key, tags, notes: string, favorite: bool }
 Generated_Record :: struct { path: string, content_hash: u64 }
 Node_Layout :: struct { id:Id, position:Vec2, collapsed:bool, stores_expanded:bool }
-View_Layout :: struct { key:string, pan:Vec2, zoom:f32, nodes:[dynamic]Node_Layout }
+View_Layout :: struct {
+    key:string, pan:Vec2, zoom:f32, nodes:[dynamic]Node_Layout,
+    // Parallel to nodes for relationship maps, whose IDs follow projection order.
+    relationship_keys:[dynamic]string `json:"relationship_keys,omitempty"`,
+}
 Workspace_Layout :: struct { left_width,right_width,bottom_height:f32, active_graph:Id }
 Project :: struct {
     version: int,
@@ -374,7 +378,7 @@ Layout_Baseline :: struct {
     nodes:[]struct { displayed,shared:Node_Layout },
 }
 
-store_layout :: proc(p:^Project,key:string,g:^Graph,restored:^Layout_Baseline=nil) {
+store_layout :: proc(p:^Project,key:string,g:^Graph,restored:^Layout_Baseline=nil,relationships:=false) {
     layout:^View_Layout
     for &existing in p.layouts { if existing.key==key { layout=&existing; break } }
     if layout==nil { append(&p.layouts,View_Layout{key=strings.clone(key),pan=g.pan,zoom=g.zoom}); layout=&p.layouts[len(p.layouts)-1] }
@@ -385,7 +389,9 @@ store_layout :: proc(p:^Project,key:string,g:^Graph,restored:^Layout_Baseline=ni
     // A recursive caller can display an older arrangement. Publish only the
     // fields edited since Back or the last save, preserving deeper edits.
     clear(&layout.nodes)
+    if relationships { resize(&layout.relationship_keys,len(g.nodes)) }
     for n,i in g.nodes {
+        if relationships && layout.relationship_keys[i]!=n.callee { layout.relationship_keys[i]=strings.clone(n.callee) }
         item:=Node_Layout{n.id,n.position,n.collapsed,n.stores_expanded}
         if restored!=nil && i<len(restored.nodes) && restored.nodes[i].displayed.id==n.id {
             base:=&restored.nodes[i]
@@ -400,6 +406,27 @@ store_layout :: proc(p:^Project,key:string,g:^Graph,restored:^Layout_Baseline=ni
 }
 apply_layout :: proc(p:^Project,key:string,g:^Graph) -> bool {
     for layout in p.layouts { if layout.key!=key { continue }; g.pan=layout.pan; g.zoom=clamp(layout.zoom,0.05,2.5)
+        if len(layout.relationship_keys)>0 {
+            if len(layout.relationship_keys)!=len(layout.nodes) { return true }
+            // Reuse positions only for the same card, even when the view
+            // key is unchanged and new neighbors have reused old IDs.
+            by_key:map[string]^Node
+            for item,i in layout.nodes {
+                name:=layout.relationship_keys[i]
+                n:^Node
+                if i<len(g.nodes) && g.nodes[i].id==item.id && g.nodes[i].callee==name {
+                    n=&g.nodes[i]
+                } else if name!="" {
+                    if by_key==nil {
+                        by_key=make(map[string]^Node,len(g.nodes),context.temp_allocator)
+                        for &node in g.nodes { by_key[node.callee]=nil if node.callee in by_key else &node }
+                    }
+                    n=by_key[name]
+                }
+                if n!=nil { n.position=item.position; n.collapsed=item.collapsed; n.stores_expanded=item.stores_expanded }
+            }
+            return true
+        }
         for item in layout.nodes { if n:=node_by_id(g,item.id); n!=nil { n.position=item.position; n.collapsed=item.collapsed; n.stores_expanded=item.stores_expanded } }; return true
     }; return false
 }
