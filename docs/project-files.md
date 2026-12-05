@@ -113,6 +113,8 @@ In an explored project, **Save** writes notes, layouts and workspace state immed
 
 Odviser prepares the report in a temporary file under `.odviser`. It compares the source inventory and content hashes in the background, checks the active project and settings again, and replaces `catalog.json` only after validation succeeds. Changed inputs trigger a refresh. On filesystems with incomplete change notifications the final comparison can briefly delay publication. If changes continue through three retries, Odviser reports a failure and keeps the previous report. Changes after the final check require another **Save**.
 
+**Deferred alpha hardening (persistence audit issue 7).** The audit reproduced an external process changing the temporary report after the worker finished. Odviser published the substituted bytes as `catalog.json` and reported success. Revisit this when changing staged publication, supporting shared or untrusted project directories, or preparing to leave alpha. Test both in-place edits and file replacement. On detection, preserve the previous export, report the failure and avoid deleting another process's file.
+
 If indexing is cancelled, the index is incomplete, or the export fails, Odviser reports the error and leaves the previous export intact. A failure while switching keeps the outgoing project open. Correct the problem, refresh the index if needed, and choose **Save** to retry.
 
 The report is a snapshot of the published index, including dependencies and inactive declarations regardless of Explorer filters. Odviser never reads it to select a source directory, restore a workspace, or populate a cache. Deleting it has no effect on those operations. The `--index` command prints a summary and leaves the report alone.
