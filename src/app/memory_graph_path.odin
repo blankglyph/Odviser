@@ -28,8 +28,16 @@ memory_restore_bookmark :: proc(a:^Editor,path:Memory_Graph_Path) {
     if !memory_path_current(a,path) { return }
     v:=&a.cleanup_review
     memory_switch_list(v,path.section)
-    list:=&v.lists[path.section]; list.filter=path.filter; list.scroll=path.scroll; list.restore_scroll=true; list.reveal=true
-    if path.group!="" { list.open[{path.filter.group,path.group}]=true }; v.group=path.group
+    // Return to the investigation's search and row without rolling back
+    // project preferences changed since the investigation was opened.
+    list:=&v.lists[path.section]
+    list.filter.bytes=path.filter.bytes; list.filter.length=path.filter.length
+    list.scroll=path.scroll; list.restore_scroll=true; list.reveal=true
+    v.group=""
+    if path.group!="" && path.filter.group==list.filter.group {
+        list.open[{path.filter.group,path.group}]=true
+        v.group=path.group
+    }
     v.type_field=path.type_field; v.type_write=path.type_write; v.type_section=path.type_section
     v.item=path.item; v.site=path.site; v.has_site=true
     v.subject=path.subject; v.site_reset= -1

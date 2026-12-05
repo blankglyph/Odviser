@@ -111,6 +111,9 @@ write_editor_workspace :: proc(a:^Editor) -> string {
         explorer_scroll=catalog_tree_container(a).scroll,
         graph_sidebar_open=a.graph_sidebar_open,graph_sidebar_width=a.graph_sidebar_width,
         left_width=a.left_width,right_width=a.right_width,bottom_height=a.bottom_height,
+        // Memory controls survive tab closure and analysis teardown. Only
+        // the tab list determines whether Overview reopens on startup.
+        memory=capture_workspace_memory(a),
     }
     for share,page in a.memory_details_share {
         if share>0 { state.memory_details[fmt.aprint(page)]=share }
@@ -119,7 +122,6 @@ write_editor_workspace :: proc(a:^Editor) -> string {
     active_bookmark:Nav_Location
     defer delete(active_bookmark.selection)
     for tab,i in a.tabs.items {
-        if tab.map_kind==.MemoryOverview { state.memory=capture_workspace_memory(a) }
         page:=&tab.content
         if i==a.tabs.active { page=&a.tab_content }
         if tab.workspace_tab!=nil {
