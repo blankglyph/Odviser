@@ -5,6 +5,25 @@ import "core:slice"
 import "core:testing"
 import e "../src/engine"
 
+// A search's visited set must keep (frame, fact) pairs distinct across
+// growth, negative window frames, and values too large to pack into one word.
+@test
+cleanup_state_set_keeps_frames_and_facts_distinct :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    set:e.Cleanup_State_Set
+    e.cleanup_state_set_init(&set,context.allocator)
+    defer e.cleanup_state_set_destroy(&set)
+    large:=int(max(u32))+16
+    pairs:=[][2]int{{0,16},{16,0x1_0000_0010},{-1,16},{16,-1+0x1_0000_0000},{large,16},{16,large},{min(int),17},{1<<40,1<<40}}
+    for p in pairs { testing.expectf(t,e.cleanup_state_insert(&set,p[0],p[1]),"first insert of %v",p) }
+    for p in pairs { testing.expectf(t,!e.cleanup_state_insert(&set,p[0],p[1]),"repeated insert of %v",p) }
+    // Enough states to grow the table several times; frames and facts overlap.
+    for frame in -3..<200 { for fact in 16..<300 { testing.expect(t,e.cleanup_state_insert(&set,frame,fact) || frame==0 && fact==16 || frame== -1 && fact==16) } }
+    for frame in -3..<200 { for fact in 16..<300 { testing.expect(t,!e.cleanup_state_insert(&set,frame,fact)) } }
+}
+
 @test
 cleanup_graph_preserves_parallel_edges_and_annotations_across_flushes :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena
@@ -143,4 +162,74 @@ record_copy_tracks_referents_and_keeps_explicit_scalar_field_accesses :: proc(t:
     overview:=e.memory_overview(&idx,&catalog)
     testing.expect_value(t,len(overview.allocations),1)
     if len(overview.allocations)==1 { testing.expect_value(t,overview.allocations[0].fate,e.Memory_Fate.Released) }
+}
+
+@test
+cleanup_open_context_subsumes_only_the_same_fact :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    idx:=e.Cleanup_Index{next=5100,forward={allocator=context.allocator},backward={allocator=context.allocator}}
+    // Enter the large join through many different frames. Only layer 1
+    // reaches the join outside a call. A map key still needs its own return.
+    for id in 10..<5010 {
+        e.cleanup_link(&idx,1,id,id)
+        e.cleanup_link(&idx,id,2)
+    }
+    e.cleanup_link(&idx,1,2)
+    e.cleanup_link(&idx,2,3,-7000)
+    e.cleanup_link(&idx,1,4,kind=.Contains_Key)
+    e.cleanup_link(&idx,4,2,6000)
+    e.cleanup_link(&idx,2,5,-6000)
+    search:=e.Cleanup_Search{index=&idx,first_state=make([]int,idx.next+1)}
+    reach:=e.cleanup_flow(&search,idx.forward,[]int{e.cleanup_fact(1,1)},work_limit=9700)
+    testing.expect(t,!search.limited)
+    testing.expect(t,.Unmatched in reach[e.cleanup_fact(3,1)])
+    testing.expect(t,!e.cleanup_reached_at(reach,3,3))
+    testing.expect(t,e.cleanup_reached_at(reach,5,3))
+}
+
+@test
+shared_store_origins_keep_independent_inputs_and_matched_calls :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    idx:=e.Cleanup_Index{next=12,forward={allocator=context.allocator},backward={allocator=context.allocator}}
+    idx.shared[3]=true
+    e.cleanup_link(&idx,1,3); e.cleanup_link(&idx,2,3)
+    e.cleanup_link(&idx,3,4,10); e.cleanup_link(&idx,5,4,11)
+    e.cleanup_link(&idx,4,6,-10); e.cleanup_link(&idx,4,7,-11)
+    e.cleanup_link(&idx,6,8,kind=.Contains_Key)
+    e.cleanup_link(&idx,9,8,kind=.Contains)
+    // Shared and store-local paths reach the same callee from different calls.
+    e.cleanup_link(&idx,10,3,-12); e.cleanup_link(&idx,10,8,-13)
+    append(&idx.stores,e.Cleanup_Access{value=8},e.Cleanup_Access{value=7})
+    owners:=[]e.Memory_Owner{{}}
+    append(&owners[0].stores,0,1)
+    roots:=[]int{1,2,5,9,10}
+    facts:map[int]int
+    for id in roots { facts[e.cleanup_fact(id,1)]=id }
+    q:=e.Cleanup_Origin_Query{facts=facts,allocator=context.allocator}
+    s:=e.Cleanup_Search{index=&idx,first_state=make([]int,idx.next+1)}
+    opts:=e.Cleanup_Flow_Options{backward=true,roles=e.memory_allocation_roles(&idx,roots),origins=&q}
+    common:=e.cleanup_common_origins(&s,opts,e.cleanup_fact(3,1),owners,0,context.allocator)
+    testing.expect(t,!e.cleanup_common_applies(&common,[]int{e.cleanup_fact(7,1)}))
+    testing.expect(t,!e.cleanup_common_applies(&common,[]int{e.cleanup_fact(8,2)}))
+    seeds:=[]int{e.cleanup_fact(8,1),e.cleanup_fact(8,2),e.cleanup_fact(8,3)}
+    testing.expect(t,e.cleanup_common_applies(&common,seeds))
+    _=e.cleanup_flow(&s,idx.backward,seeds,opts)
+    direct:=q.result
+    opts.covered=common.covered
+    _=e.cleanup_flow(&s,idx.backward,seeds,opts)
+    testing.expect(t,1 not_in q.result.frames && 9 in q.result.frames)
+    e.cleanup_merge_origins(&q.result,&common.origins)
+    testing.expect(t,5 not_in q.result.frames && 1 in q.result.frames && 2 in q.result.frames && 9 in q.result.frames)
+    testing.expect_value(t,len(q.result.frames),len(direct.frames))
+    for id in roots {
+        for call in 10..=13 {
+            a:=e.memory_frames_at_call(e.memory_frames(&direct,id),&direct,call)
+            b:=e.memory_frames_at_call(e.memory_frames(&q.result,id),&q.result,call)
+            testing.expect(t,slice.equal(a,b))
+        }
+    }
 }
