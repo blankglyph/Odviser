@@ -355,6 +355,7 @@ open_graph :: proc(a:^Editor,id:e.Id,keep_navigation:=false) { store_view(a); fo
 Source_Open_Destination :: enum { Preview, New_Tab }
 open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Open_Destination.Preview) {
     new_tab:=destination==.New_Tab
+    if !new_tab && a.catalog==nil { supersede_refresh(a) }
     started:=profile_navigation_work_start(a)
     defer profile_navigation_work_end(a,.Source_Open,started)
     buffer:=source_buffer_new()
@@ -512,7 +513,7 @@ refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker
     // is saving. Retire all readers before start_editor_index joins that job
     // and snapshots the latest settings, even if indexing is still underway.
-    invalidate_tab_catalogs(a)
+    invalidate_tab_catalogs(a,suspend_views=true)
     memory_forget(&a.memory_view)
     if a.viewing { store_view(a); a.viewing=false }
     a.mode_views={}; clear(&a.navigation)

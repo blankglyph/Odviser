@@ -131,6 +131,10 @@ service_index_job :: proc(a:^Editor) {
         } else { e.apply_catalog_syntax(a.catalog,&job.syntax) }
         // Links built while syntax was pending lacked definitions; rebuild them.
         a.source_links.ready=false
+        if len(a.tabs.items)>0 {
+            tab:=a.tabs.items[a.tabs.active]
+            if tab.workspace_tab!=nil { install_workspace_tab(a,tab) }
+        }
         if a.syntax_retry {
             initial,pane:=a.initial_navigation,a.source_tab
             a.syntax_retry=false; entry:^e.Catalog_Entry
@@ -156,6 +160,14 @@ service_index_job :: proc(a:^Editor) {
 // Shared by first publication, refresh and a parked startup tab's first use.
 // Install against the current live mode, which can change during discovery.
 install_index_view :: proc(a:^Editor,restored_edit:bool) {
+    if len(a.tabs.items)>0 {
+        tab:=a.tabs.items[a.tabs.active]
+        if restored_edit { drop_refresh_bookmark(tab) }
+        else if tab.workspace_tab!=nil && a.workspace_to_restore==nil {
+            install_workspace_tab(a,tab)
+            return
+        }
+    }
     initial:=a.initial_navigation
     pane:=a.source_tab
     if a.view_mode==.Relationships {

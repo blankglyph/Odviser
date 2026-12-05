@@ -169,6 +169,7 @@ visual_code_mode_matches_entry :: proc(state:^Mode_View,entry:^e.Catalog_Entry) 
 }
 
 begin_catalog_selection :: proc(a:^Editor,mode:View_Mode,entry:^e.Catalog_Entry,clear_nodes:bool) -> bool {
+    supersede_refresh(a)
     changed:=mode!=a.view_mode
     if changed { remember_mode_view(a); store_view(a); clear_mode_interaction(a); a.view_mode=mode }
     forget_view_selection(a)
@@ -266,6 +267,8 @@ switch_view_mode :: proc(a:^Editor,mode:View_Mode) {
         }
         return
     }
+    if mode==.Source && refresh_switch_to_source(a) { return }
+    supersede_refresh(a)
     selection:=own_view_selection(a,current_view_selection(a))
     entry:=view_selection_entry(a,selection)
     if mode==.Source {

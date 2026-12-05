@@ -103,6 +103,49 @@ workspace_can_start_navigation :: proc(tab:^Workspace_Tab_State) -> bool {
            len(tab.navigation)==0
 }
 
+// The active graph selection is independently allocated. Parked tabs
+// already own theirs. All other fields borrow the current tab and view.
+capture_workspace_tab :: proc(a:^Editor,i:int,active_bookmark:^Nav_Location) -> Workspace_Tab_State {
+    tab:=a.tabs.items[i]
+    page:=&tab.content
+    if i==a.tabs.active { page=&a.tab_content }
+    title:=tab.title
+    selection:View_Selection
+    scroll,outline:=tab.source_scroll,tab.outline_scroll
+    graph:Maybe(Nav_Location)
+    if i==a.tabs.active {
+        title,_=editor_tab_caption(a)
+        selection=current_view_selection(a)
+        scroll=ui.get_container(&a.ui,"Source view").scroll
+        outline=source_outline_container(a).scroll
+        if g:=current_graph(a); g!=nil {
+            active_bookmark^=capture_navigation(a,g,tab_bookmark=true)
+            graph=active_bookmark^
+        }
+    } else {
+        selection=parked_workspace_selection(a,page)
+        if tab.has_graph { graph=tab.location }
+    }
+    outline_symbol:=""
+    outline_kind:Maybe(e.Catalog_Kind)
+    if selected:=page.source_outline.selected; selected>0 && selected<=len(page.source_outline.symbols) {
+        symbol:=&page.source_outline.symbols[selected-1]
+        outline_symbol=symbol.name; outline_kind=symbol.catalog_kind
+    }
+    saved:=Workspace_Tab_State{
+        title=title,map_kind=tab.map_kind,
+        graph=graph,selection=selection,navigation=page.navigation,mode_views=page.mode_views,
+        visual_code_unavailable=page.visual_code_selection_unavailable,
+        source_file=page.source_view_content.file,source_whole_file=page.source_view_content.whole_file,
+        source_location=page.source_location,source_target=page.source_view_target_line,outline_symbol=outline_symbol,
+        outline_symbol_kind=outline_kind,outline_file_caption=page.source_outline.file_caption,
+        source_line=page.source_scroll,
+        source_scroll=scroll,outline_scroll=outline,
+    }
+    capture_workspace_controls(&saved,page)
+    return saved
+}
+
 write_editor_workspace :: proc(a:^Editor) -> string {
     arena:mem.Dynamic_Arena
     heap:=runtime.heap_allocator()
@@ -138,43 +181,10 @@ write_editor_workspace :: proc(a:^Editor) -> string {
             state.tabs[i]=tab.workspace_tab^
             capture_workspace_controls(&state.tabs[i],page)
             // Before preview, bookmarks already contain portable on-disk paths.
-            if a.workspace_to_restore==nil { workspace_tab_paths(&paths,&state.tabs[i]) }
+            if tab.refreshing || a.workspace_to_restore==nil { workspace_tab_paths(&paths,&state.tabs[i]) }
             continue
         }
-        title:=tab.title
-        selection:View_Selection
-        scroll,outline:=tab.source_scroll,tab.outline_scroll
-        graph:Maybe(Nav_Location)
-        if i==a.tabs.active {
-            title,_=editor_tab_caption(a)
-            selection=current_view_selection(a)
-            scroll=ui.get_container(&a.ui,"Source view").scroll
-            outline=source_outline_container(a).scroll
-            if g:=current_graph(a); g!=nil {
-                active_bookmark=capture_navigation(a,g,tab_bookmark=true)
-                graph=active_bookmark
-            }
-        } else {
-            selection=parked_workspace_selection(a,page)
-            if tab.has_graph { graph=tab.location }
-        }
-        outline_symbol:=""
-        outline_kind:Maybe(e.Catalog_Kind)
-        if selected:=page.source_outline.selected; selected>0 && selected<=len(page.source_outline.symbols) {
-            symbol:=&page.source_outline.symbols[selected-1]
-            outline_symbol=symbol.name; outline_kind=symbol.catalog_kind
-        }
-        state.tabs[i]={
-            title=title,map_kind=tab.map_kind,
-            graph=graph,selection=selection,navigation=page.navigation,mode_views=page.mode_views,
-            visual_code_unavailable=page.visual_code_selection_unavailable,
-            source_file=page.source_view_content.file,source_whole_file=page.source_view_content.whole_file,
-            source_location=page.source_location,source_target=page.source_view_target_line,outline_symbol=outline_symbol,
-            outline_symbol_kind=outline_kind,outline_file_caption=page.source_outline.file_caption,
-            source_line=page.source_scroll,
-            source_scroll=scroll,outline_scroll=outline,
-        }
-        capture_workspace_controls(&state.tabs[i],page)
+        state.tabs[i]=capture_workspace_tab(a,i,&active_bookmark)
         workspace_tab_paths(&paths,&state.tabs[i])
     }
     workspace_expansions(&state,a,saving=true)
@@ -301,7 +311,7 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
         paths:=Workspace_Paths{root=a.root,catalog=a.catalog,resolved=make(map[string]string,context.temp_allocator)}
         for tab in a.tabs.items {
             saved:=tab.workspace_tab
-            if saved==nil { continue }
+            if saved==nil || tab.refreshing { continue }
             workspace_tab_paths(&paths,saved)
             if tab.map_kind!=.None || saved.mode==.Source && saved.source_whole_file { continue }
             if entry:=workspace_tab_entry(a,saved.selection); entry!=nil { tab.symbol=entry.kind }
@@ -310,10 +320,7 @@ restore_editor_workspace :: proc(a:^Editor) -> bool {
     }
     tab:=a.tabs.items[a.tabs.active]
     if tab.workspace_tab==nil { return false }
-    restore_workspace_tab(a,tab.workspace_tab)
-    tab.workspace_tab=nil
-    ui.get_container(&a.ui,"Source view").scroll=tab.source_scroll
-    source_outline_container(a).scroll=tab.outline_scroll
+    install_workspace_tab(a,tab)
     a.framed=true
     a.graph_sidebar_layout_mode=a.view_mode
     graph_sidebar_apply_canvas(a,0,compensate=false)
@@ -343,15 +350,17 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
     pane:=a.source_tab
     selection:=saved.selection
     entry:=workspace_tab_entry(a,selection)
-    if entry!=nil { selection.entry_key=entry.key; selection.entry_source=entry.source }
+    if entry!=nil {
+        // A restored Source tab outlives the worker that supplied this row.
+        allocator:=mem.dynamic_arena_allocator(&a.session_arena)
+        selection.entry_key=retain_bookmark(selection.entry_key,entry.key,allocator)
+        file:=retain_bookmark(selection.entry_source.file,entry.source.file,allocator)
+        selection.entry_source=entry.source; selection.entry_source.file=file
+    }
 
     restored:=false
     if graph,ok:=saved.graph.?; ok {
         graph.catalog_selected_index=-1
-        // Source edits can move a declaration while retaining its identity.
-        if graph.kind==.Body {
-            if body:=visual_code_entry_identity(a,graph.body_entry_key,graph.body_source); body!=nil { graph.body_source=body.source }
-        }
         restored=restore_navigation(a,graph)
     }
     set_catalog_selected_entry(a,entry)
@@ -364,7 +373,14 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
     } else {
         a.view_mode=.Source
         file:=saved.source_file
-        if file=="" && saved.mode!=.Source { file=selection.entry_source.file }
+        if saved.mode!=.Source || file=="" && selection.kind==.Declaration && entry!=nil { file=selection.entry_source.file }
+        if selection.kind==.Declaration && entry==nil {
+            // The old declaration vanished or became ambiguous. Keep only
+            // its checked file, never an arbitrary row or stale mode target.
+            selection={kind=.Container,container_kind=.File,path=file}
+            saved.visual_code_unavailable=true
+            a.status="Declaration no longer resolved. Showing its source file if available."
+        }
         if file!="" {
             if saved.mode==.Source && !saved.source_whole_file && entry!=nil {
                 set_source_view_content(a,source_content_for_entry(entry,a.persistence.owner))

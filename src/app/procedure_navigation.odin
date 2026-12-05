@@ -129,8 +129,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
     case .Body:
         a.view_mode=.VisualCode
         if a.catalog==nil { return false }
-        entry:^e.Catalog_Entry
-        for &candidate in a.catalog.entries { if candidate.key==previous.body_entry_key && candidate.source.file==previous.body_source.file && candidate.source.offset==previous.body_source.offset { entry=&candidate; break } }
+        entry:=visual_code_entry_identity(a,previous.body_entry_key,previous.body_source)
         if entry==nil || !e.ensure_entry_syntax(a.catalog,entry) || entry.body==nil { a.status="The caller procedure is no longer indexed."; return false }
         open_body(a,entry,true)
     case .CallPath:
@@ -183,9 +182,15 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
     else { a.selected=0 }
     g.pan=previous.pan; g.zoom=previous.zoom
     if a.viewing { a.restored_layout={private_camera=true,pan=g.pan,zoom=g.zoom} }
-    a.entry_key=previous.entry_key; a.body_entry_key=previous.body_entry_key
-    a.body_source=previous.body_source
-    a.visual_code_root_key=previous.visual_code_root_key; a.visual_code_root_source=previous.visual_code_root_source
+    a.entry_key=previous.entry_key
+    // A rebuilt projection already owns the current declaration location.
+    // Do not replace it with the offset from before a source edit.
+    if previous.kind!=.Body {
+        a.body_entry_key=previous.body_entry_key; a.body_source=previous.body_source
+    }
+    if previous.kind!=.ProcedureRoot && previous.kind!=.TypeRoot && previous.kind!=.ImportRoot {
+        a.visual_code_root_key=previous.visual_code_root_key; a.visual_code_root_source=previous.visual_code_root_source
+    }
     a.catalog_selected_index=previous.catalog_selected_index
     a.source_location={}; a.inspect_id=0; a.source_scroll=0; a.source_tab=0
     a.status="Returned to the caller; its selection and view are restored."
