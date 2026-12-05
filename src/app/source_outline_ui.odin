@@ -25,6 +25,15 @@ source_outline_ui :: proc(a:^Editor) {
     row(ctx,22); ui.label(ctx,fit_text(filepath.base(content.file),a.right_width-24,16))
     row(ctx,22); ui.label(ctx,fmt.tprintf("%d symbols / Click to jump",len(outline.symbols)))
     if outline.error!="" { row(ctx,42); ui.text(ctx,"Some symbols may be missing: source has syntax errors.") }
+    can_expand,can_collapse:=false,false
+    for symbol in outline.symbols {
+        if symbol.child_count==0 { continue }
+        can_expand=can_expand || symbol.collapsed
+        can_collapse=can_collapse || !symbol.collapsed
+    }
+    columns(ctx,2)
+    if ui.action_button(ctx,"Expand all",can_expand) { source_outline_set_all_collapsed(outline,false) }
+    if ui.action_button(ctx,"Collapse all",can_collapse) { source_outline_set_all_collapsed(outline,true) }
     visible:=source_outline_visible(outline)
     available:=max(i32(1),ui.get_layout(ctx).body.h-ui.get_layout(ctx).next_row)
     row(ctx,available); area:=ui.layout_next(ctx); cnt:=ui.get_container(ctx,"Symbols")
