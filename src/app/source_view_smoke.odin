@@ -244,7 +244,12 @@ source_view_smoke_input :: proc(a:^Editor,frame:int) {
     case 284:
         cnt:=source_outline_container(a); smoke_mouse({f32(cnt.body.x+cnt.body.w/2),f32(cnt.body.y+cnt.body.h/2)})
         gfx.scroll_event(-4)
-    case 288,289,296,297: source_outline_smoke_hover_symbol(a,"Record",true)
+    case 288,289: source_link_smoke_hover(a,"Expand all",false)
+    case 296,297: source_link_smoke_hover(a,"Collapse all",false)
+    case 300:
+        source_outline_smoke_hover_symbol(a,"Record",true)
+        smoke_button(.LEFT,true)
+    case 301: smoke_button(.LEFT,false)
     case 303,304: source_outline_smoke_hover_symbol(a,"value")
     case 311,312: smoke_hover_view_radio(a,.Relationships)
     case 318,319: smoke_hover_view_radio(a,.Source)
@@ -552,7 +557,7 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
             case ui.Command_Text,ui.Command_Wire:
             }
         }
-        smoke_expect(.PROCEDURE in icons && .TYPE in icons && .GLOBAL in icons && .CONSTANT in icons,"Outline rows render the shared declaration and member icons")
+        smoke_expect(.PROCEDURE in icons && .TYPE in icons && .CONSTANT in icons && .COLLAPSED in icons,"Outline rows render the shared declaration icons and start collapsed")
         smoke_expect(a.source_side_tab==.Outline && len(a.source_outline.symbols)>100 && cnt.content_size.y>cnt.body.h,"Source defaults to its Outline tab with a real scrollbar for long symbol lists")
     case 267:
         source_outline_smoke_target(a,"scroll_symbol_99"); source_view_smoke_whole_file(a,s)
@@ -565,9 +570,11 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 287:
         smoke_expect(a.source_side_tab==.Outline && source_outline_container(a).scroll.y>0 && ui.get_container(&a.ui,"Source view").scroll==s.outline_scroll,"Mouse wheel scrolls Outline independently of Source")
     case 294:
-        index:=source_outline_find(a.source_outline.symbols[:],"Record")
-        smoke_expect(index>=0 && a.source_outline.symbols[index].collapsed,"Type disclosure collapses its fields")
+        smoke_expect(len(source_outline_visible(&a.source_outline))==len(a.source_outline.symbols),"Expand all reveals every Outline row")
         source_outline_smoke_target(a,"scroll_symbol_99")
+    case 299:
+        index:=source_outline_find(a.source_outline.symbols[:],"Record")
+        smoke_expect(index>=0 && a.source_outline.symbols[index].collapsed,"Collapse all hides the type fields")
     case 302:
         index:=source_outline_find(a.source_outline.symbols[:],"Record")
         smoke_expect(index>=0 && !a.source_outline.symbols[index].collapsed,"Type disclosure reopens its fields")

@@ -61,6 +61,7 @@ source_outline_symbols :: proc(content:Source_Content,allocator:mem.Allocator) -
             append(&symbols,Source_Outline_Symbol{name=name,kind=member_kind,catalog_kind=member_catalog_kind,detail=detail,source=source,parent=root})
             symbols[root].child_count+=1
         }
+        symbols[root].collapsed=symbols[root].child_count>0
     }
     return symbols,parse_error
 }
@@ -84,6 +85,12 @@ source_outline_rebuild :: proc(a:^Editor) {
         mem.dynamic_arena_init(&outline.arena,block_allocator=allocator,array_allocator=allocator); outline.initialized=true
     }
     outline.symbols,outline.error=source_outline_symbols(a.source_view_content,mem.dynamic_arena_allocator(&outline.arena))
+}
+
+source_outline_set_all_collapsed :: proc(outline:^Source_Outline,collapsed:bool) {
+    for &symbol in outline.symbols {
+        if symbol.child_count>0 { symbol.collapsed=collapsed }
+    }
 }
 
 source_outline_visible :: proc(outline:^Source_Outline) -> [dynamic]int {
