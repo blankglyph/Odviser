@@ -37,7 +37,14 @@ when ODIN_TEST {
         // Simulate discarded paths and tab state with a large session allocation.
         _=make([]u8,2*a.session_arena.block_size)
         testing.expect(t,open_project_directory(a,other) && len(a.session_arena.out_band_allocations)==0)
-        testing.expect(t,open_project_directory(a,root) && len(e.annotation(&a.project,"run").notes)==1500)
+        if !testing.expect(t,open_project_directory(a,root) && len(e.annotation(&a.project,"run").notes)==1500) { return }
+        // The menu must survive replacement of the directly loaded document,
+        // then supply a path that survives teardown of the current session.
+        a.document_compact_due=true
+        compact_document_if_due(a)
+        if !testing.expect(t,!a.document_compact_due && len(a.recent_projects)>=2) { return }
+        testing.expect(t,same_path(a.root,root) && same_path(a.recent_projects[1].root,other))
+        testing.expect(t,open_project_directory(a,a.recent_projects[1].root) && same_path(a.root,other))
     }
 
     @test

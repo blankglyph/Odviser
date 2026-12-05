@@ -9,6 +9,30 @@ import e "../engine"
 import ui "../ui"
 
 when ODIN_TEST {
+    @test
+    recent_selection_shows_target_before_switch :: proc(t:^testing.T) {
+        a:=new(Editor); defer free(a)
+        ctx:=&a.ui; ui.init(ctx,nil,nil); defer ui.destroy(ctx)
+        ctx.text_width=proc(_:ui.Font,s:string)->i32 { return i32(len(s))*7 }
+        ctx.text_height=proc(_:ui.Font)->i32 { return 16 }
+        append(&a.recent_projects,Startup_Project_Selection{root="first"},Startup_Project_Selection{root="second"})
+        for keyboard in ([]bool{false,true}) {
+            a.popup=.MainMenu; a.main_menu.keyboard=keyboard; a.main_menu.recent_selected=1
+            a.pending_recent=nil
+            for fresh in ([]bool{true,false}) {
+                if !keyboard && !fresh {
+                    ui.input_mouse_down(ctx,40,80,.LEFT); ui.input_mouse_up(ctx,40,80,.LEFT)
+                }
+                ui.begin(ctx)
+                recent_menu_ui(a,{10,10,420,110},fresh,keyboard,800,600)
+                ui.end(ctx)
+                if fresh { testing.expect(t,a.pending_recent==nil && !map_test_text(a,"Opening second…")) }
+            }
+            choice,ok:=a.pending_recent.?
+            testing.expect(t,ok && choice.root=="second" && map_test_text(a,"Opening second…"))
+        }
+    }
+
     switch_test_open :: proc(t:^testing.T,home,root:string) -> ^Editor {
         a:=new(Editor); initialize_editor_workspace(a)
         a.local_root=home; a.settings_root=e.join_path(home,"settings"); a.root=root

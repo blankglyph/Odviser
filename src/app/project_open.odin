@@ -73,11 +73,11 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
     if err:=validate_project_open(root); err!="" { set_status(a,"%s",err); return false }
     owner:=e.capture_project_root(root)
     defer e.release_project_root(&owner)
-    // Decode into scratch memory; install_project keeps a compact copy, so
-    // switching projects frees everything the previous document used.
+    // Decode directly into a candidate document arena. Until the switch is
+    // committed, every early return leaves the live document intact.
     heap:=runtime.default_context().allocator
     staging:=new(mem.Dynamic_Arena,heap); mem.dynamic_arena_init(staging,heap,heap)
-    defer { destroy_arena(staging); free(staging,heap) }
+    defer if staging!=nil { destroy_arena(staging); free(staging,heap) }
     session:=context.allocator
     p:e.Project; err:string
     {
@@ -94,20 +94,22 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
     }
     before:=a.persistence.revision
     if !allow_editor_leave(a,confirm) { return false }
+    if owner.handle!={} && !e.project_root_current(owner) { a.status=e.ROOT_CHANGED; return false }
     // A workspace conflict can cause a same-folder reopen. Saving the
     // document on leave may have superseded the staged copy above.
     if reopening && before!=a.persistence.revision {
-        p=a.project; revision=a.persistence.revision
+        // Live edits may borrow session data. Preserve the snapshot copy here.
+        if !install_project(a,a.project) { a.status="Cannot prepare the project document"; return false }
+        revision=a.persistence.revision
+    } else {
+        adopt_document(a,p,staging)
+        staging=nil
     }
-
-    if owner.handle!={} && !e.project_root_current(owner) { a.status=e.ROOT_CHANGED; return false }
-    if !install_project(a,p) { a.status="Cannot prepare the project document"; return false }
     // Both the requested path and recent menu can borrow the outgoing session.
-    // Keep just those strings through teardown. The incoming document already
-    // owns its data independently of the session and the staging arena.
-    incoming:=strings.clone(root,mem.dynamic_arena_allocator(staging))
+    // Keep those strings through teardown without tying them to the document.
+    incoming:=strings.clone(root,context.temp_allocator)
     recent:=a.recent_projects
-    for &item in recent { item.root=strings.clone(item.root,mem.dynamic_arena_allocator(staging)) }
+    for &item in recent { item.root=strings.clone(item.root,context.temp_allocator) }
     release_editor_workspace(a)
     ui.reset_workspace(&a.ui)
     mem.dynamic_arena_free_all(&a.session_arena)

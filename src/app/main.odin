@@ -241,8 +241,8 @@ edit_annotation_text :: proc(a:^Editor,field:^string,input:^Text_Buffer) {
     count_document_edit(a)
 }
 
-// The project document owns one arena per generation. Loading, undo/redo and
-// compaction decode a snapshot into a fresh arena and free the previous one, so
+// The project document owns one arena per generation. Project switches adopt
+// the decoded document. Undo/redo and compaction restore a fresh snapshot, so
 // replaced document memory never accumulates. Nothing may keep a pointer into
 // a.project across frames: hold ids, and clone strings that must outlive it.
 DOCUMENT_COMPACT_EDITS :: #config(ODVISER_COMPACT_EDITS,64) // Stress builds use 1.
@@ -250,6 +250,13 @@ DOCUMENT_COMPACT_EDITS :: #config(ODVISER_COMPACT_EDITS,64) // Stress builds use
 release_document_arena :: proc(a:^Editor) {
     if a.document_arena==nil { return }
     destroy_arena(a.document_arena); free(a.document_arena,runtime.default_context().allocator); a.document_arena=nil
+}
+
+adopt_document :: proc(a:^Editor,project:e.Project,next:^mem.Dynamic_Arena) {
+    own_status(a) // A status message must not borrow the outgoing document.
+    memory_forget(&a.memory_view)
+    release_document_arena(a)
+    a.document_arena=next; a.project=project; a.document_edits=0; a.document_compact_due=false
 }
 
 install_project_data :: proc(a:^Editor,data:[]u8,keep_generated:=false) -> bool {
@@ -264,10 +271,7 @@ install_project_data :: proc(a:^Editor,data:[]u8,keep_generated:=false) -> bool 
         for record in a.project.generated { append(&records,e.Generated_Record{strings.clone(record.path,allocator),record.content_hash}) }
         project.generated=records
     }
-    own_status(a) // A status message must not borrow the outgoing document.
-    memory_forget(&a.memory_view)
-    release_document_arena(a)
-    a.document_arena=next; a.project=project; a.document_edits=0; a.document_compact_due=false
+    adopt_document(a,project,next)
     return true
 }
 
