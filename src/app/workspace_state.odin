@@ -13,6 +13,7 @@ WORKSPACE_STATE_VERSION :: 2
 
 Workspace_Tab_State :: struct {
     title:string,
+    initial_navigation:bool,
     mode,preferred_mode:View_Mode,
     map_kind:Tab_Action,
     graph:Maybe(Nav_Location),
@@ -88,9 +89,18 @@ save_editor_workspace :: proc(a:^Editor) -> string {
 // A pending bookmark still has disk paths, but its controls are already live.
 capture_workspace_controls :: proc(saved:^Workspace_Tab_State,page:^Editor_Tab_Content) {
     saved.mode=page.view_mode; saved.preferred_mode=page.preferred_view_mode
+    saved.initial_navigation=page.initial_navigation && workspace_can_start_navigation(saved)
     saved.relation_depth=page.relation_depth; saved.relationship_filters=page.relationship_filters
     saved.group_by_file=page.group_by_file; saved.definition_links=page.definition_links_enabled
     saved.source_side=page.source_side_tab; saved.source_pane=page.source_tab
+}
+
+// Only an explicitly pending tab can request default navigation. A missing
+// source or an unresolved declaration must never turn into a startup request.
+workspace_can_start_navigation :: proc(tab:^Workspace_Tab_State) -> bool {
+    return tab.mode!=.Source && tab.map_kind==.None && tab.graph==nil &&
+           tab.selection=={} && tab.source_file=="" && tab.source_location.file=="" &&
+           len(tab.navigation)==0
 }
 
 write_editor_workspace :: proc(a:^Editor) -> string {
@@ -250,8 +260,10 @@ stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
     a.tabs.items=make([dynamic]^Editor_Tab,0,len(state.tabs),heap)
     for &saved in state.tabs {
         tab:=new(Editor_Tab,heap)
-        tab.workspace_tab=&saved
+        initial:=saved.initial_navigation && workspace_can_start_navigation(&saved)
+        if !initial { tab.workspace_tab=&saved }
         tab.content={
+            initial_navigation=initial,
             view_mode=saved.mode,preferred_view_mode=saved.preferred_mode,catalog_selected_index= -1,
             group_by_file=saved.group_by_file,relation_depth=clamp(saved.relation_depth,1,e.MAX_RELATION_DEPTH),
             relationship_filters=saved.relationship_filters,definition_links_enabled=saved.definition_links,
