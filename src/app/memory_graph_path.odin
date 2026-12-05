@@ -28,10 +28,8 @@ memory_restore_bookmark :: proc(a:^Editor,path:Memory_Graph_Path) {
     if !memory_path_current(a,path) { return }
     v:=&a.cleanup_review
     memory_switch_list(v,path.section)
-    // Return to the investigation's search and row without rolling back
-    // project preferences changed since the investigation was opened.
+    // Parking an investigation must leave the current search intact.
     list:=&v.lists[path.section]
-    list.filter.bytes=path.filter.bytes; list.filter.length=path.filter.length
     list.scroll=path.scroll; list.restore_scroll=true; list.reveal=true
     v.group=""
     if path.group!="" && path.filter.group==list.filter.group {
@@ -263,6 +261,10 @@ memory_path_controls :: proc(a:^Editor) {
             link.step=next; request_memory_path_step(a,link)
         }
     }
-    row(ctx); if button(ctx,"Return to overview") { a.tabs.request={kind=.MemoryOverview} }
+    row(ctx); if button(ctx,"Return to overview") {
+        f:=&v.lists[link.section].filter
+        f.bytes=link.filter.bytes; f.length=link.filter.length
+        a.tabs.request={kind=.MemoryOverview}
+    }
     memory_path_step_list(a,link,path)
 }

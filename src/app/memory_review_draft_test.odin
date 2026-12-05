@@ -41,10 +41,19 @@ when ODIN_TEST {
         text_set(&b.review_draft.reason,draft)
         testing.expect(t,memory_save_disposition(a,i,"A's revision",true))
         testing.expect(t,!memory_save_disposition(b,j,draft,true) && strings.contains(b.status,"changed"))
+        v:=&b.cleanup_review
+        want:=Memory_List_Filter{group=.Kind,level=.Possible,trace=.Incomplete,intentional_only=true}
+        want.length=copy(want.bytes[:],"unmatched text")
+        v.lists[.Warnings].filter=want; b.persistence.workspace_dirty=true
         save_workspace(b); await_catalog_export(t,b)
         testing.expect(t,strings.contains(b.status,"draft") && !b.dirty && !b.persistence.workspace_dirty)
         refresh_index(b); await_reindexed_memory(t,b)
-        j=draft_test_select(t,b,"skipped")
+        j=tracking_test_warning(b,"skipped")
+        path_test_click(t,b,path_test_overview,"Procedures (")
+        path_test_click(t,b,path_test_overview,"Review and export",true)
+        path_test_click(t,b,path_test_overview,"Resume review",true)
+        testing.expect(t,v.item==j && v.reviews.editor_open && v.overview_section==.Warnings)
+        expect_review_preferences(t,b,want)
         testing.expect_value(t,text_get(&b.review_draft.reason),draft)
         testing.expect(t,b.review_draft.conflict && review_draft_matches(b,j))
         testing.expect(t,!memory_save_disposition(b,j,draft,true))
