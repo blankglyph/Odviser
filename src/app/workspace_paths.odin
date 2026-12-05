@@ -83,6 +83,7 @@ workspace_selection_paths :: proc(p:^Workspace_Paths,s:^View_Selection) {
 }
 
 workspace_location_paths :: proc(p:^Workspace_Paths,n:^Nav_Location) {
+    if p.rechecking { n.catalog_selected_index= -1 }
     n.relation_focus=e.declaration_identity(p.root,n.relation_focus,p.saving)
     // open_call_query rebuilds this composite key from the two selections.
     if p.saving && n.kind==.CallPath { n.view_key="" }

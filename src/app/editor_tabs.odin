@@ -78,6 +78,7 @@ Editor_Tab :: struct {
     location:Nav_Location,
     workspace_tab:^Workspace_Tab_State,
     has_graph,reindexed,has_source_selection:bool,
+    refreshing:bool, // workspace_tab is an owned live bookmark, not a decoded session record.
     title:string,
     symbol:Editor_Tab_Symbol,
     map_kind:Tab_Action,
@@ -104,6 +105,7 @@ ensure_editor_tab :: proc(a:^Editor) {
 // buffers and histories, and keep only an identity and camera for the graph.
 // Authored graphs and their edits always belong to the shared project.
 free_editor_tab :: proc(tab:^Editor_Tab) {
+    drop_refresh_bookmark(tab)
     page:=&tab.content
     source_history_clear(&page.source_history); delete(page.source_history.entries)
     source_buffer_release(&page.source_document_buffer); source_buffer_release(&page.source_text_buffer)
@@ -189,8 +191,10 @@ park_editor_tab :: proc(a:^Editor) {
         tab.has_graph=true
         store_view(a)
     }
-    tab.source_scroll=ui.get_container(&a.ui,"Source view").scroll
-    tab.outline_scroll=source_outline_container(a).scroll
+    if tab.workspace_tab==nil {
+        tab.source_scroll=ui.get_container(&a.ui,"Source view").scroll
+        tab.outline_scroll=source_outline_container(a).scroll
+    }
     tab.content=a.tab_content; a.tab_content={}
     a.viewing=false; a.view={}; a.relationship_files={}; a.view_key=""; a.scope=0; a.selected=0; a.inspect_id=0
     clear(&a.selection)
@@ -201,46 +205,114 @@ park_editor_tab :: proc(a:^Editor) {
     canvas_cache_invalidate(a); memory_forget(&a.memory_view)
 }
 
-// Re-resolve suspended documents after source edits or a manual refresh.
-invalidate_tab_catalogs :: proc(a:^Editor) {
-    clear_cleanup_review(&a.cleanup_review)
-    for tab,index in a.tabs.items {
-        if index==a.tabs.active { continue }
-        tab.reindexed=true
-        tab.location.call_site={}
-        tab.content.mode_views={}
-        clear(&tab.content.navigation)
-        source_history_clear(&tab.content.source_history)
+// Refresh uses the same bookmark as Save, in runtime paths. The tab owns
+// the temporary record and graph selection until installation or supersession.
+// Histories and mode snapshots already belong to the session. Detach them
+// so clearing the live view cannot truncate the suspended caller stack.
+suspend_index_view :: proc(a:^Editor,tab:^Editor_Tab,index:int,page:^Editor_Tab_Content) {
+    if tab.workspace_tab!=nil || page.initial_navigation || tab.map_kind==.MemoryOverview { return }
+    if page.view_mode==.Source {
+        if page.source_view_content.file=="" { return }
+    } else if index==a.tabs.active {
+        if !a.viewing || current_graph(a)==nil { return }
+    } else if !tab.has_graph || tab.location.kind==.Authored { return }
+
+    heap:=runtime.heap_allocator()
+    bookmark:Nav_Location
+    saved:=new(Workspace_Tab_State,heap)
+    saved^=capture_workspace_tab(a,index,&bookmark)
+    // Captions, outline labels, source paths and projected selections can
+    // borrow the outgoing graph, catalog or reference-counted document.
+    saved.title=strings.clone(saved.title,heap)
+    saved.outline_symbol=strings.clone(saved.outline_symbol,heap)
+    session:=mem.dynamic_arena_allocator(&a.session_arena)
+    saved.source_file=strings.clone(saved.source_file,session)
+    saved.source_location.file=strings.clone(saved.source_location.file,session)
+    if page.view_mode!=.Source { saved.selection=own_view_selection(a,saved.selection) }
+    tab.workspace_tab=saved; tab.refreshing=true
+    tab.source_scroll=saved.source_scroll; tab.outline_scroll=saved.outline_scroll
+    tab.location={}; tab.has_graph=false // parked selection transferred to saved.graph
+    page.navigation={}; page.mode_views={}
+    page.catalog_selected_index= -1; page.entry_key=""; page.source_location={}
+    if index!=a.tabs.active {
+        source_buffer_release(&page.source_document_buffer); source_buffer_release(&page.source_text_buffer)
+        page.source_document={}; page.source_text=""
+        page.source_find.dirty=true
+        destroy_source_outline(&page.source_outline)
     }
 }
 
-refresh_tab_source :: proc(a:^Editor) {
-    page:=&a.tab_content
-    file:=page.source_view_content.file
-    if !page.source_view_content.available || file=="" { return }
-    target:=page.source_view_target_line
-    selection:=page.source_view_selection
-    if !page.source_view_content.whole_file {
-        entry:=view_selection_entry(a,selection)
-        if entry==nil && a.catalog!=nil && selection.entry_key!="" {
-            for &candidate in a.catalog.entries {
-                if candidate.key==selection.entry_key && candidate.source.file==file {
-                    if entry!=nil { entry=nil; break }
-                    entry=&candidate
-                }
-            }
-        }
-        if entry!=nil {
-            _=begin_catalog_selection(a,.Source,entry,true)
-            page.source_view_selection=own_view_selection(a,declaration_view_selection(entry))
-            set_source_view_content(a,source_content_for_entry(entry,a.persistence.owner))
-            page.source_view_reset_scroll=false
-            return
-        }
+drop_refresh_bookmark :: proc(tab:^Editor_Tab) {
+    if !tab.refreshing { return }
+    saved:=tab.workspace_tab
+    if graph,ok:=saved.graph.?; ok { delete(graph.selection) }
+    heap:=runtime.heap_allocator()
+    delete(saved.title,heap); delete(saved.outline_symbol,heap); free(saved,heap)
+    tab.workspace_tab=nil; tab.refreshing=false
+}
+
+supersede_refresh :: proc(a:^Editor) {
+    if len(a.tabs.items)==0 || a.workspace_to_restore!=nil { return }
+    tab:=a.tabs.items[a.tabs.active]
+    drop_refresh_bookmark(tab)
+    tab.workspace_tab=nil
+}
+
+// Switching to Source before publication still targets the suspended
+// selection. Keep the outgoing graph as a mode bookmark, just as a normal
+// switch would, without trying to read the previous catalog.
+refresh_switch_to_source :: proc(a:^Editor) -> bool {
+    if len(a.tabs.items)==0 { return false }
+    tab:=a.tabs.items[a.tabs.active]
+    if !tab.refreshing { return false }
+    saved:=tab.workspace_tab
+    graph,ok:=saved.graph.?
+    if !ok { return false }
+    ids:=graph.selection
+    graph.selection=make([dynamic]e.Id,allocator=mem.dynamic_arena_allocator(&a.session_arena))
+    append(&graph.selection,..ids[:])
+    delete(ids)
+    saved.mode_views[int(saved.mode)]={valid=true,location=graph,selection=saved.selection,
+        navigation=saved.navigation,visual_code_selection_unavailable=saved.visual_code_unavailable}
+    saved.graph=nil; saved.navigation={}; saved.mode=.Source
+    saved.source_file=saved.selection.entry_source.file
+    saved.source_whole_file=saved.source_location.file!=""
+    if saved.source_whole_file { saved.source_file=saved.source_location.file }
+    a.view_mode=.Source; a.source_view_selection=saved.selection
+    clear_mode_interaction(a)
+    return true
+}
+
+invalidate_tab_catalogs :: proc(a:^Editor,suspend_views:=false) {
+    for tab,index in a.tabs.items {
+        page:=&tab.content
+        if index==a.tabs.active { page=&a.tab_content }
+        if suspend_views { suspend_index_view(a,tab,index,page) }
+        if index==a.tabs.active { continue }
+        tab.reindexed=true
+        source_history_clear(&page.source_history)
     }
-    select_catalog_container(a,.File,file)
-    page.source_view_target_line=clamp(target,0,page.source_view_content.last_line)
-    page.source_view_reset_scroll=false
+    clear_cleanup_review(&a.cleanup_review)
+}
+
+install_workspace_tab :: proc(a:^Editor,tab:^Editor_Tab) {
+    // Without a per-file store, keep the bookmark available for Save until
+    // the syntax batch can actually reconstruct this projection.
+    if a.catalog.syntax_pending && a.catalog.syntax_store==nil {
+        if graph,ok:=tab.workspace_tab.graph.?; ok &&
+           (graph.kind==.Body || graph.kind==.TypeRoot || graph.kind==.ImportRoot) { return }
+    }
+    if tab.reindexed || tab.refreshing {
+        context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
+        paths:=Workspace_Paths{root=a.root,catalog=a.catalog,rechecking=true,resolved=make(map[string]string,context.temp_allocator)}
+        workspace_tab_paths(&paths,tab.workspace_tab)
+        if paths.skipped { a.persistence.workspace_source_skipped=true }
+    }
+    restore_workspace_tab(a,tab.workspace_tab)
+    ui.get_container(&a.ui,"Source view").scroll=tab.source_scroll
+    source_outline_container(a).scroll=tab.outline_scroll
+    drop_refresh_bookmark(tab)
+    tab.workspace_tab=nil
 }
 
 activate_editor_tab :: proc(a:^Editor,index:int) {
@@ -251,17 +323,8 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
     if a.initial_navigation && !tab.has_graph && a.catalog!=nil && a.workspace_to_restore==nil {
         // Discovery finished while this tab was parked.
         install_index_view(a,false)
-    } else if tab.workspace_tab!=nil && a.workspace_to_restore==nil {
-        // An unvisited workspace tab may outlive the index that vouched
-        // for its external paths. Recheck them against the new catalog.
-        if tab.reindexed {
-            context.allocator=mem.dynamic_arena_allocator(&a.session_arena)
-            paths:=Workspace_Paths{root=a.root,catalog=a.catalog,rechecking=true,resolved=make(map[string]string,context.temp_allocator)}
-            workspace_tab_paths(&paths,tab.workspace_tab)
-            if paths.skipped { a.persistence.workspace_source_skipped=true }
-        }
-        restore_workspace_tab(a,tab.workspace_tab)
-        tab.workspace_tab=nil
+    } else if tab.workspace_tab!=nil && a.workspace_to_restore==nil && a.catalog!=nil {
+        install_workspace_tab(a,tab)
     } else if tab.has_graph {
         // Reconstruct from the current catalog/project. A tab never replays
         // saved node positions over edits made in another tab.
@@ -278,8 +341,7 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
             a.source_location,a.source_scroll,a.source_tab=source,line,pane
         }
     }
-    if tab.reindexed && a.view_mode==.Source { refresh_tab_source(a) }
-    tab.reindexed=false
+    if tab.workspace_tab==nil { tab.reindexed=false }
     ui.get_container(&a.ui,"Source view").scroll=tab.source_scroll
     source_outline_container(a).scroll=tab.outline_scroll
     delete(tab.location.selection); tab.location={}; tab.has_graph=false
