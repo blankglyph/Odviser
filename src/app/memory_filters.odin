@@ -472,6 +472,16 @@ memory_list_choose :: proc(v:^Cleanup_Review_View,r:Memory_List_Row,group:string
     }
 }
 
+// Review navigation owns the selection and scroll request. The list keeps
+// its filters even when the exact finding is outside the current results.
+memory_inspect_finding :: proc(v:^Cleanup_Review_View,i:int) {
+    memory_switch_list(v,memory_warning_section(v.overview.warnings[i].kind))
+    memory_list_choose(v,Memory_List_Row{item=i},"")
+    list:=&v.lists[v.overview_section]
+    list.restore_scroll=true; list.reveal=true
+    v.reviews.panel=false
+}
+
 memory_container_count :: proc(v:^Cleanup_Review_View)->int {
     if v.scope.projection.reach.scope.kind==.Project { return len(v.index.summarized_containers) }
     return v.scope.projection.summarized_containers
@@ -738,10 +748,15 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
         list.reveal=false
     }
     if list.restore_scroll { container.scroll.y=list.scroll; list.restore_scroll=false }
-    if list.selected_hidden {
+    if list.selected_hidden && findings && v.item>=0 && v.item<len(v.overview.warnings) {
+        // Keep the selection visible without adding it to counts or filtered exports.
+        row(ctx,20); ui.caption(ctx,"Selected finding outside filters")
+        title:=memory_warning_title(&v.overview,v.overview.warnings[v.item])
+        row(ctx); ui.label(ctx,fit_text(title,f32(width),ui_font_size(ctx.style.font)))
+    } else if list.selected_hidden && !findings {
         row(ctx)
         if button(ctx,"Show selected row outside filter") {
-            f.length=0; f.level=.All; f.trace=.All; f.intentional_only=false; list.reveal=true; list.restore_scroll=true; list.filtered=false
+            f.length=0; list.reveal=true; list.restore_scroll=true; list.filtered=false
         }
     }
     row(ctx,-1); ui.begin_panel(ctx,"Filtered memory rows"); defer ui.end_panel(ctx)

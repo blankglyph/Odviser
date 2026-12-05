@@ -457,9 +457,7 @@ memory_review_history :: proc(a:^Editor) {
         row(ctx,44); ui.text(ctx,fmt.tprintf("%s · %s:%d · %s",record.procedure,record.file,record.original_line,record.reason))
         if !current { row(ctx); ui.text(ctx,"Previous review · no exact current match"); continue }
         row(ctx); if button(ctx,"Inspect intentional finding") {
-            i:=matches[0]; section:=memory_warning_section(v.overview.warnings[i].kind)
-            memory_switch_list(v,section); list:=&v.lists[section]; list.filter={}; list.restore_scroll=true; list.reveal=true
-            memory_list_choose(v,Memory_List_Row{item=i},""); r.panel=false
+            memory_inspect_finding(v,matches[0])
         }
     }
 }

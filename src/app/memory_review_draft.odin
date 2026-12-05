@@ -90,10 +90,8 @@ review_draft_controls :: proc(a:^Editor) {
     if i>=0 && review_draft_matches(a,i) {
         row(ctx)
         if button(ctx,"Resume review") {
-            memory_switch_list(v,memory_warning_section(v.overview.warnings[i].kind))
-            list:=&v.lists[v.overview_section]; list.filter={}; list.restore_scroll=true; list.reveal=true
-            memory_list_choose(v,Memory_List_Row{item=i},"")
-            r.panel=false; r.editor_open=true
+            memory_inspect_finding(v,i)
+            r.editor_open=true
         }
     } else {
         row(ctx,44); ui.text(ctx,"No exact match in this analysis. Restore the original source and scope, or copy the draft.")

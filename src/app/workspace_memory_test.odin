@@ -178,11 +178,14 @@ when ODIN_TEST {
         if !testing.expect(t,len(a.tabs.items)==2 && memory_path_current(a,a.tabs.items[1].path)) { return }
         switch_editor_tab(a,0)
         v.lists[.Warnings].filter.group=.File; v.show_limits=true
+        f:=&v.lists[.Warnings].filter
+        f.length=copy(f.bytes[:],"new search")
         a.persistence.workspace_dirty=true
         close_memory_preferences(t,a)
         // Parking the investigation used to replay the entire old filter.
         new_editor_tab(a)
         testing.expect(t,v.lists[.Warnings].filter.group==.File)
+        testing.expect_value(t,string(f.bytes[:f.length]),"new search")
         testing.expect_value(t,save_editor_on_leave(a),"")
         expect_closed_memory_workspace(t,a)
     }
