@@ -2,6 +2,8 @@ package engine
 
 import "base:runtime"
 import "core:mem"
+import "core:sync"
+import "core:thread"
 import ast "core:odin/ast"
 
 // Evidence indices and selections belong to one catalog/overview generation.
@@ -1090,16 +1092,41 @@ memory_evidence :: proc(e:^Memory_Evidence_Index,selection:Memory_Evidence_Selec
 // Summarize the same full-budget path opened by the inspector. Retain only its
 // endpoint in the background overview/cache, never thousands of full step lists.
 memory_collect_allocator_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview) {
-    lookup:Memory_Evidence_Index
+    jobs:[dynamic]Memory_Evidence_Selection
     for &allocation,i in o.allocations {
         for &outcome,j in allocation.outcomes {
-            if !memory_managed_fate(outcome.fate) { continue }
-            if cleanup_stopping(idx) { return }
-            if lookup.index==nil { lookup=memory_evidence_index(idx,o) }
-            context.allocator=runtime.heap_allocator()
-            path:=memory_evidence(&lookup,{.Outcome,i,j})
-            outcome.lifetime=path.lifetime
+            if memory_managed_fate(outcome.fate) { append(&jobs,{.Outcome,i,j}) }
+        }
+    }
+    if len(jobs)==0 || cleanup_stopping(idx) { return }
+    Batch :: struct {
+        lookup:Memory_Evidence_Index,
+        jobs:[]Memory_Evidence_Selection,
+        results:[]Memory_Lifetime_Evidence,
+        next:int,
+    }
+    batch:=Batch{lookup=memory_evidence_index(idx,o),jobs=jobs[:],results=make([]Memory_Lifetime_Evidence,len(jobs))}
+    run :: proc(b:^Batch) {
+        context.allocator=runtime.heap_allocator()
+        for !cleanup_stopping(b.lookup.index) {
+            i:=sync.atomic_add(&b.next,1)
+            if i>=len(b.jobs) { break }
+            path:=memory_evidence(&b.lookup,b.jobs[i])
+            b.results[i]=path.lifetime
             delete(path.steps)
         }
     }
+    // The lookup borrows the overview. Publish only after every reader joins.
+    threads:[dynamic]^thread.Thread
+    if len(jobs)>=32 {
+        for _ in 1..<memory_search_worker_count() {
+            t:=thread.create(proc(t:^thread.Thread) { run((^Batch)(t.data)) })
+            if t==nil { break }
+            t.data=&batch; append(&threads,t); thread.start(t)
+        }
+    }
+    run(&batch)
+    for t in threads { thread.join(t); thread.destroy(t) }
+    if cleanup_stopping(idx) { return }
+    for job,i in jobs { o.allocations[job.index].outcomes[job.outcome].lifetime=batch.results[i] }
 }

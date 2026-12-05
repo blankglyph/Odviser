@@ -283,12 +283,25 @@ memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:
     results:[dynamic]int
     for x in outcomes {
         if x.call==0 || x.result=="_" { continue }
-        append(&results,x.call)
-        extra:=idx.additional_results[x.call]; append(&results,..extra[:])
+        extra:=idx.additional_results[x.call]
+        for j in 0..=len(extra) {
+            id:=x.call if j==0 else extra[j-1]
+            if name:=idx.call_result_names[id]; name!="" && name!="_" { append(&results,id) }
+        }
     }
     if len(results)==0 { return }
-    reached:=cleanup_flow(s,idx.forward,[]int{cleanup_fact(alloc.value,1)},
-        {relevant=memory_graph_slice(idx.backward,results[:],idx.next)})
+    // Most returned values reach their assignment in a few steps. A short
+    // forward probe can answer those without slicing the entire project.
+    seed:=[]int{cleanup_fact(alloc.value,1)}
+    probe:=Cleanup_Search{index=idx,first_state=s.first_state}
+    reached:=cleanup_flow(&probe,idx.forward,seed,work_limit=4096)
+    if probe.limited {
+        for id in results {
+            if cleanup_reached(reached,id) { continue }
+            reached=cleanup_flow(s,idx.forward,seed,{relevant=memory_graph_slice(idx.backward,results[:],idx.next)})
+            break
+        }
+    }
     for &x in outcomes {
         if x.call==0 || x.result=="_" { continue }
         extra:=idx.additional_results[x.call]

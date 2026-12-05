@@ -27,6 +27,7 @@ Cleanup_Flow_Options :: struct {
     definite_receivers:bool,         // exclude paths that depend on an unidentified field receiver
     backward:bool,                  // edges is idx.backward: containment edges are undone
     relevant:[]bool,                // optional graph slice containing every possible answer
+    covered:[]u16, // open facts already answered by a shared store search
     observations:[]bool,            // values the caller will inspect in the result
     roles:[]u8,                     // possible allocation roles per value, for backward queries
     origins:^Cleanup_Origin_Query,   // retain call paths reaching selected allocation facts
@@ -44,11 +45,14 @@ Cleanup_Origins :: struct {
 Cleanup_Origin_Query :: struct {
     facts:map[int]int, allocator:mem.Allocator, result:Cleanup_Origins,
     visited:int,
+    capture:[]u16, // optional destination for open facts in a completed search
+    sample:^int, // candidate shared fact for repeated owner queries
     prepare_stores,store_frames:^Cleanup_Store_Summaries, // build once from all remaining seeds, then query individual stores
 }
 Cleanup_Flow_State :: struct {
-    seen:map[[2]int]bool, work:[dynamic][2]int, reached:Cleanup_Reached,
+    seen:Cleanup_State_Set, work:[dynamic][2]int, reached:Cleanup_Reached,
     trace_origins:bool,
+    open,covered:[]u16,
     observations:[]bool,
     first_state:[]int,
     roles:[]u8,
@@ -118,6 +122,13 @@ cleanup_propagate :: proc(f:^Cleanup_Flow_State,entry,fact:int) {
     key:=[2]int{entry,fact}
     if f.roles!=nil && f.roles[cleanup_fact_value(fact)] & (u8(1)<<uint(fact%CLEANUP_LAYERS))==0 { return }
     if fact<CLEANUP_LAYERS { return }
+    if f.covered!=nil && f.covered[cleanup_fact_value(fact)] & (1<<uint(fact%CLEANUP_LAYERS))!=0 { return }
+    if f.open!=nil {
+        bit:=u16(1)<<uint(fact%CLEANUP_LAYERS)
+        value:=cleanup_fact_value(fact)
+        if f.open[value]&bit!=0 { return }
+        if entry==0 { f.open[value]|=bit }
+    }
     // Most values are reached in just one (frame, role). Store that state
     // directly and hash only alternatives. A reused index is valid only
     // if it names this value in the current query's own work queue.
@@ -129,10 +140,7 @@ cleanup_propagate :: proc(f:^Cleanup_Flow_State,entry,fact:int) {
         if first { f.first_state[value]=len(f.work)+1 }
         else if f.work[i]==key { return }
     }
-    if !first {
-        if f.seen[key] { return }
-        f.seen[key]=true
-    }
+    if !first && !cleanup_state_insert(&f.seen,entry,fact) { return }
     append(&f.work,key)
     if f.trace_origins || f.observations!=nil && !f.observations[cleanup_fact_value(fact)] { return }
     hits:=f.reached[fact]; hits+={.Reached}
@@ -195,8 +203,15 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
     if q:=options.origins; q!=nil && q.store_frames!=nil && work_limit==CLEANUP_FLOW_LIMIT {
         if cleanup_query_store_frames(q,idx,seeds) { return reached }
     }
-    f:=Cleanup_Flow_State{seen=make(map[[2]int]bool),reached=reached,trace_origins=options.origins!=nil,roles=options.roles,first_state=s.first_state,observations=options.observations,
+    // The visited set and work queue are the largest structures of a search.
+    // Keep them on the heap so growing them releases the previous buffers.
+    f:=Cleanup_Flow_State{reached=reached,trace_origins=options.origins!=nil,roles=options.roles,first_state=s.first_state,observations=options.observations,
+        work=make([dynamic][2]int,runtime.heap_allocator()),
         callers=make(map[int][dynamic]Cleanup_Caller),returns=make(map[int][dynamic]Cleanup_Return)}
+    f.covered=options.covered
+    if q:=options.origins; q!=nil { f.open=q.capture }
+    cleanup_state_set_init(&f.seen,runtime.heap_allocator())
+    defer { cleanup_state_set_destroy(&f.seen); delete(f.work) }
     // A negative frame traces a procedure parameter back through the callers
     // reached inside this guard. At the guard's own procedure the parameter
     // may have come from any caller, including before the guard was installed.
@@ -210,10 +225,20 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
             if options.origins!=nil { options.origins.result={} }
             return reached
         }
+        // An open path can take every return that a specific invocation
+        // can, and enters nested calls with an unrestricted parent. Skip
+        // narrower copies of that same fact, including ones already queued.
+        // Keep all frames when preparing a union for independent stores:
+        // an open path for one store cannot subsume another store's path.
+        if head==4096 && len(f.first_state)>0 && f.open==nil && options.window==nil && (options.origins==nil || options.origins.prepare_stores==nil) {
+            f.open=make([]u16,len(f.first_state))
+            for state in f.work { if state[0]==0 { f.open[cleanup_fact_value(state[1])]|=1<<uint(state[1]%CLEANUP_LAYERS) } }
+        }
         if head>=min(work_limit,CLEANUP_FLOW_LIMIT) { s.limited=true; break }
         entry,fact:=f.work[head][0],f.work[head][1]
         value,layer:=fact/CLEANUP_LAYERS,fact%CLEANUP_LAYERS
         allocator:=layer==0 || layer>=CLEANUP_VALUE_LAYERS
+        if entry!=0 && f.open!=nil && f.open[value] & (1<<uint(layer))!=0 { continue }
         if options.definite_receivers && idx.uncertain_receiver[value] { continue }
         // Fields and globals outlive the invocation that stored into them.
         if entry!=0 && idx.shared[value] { cleanup_propagate(&f,0,fact); continue }
@@ -233,11 +258,12 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
                 for k in 0..<count { cleanup_propagate(&f,entry,cleanup_fact(edge.to,layers[k])) }
             } else if edge.call>0 {
                 if allocator && (options.retired_calls[edge.call] || !cleanup_call_allowed(idx,options.reset,edge.call)) { continue }
-                waiting:=f.callers[target]; append(&waiting,Cleanup_Caller{entry,edge.call}); f.callers[target]=waiting
+                _,waiting,_,_:=map_entry(&f.callers,target); append(waiting,Cleanup_Caller{entry,edge.call})
                 cleanup_propagate(&f,target,target)
                 // Reuse exits the callee already reached from this entry.
-                done:=f.returns[target]
-                for r in done { if r.call==edge.call { cleanup_propagate(&f,entry,r.target) } }
+                if done,ok:=f.returns[target]; ok {
+                    for r in done { if r.call==edge.call { cleanup_propagate(&f,entry,r.target) } }
+                }
             } else if entry==0 {
                 cleanup_propagate(&f,0,target)
             } else if entry<0 {
@@ -249,9 +275,10 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
                 }
             } else {
                 call:= -edge.call
-                done:=f.returns[entry]; append(&done,Cleanup_Return{call,target}); f.returns[entry]=done
-                waiting:=f.callers[entry]
-                for c in waiting { if c.call==call { cleanup_propagate(&f,c.entry,target) } }
+                _,done,_,_:=map_entry(&f.returns,entry); append(done,Cleanup_Return{call,target})
+                if waiting,ok:=f.callers[entry]; ok {
+                    for c in waiting { if c.call==call { cleanup_propagate(&f,c.entry,target) } }
+                }
             }
         }
     }
@@ -261,6 +288,9 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
         }
     } else if options.origins!=nil {
         options.origins.visited=len(f.work)
+        if sample:=options.origins.sample; sample!=nil && f.open!=nil && len(f.work)>=CLEANUP_STORE_TRIGGER_WORK {
+            sample^=cleanup_shared_store_seed(idx,f.open)
+        }
         cleanup_collect_origins(&f,options.origins)
     }
     return f.reached

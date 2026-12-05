@@ -250,3 +250,31 @@ memory_evidence_store_respects_nested_work_budget :: proc(t:^testing.T) {
     }
     testing.expect(t,false,"The fixture must contain the temporary allocator store")
 }
+
+@test
+parallel_lifetimes_match_individual_evidence :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    c:=e.build_catalog(e.absolute_path("tests/fixtures/memory_allocator_lifetimes"),&e.Config{odin_root=ODIN_ROOT})
+    idx:=e.build_cleanup_index(&c); o:=e.memory_overview(&idx,&c)
+    // Repeat the independent selections to cross the worker threshold.
+    count:=0
+    for &allocation in o.allocations {
+        if len(allocation.outcomes)!=1 || !e.memory_managed_fate(allocation.outcomes[0].fate) { continue }
+        item:=allocation.outcomes[0]; item.lifetime={}
+        allocation.outcomes[0]=item
+        for _ in 1..<8 { append(&allocation.outcomes,item) }
+        count+=8
+    }
+    testing.expect(t,count>=32)
+    e.memory_collect_allocator_lifetimes(&idx,&o)
+    lookup:=e.memory_evidence_index(&idx,&o)
+    for allocation,i in o.allocations {
+        for item,j in allocation.outcomes {
+            if !e.memory_managed_fate(item.fate) { continue }
+            path:=e.memory_evidence(&lookup,{.Outcome,i,j})
+            testing.expect_value(t,item.lifetime,path.lifetime)
+            delete(path.steps)
+        }
+    }
+}

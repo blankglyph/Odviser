@@ -78,7 +78,13 @@ Verification enumerates the source inventory and compares file contents even whe
 
 ### Cold analysis
 
-Repeated searches for the origins of stored values share a compact graph of reachable states. Each store starts from its own seeds and follows the returns that match its calls. Small batches use the direct traversal. When the shared preparation reaches its work budget, the analyzer falls back to direct searches with their original limits.
+**Tracing allocators** runs one reach search per allocator. Once any search reaches its limit, each later allocator also runs a second search that excludes allocations recording their own allocator. These searches only read the index, so up to three workers run them for different allocators. The analyzer applies the results in allocator order, so the outcomes and limit reports match a sequential run. Each search records visited call frames and facts in a flat table of packed pairs instead of a general-purpose map.
+
+Large searches track which values and container roles have already been reached outside a particular call. Such a path can take every return available to a specific caller. Skipping the narrower copies avoids repeating the same field traversal for thousands of callers. Searches within a reset window and shared preparation across independent stores keep their separate frames.
+
+Repeated searches for the origins of stored values share a compact graph of reachable states. Each store starts from its own seeds and follows the returns that match its calls. Small batches use direct traversal. If preparation exceeds its budget, the analyzer looks for a shared field or global with many incoming edges. It traces the origins of that value once and follows matching calls forward to identify stores that can reuse the result. Each store still checks its remaining paths independently. An incomplete shared search is discarded.
+
+Mixed allocation outcomes first check nearby named results with a short forward search. Unanswered queries fall back to the full search. Up to three workers compute allocator lifetime evidence using the same budget as the inspector. The overview applies their results after all readers finish.
 
 For large batches, up to three workers check release and use order for different allocations. Each allocation keeps its own search budget. The analyzer merges the warnings and evidence in allocation order. The checked-in regressions cover multiple callers, recursion, shared storage, map keys and values, and searches that reach their limits. [Cleanup graph tests](../tests/cleanup_graph.odin) · [Release order tests](../tests/memory_order.odin)
 

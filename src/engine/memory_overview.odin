@@ -237,7 +237,8 @@ memory_stored_release_status :: proc(has_context,missing,released,possible:bool)
 }
 
 memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Cleanup_Origins,effects:[]Memory_Release_Effect,
-                               groups:[]Memory_Release_Group,callers:map[int][dynamic]int) {
+                               groups:[]Memory_Release_Group,callers:map[int][dynamic]int,
+                               inputs:^Memory_Search_Inputs,outputs:[]mem.Dynamic_Arena) {
     if len(o.owners)==0 { return }
     idx:=s.index
     persistent:=context.allocator
@@ -288,6 +289,14 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
     summaries:Cleanup_Store_Summaries
     attempted:=false
     query.allocator=temp
+    sample:=0
+    if remaining>=8 { query.sample=&sample }
+    // Without a shared summary, each remaining store runs the same direct
+    // search, independent of the others. Those run together, in store order.
+    common:Cleanup_Common_Origins
+    prepared:[]Memory_Search_Result
+    use_prepared:=false
+    next_prepared:=0
     for &owner,oi in o.owners {
         if cleanup_stopping(idx) { return }
         context_effects:bit_set[Memory_Release_Effect]
@@ -297,13 +306,25 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             payload:[dynamic]int
             memory_value_seeds(&payload,idx.stores[si].value)
             if !attempted && store_work>=CLEANUP_STORE_TRIGGER_WORK && remaining>=8 {
-                attempted=true
+                attempted=true; query.sample=nil
                 cleanup_index_store_frames(s,o.owners[oi:],j,options,&summaries,mem.dynamic_arena_allocator(&summary_arena))
                 if cleanup_stopping(idx) { return }
                 if summaries.ready { query.store_frames=&summaries }
+                else {
+                    store_inputs:=inputs^; store_inputs.store_facts=facts; store_inputs.store_roles=from_store_allocations
+                    common=cleanup_common_origins(s,options,sample,o.owners[oi:],j,mem.dynamic_arena_allocator(&summary_arena))
+                    store_inputs.common=&common
+                    prepared=memory_prepare_store_searches(s,&store_inputs,o.owners[oi:],j,outputs,persistent)
+                    if cleanup_stopping(idx) { return }
+                    use_prepared=true
+                }
             }
             remaining-=1
-            _=cleanup_flow(s,idx.backward,payload[:],options)
+            if use_prepared {
+                result:=prepared[next_prepared]; next_prepared+=1
+                query.result=result.origins; s.limited=s.limited || result.limited
+                if cleanup_common_applies(&common,payload[:]) { cleanup_merge_origins(&query.result,&common.origins) }
+            } else { _=cleanup_flow(s,idx.backward,payload[:],options) }
             if !attempted { store_work=min(store_work+query.visited,CLEANUP_STORE_TRIGGER_WORK) }
             missing_store:=false
             for &g in groups {
@@ -351,6 +372,23 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
         slice.sort(owner.releases[:])
         slice.sort(owner.possible_releases[:])
     }
+}
+
+// The direct store searches for owners[0].stores[first:] and every later
+// owner's stores, in the order memory_owner_releases visits them.
+memory_prepare_store_searches :: proc(s:^Cleanup_Search,inputs:^Memory_Search_Inputs,owners:[]Memory_Owner,first:int,
+                                      outputs:[]mem.Dynamic_Arena,out:mem.Allocator) -> []Memory_Search_Result {
+    context.allocator=out
+    tasks:[dynamic]Memory_Search_Task
+    for &owner,i in owners {
+        if i>0 { slice.sort(owner.stores[:]) }
+        for si in owner.stores[first if i==0 else 0:] {
+            seeds:[dynamic]int
+            memory_value_seeds(&seeds,s.index.stores[si].value)
+            append(&tasks,Memory_Search_Task{query=.Store,seeds=seeds[:],owner=si})
+        }
+    }
+    return memory_run_searches(inputs,tasks[:],outputs,s.first_state,nil)
 }
 
 memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER_WORK_LIMIT,progress:^Memory_Progress=nil) -> Memory_Overview {
@@ -489,12 +527,26 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         append(&g.seeds,cleanup_fact(id,0))
     }
     from_allocation:=memory_allocation_roles(idx,origins[:])
-    memory_progress_begin(progress,.Allocators,len(groups))
-    for &g in groups {
+    // Run every group's allocator searches first, possibly on several workers,
+    // then apply them in group order. A limited search makes every later
+    // group repeat its search with strict allocations, as before.
+    memory_progress_begin(progress,.Allocators,2*len(groups))
+    inputs:=Memory_Search_Inputs{index=idx,allocates=allocates,strict_allocates=strict_allocates,allocator_facts=allocator_facts,
+        to_site=to_site,strict_relevant=strict_relevant,to_result=to_result,observed=observed}
+    outputs:=make([]mem.Dynamic_Arena,memory_search_worker_count())
+    for &output in outputs { mem.dynamic_arena_init(&output,runtime.heap_allocator(),runtime.heap_allocator()) }
+    defer for &output in outputs { mem.dynamic_arena_destroy(&output) }
+    tasks:=make([]Memory_Search_Task,len(groups))
+    for g,gi in groups { tasks[gi]={owner=gi,query=.Reach,seeds=g.seeds[:],advance=true} }
+    found:=memory_run_searches(&inputs,tasks,outputs,s.first_state,progress)
+    // Once a search is limited, the outcome of a later search no longer
+    // changes which searches run. Those can run together after this loop.
+    deferred:[dynamic]Memory_Search_Task
+    for &g,gi in groups {
         if cleanup_stopping(idx) { return o }
-        defer memory_progress_advance(progress)
-        g.origins=memory_origins(&s,g.seeds[:],allocator_facts,allocator_inputs=to_site)
-        reach:=cleanup_flow(&s,idx.forward,g.seeds[:],{allocates=allocates,relevant=to_site,observations=observed})
+        g.origins=found[gi].origins
+        s.limited=s.limited || g.origins.limited || found[gi].limited
+        reach:=found[gi].reached
         strict_differs:=s.limited
         own_seeds:[dynamic]int
         for alloc,i in idx.allocations {
@@ -525,12 +577,32 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             if cleanup_reached_at(reach,release.value,1) { append(&g.allocator.releases,i) }
             if release.allocator!=0 && cleanup_reached_at(reach,release.allocator,0) { g.uses[i]=true }
         }
+        waiting:=len(deferred)
         strict:=reach
-        if strict_differs { strict=cleanup_flow(&s,idx.forward,g.seeds[:],{allocates=strict_allocates,relevant=strict_relevant,observations=observed}) }
-        for release,i in idx.releases { if cleanup_reached_at(strict,release.value,1) { g.strict[i]=true } }
+        if strict_differs && s.limited { append(&deferred,Memory_Search_Task{owner=gi,query=.Strict,seeds=g.seeds[:]}) }
+        else {
+            if strict_differs { strict=cleanup_flow(&s,idx.forward,g.seeds[:],{allocates=strict_allocates,relevant=strict_relevant,observations=observed}) }
+            for release,i in idx.releases { if cleanup_reached_at(strict,release.value,1) { g.strict[i]=true } }
+        }
         // Starting at each allocation outside any call finds the procedures
         // whose own result carries the memory out.
-        if g.allocator.kind==.Context && g.allocator.interface==nil { context_values=cleanup_flow(&s,idx.forward,own_seeds[:],{relevant=to_result,observations=observed}) }
+        if g.allocator.kind==.Context && g.allocator.interface==nil {
+            if s.limited { append(&deferred,Memory_Search_Task{owner=gi,query=.Values,seeds=own_seeds[:]}) }
+            else { context_values=cleanup_flow(&s,idx.forward,own_seeds[:],{relevant=to_result,observations=observed}) }
+        }
+        if len(deferred)>waiting { deferred[waiting].advance=true } else { memory_progress_advance(progress) }
+    }
+    later:=memory_run_searches(&inputs,deferred[:],outputs,s.first_state,progress)
+    if cleanup_stopping(idx) { return o }
+    for task,i in deferred {
+        g:=&groups[task.owner]
+        switch task.query {
+        case .Strict:
+            for release,ri in idx.releases { if cleanup_reached_at(later[i].reached,release.value,1) { g.strict[ri]=true } }
+        case .Values:
+            context_values=later[i].reached
+        case .Reach,.Store:
+        }
     }
 
     memory_progress_begin(progress,.Resolving_Releases)
@@ -755,7 +827,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         append(&stored_seeds,..former_seeds[:])
         stored=memory_origins(&s,stored_seeds[:],allocation_facts,from_allocation)
     }
-    memory_owner_releases(&s,&o,&stored,effects,groups[:],callers)
+    memory_owner_releases(&s,&o,&stored,effects,groups[:],callers,&inputs,outputs)
     o.limited=o.limited || s.limited
     for &owner in o.owners { memory_owner_status(&o,&owner) }
     slice.sort_by(o.owners[:],proc(a,b:Memory_Owner)->bool {
