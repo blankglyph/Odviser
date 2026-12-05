@@ -123,16 +123,7 @@ service_index_job :: proc(a:^Editor) {
         a.catalog=&job.catalog; set_status(a,"Indexed %d declarations in %d files",len(a.catalog.entries),a.catalog.file_count)
         edit:=a.pending_index_edit; a.pending_index_edit={}
         if restore_editor_workspace(a) { return }
-        restored:=restore_index_edit(a,edit)
-        if a.view_mode==.Relationships {
-            if !strings.has_prefix(a.view_key,"relationships:path:") || !open_call_query(a,a.call_query) { open_relations(a,.Import) }
-        }
-        else if !restored && a.view_mode==.VisualCode && (a.explore_only || e.graph_by_id(&a.project,a.active_graph)==nil) {
-            open_procedure_root(a)
-        }
-        else if a.view_mode==.Source && a.source_view_selection.kind==.Container && a.source_view_selection.container_kind==.File && !a.source_view_content.available {
-            open_source(a,{file=a.source_view_selection.path,line=1})
-        }
+        install_index_view(a,restore_index_edit(a,edit))
     }
     if a.catalog==&job.catalog && attach {
         if job.syntax_store!=nil {
@@ -141,6 +132,7 @@ service_index_job :: proc(a:^Editor) {
         // Links built while syntax was pending lacked definitions; rebuild them.
         a.source_links.ready=false
         if a.syntax_retry {
+            initial,pane:=a.initial_navigation,a.source_tab
             a.syntax_retry=false; entry:^e.Catalog_Entry
             if a.syntax_retry_entry>=0 && a.syntax_retry_entry<len(a.catalog.entries) { entry=&a.catalog.entries[a.syntax_retry_entry] }
             if a.view_mode==.VisualCode {
@@ -149,6 +141,7 @@ service_index_job :: proc(a:^Editor) {
                 else if entry!=nil && entry.kind==.Type { open_type_root(a,entry,a.syntax_retry_keep_navigation) }
                 else { open_body(a,entry,a.syntax_retry_keep_navigation) }
             }
+            if initial { a.initial_navigation=false; a.source_tab=pane }
         }
     }
     if !a.cache_result_reported && done {
@@ -157,6 +150,27 @@ service_index_job :: proc(a:^Editor) {
             a.persistence.index_failed=true
             set_status(a,"Indexed source. Could not save the index cache. %s",job.cache_error)
         }
+    }
+}
+
+// Shared by first publication, refresh and a parked startup tab's first use.
+// Install against the current live mode, which can change during discovery.
+install_index_view :: proc(a:^Editor,restored_edit:bool) {
+    initial:=a.initial_navigation
+    pane:=a.source_tab
+    if a.view_mode==.Relationships {
+        if !strings.has_prefix(a.view_key,"relationships:path:") || !open_call_query(a,a.call_query) {
+            open_relations(a,.Import,keep_filters=initial)
+        }
+    } else if !restored_edit && a.view_mode==.VisualCode && (a.explore_only || e.graph_by_id(&a.project,a.active_graph)==nil) {
+        open_procedure_root(a)
+    } else if a.view_mode==.Source && a.source_view_selection.kind==.Container && a.source_view_selection.container_kind==.File && !a.source_view_content.available {
+        open_source(a,{file=a.source_view_selection.path,line=1})
+    }
+    if initial {
+        // A type-only project may still be waiting for deferred syntax.
+        a.initial_navigation=a.syntax_retry && a.view_mode==.VisualCode
+        a.source_tab=pane
     }
 }
 

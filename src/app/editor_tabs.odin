@@ -16,6 +16,7 @@ Editor_Tab_Symbol :: union { e.Catalog_Kind, Catalog_Tree_Kind, ui.Icon }
 
 Editor_Tab_Content :: struct {
     active_graph:e.Id,
+    initial_navigation:bool, // Waiting for the first catalog to choose a projection.
     relation_overview:bool,
     view_mode:View_Mode,
     preferred_view_mode:View_Mode,
@@ -247,7 +248,10 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
     a.tabs.active=index; a.tabs.reveal=true
     a.catalog_reveal_workspace=true
     a.tab_content=tab.content; tab.content={}
-    if tab.workspace_tab!=nil && a.workspace_to_restore==nil {
+    if a.initial_navigation && !tab.has_graph && a.catalog!=nil && a.workspace_to_restore==nil {
+        // Discovery finished while this tab was parked.
+        install_index_view(a,false)
+    } else if tab.workspace_tab!=nil && a.workspace_to_restore==nil {
         // An unvisited workspace tab may outlive the index that vouched
         // for its external paths. Recheck them against the new catalog.
         if tab.reindexed {

@@ -29,7 +29,8 @@ apply_project_defaults :: proc(a:^Editor) {
     if layout.left_width>0 { a.left_width=layout.left_width }
     if layout.right_width>0 { a.right_width=layout.right_width }
     if layout.bottom_height>0 { a.bottom_height=layout.bottom_height }
-    if len(a.project.graphs)>0 {
+    a.initial_navigation=len(a.project.graphs)==0
+    if !a.initial_navigation {
         id:=layout.active_graph
         if e.graph_by_id(&a.project,id)==nil { id=a.project.graphs[len(a.project.graphs)-1].id }
         open_graph(a,id)

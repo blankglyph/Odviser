@@ -299,7 +299,7 @@ switch_view_mode :: proc(a:^Editor,mode:View_Mode) {
     }
     set_catalog_selected_entry(a,entry)
     if mode==.Relationships {
-        if a.catalog==nil { a.viewing=false; a.status="Indexing source for Relationships..."; return }
+        if a.catalog==nil { a.initial_navigation=true; a.viewing=false; a.status="Indexing source for Relationships..."; return }
         if entry!=nil { open_declaration_relationships(a,entry) } else { open_relations(a,.Import,keep_filters=true) }
         a.visual_code_selection_unavailable=selection.kind==.Container || (selection.kind==.Declaration && entry!=nil && !visual_code_declaration_available(entry))
         if selection.kind==.Container && selection.container_kind==.File {
