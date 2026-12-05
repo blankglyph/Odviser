@@ -395,19 +395,21 @@ recent_menu_ui :: proc(a:^Editor,rect:ui.Rect,fresh,enter:bool,w,h:i32) {
         row(ctx,RECENT_ROW_HEIGHT); r:=ui.layout_next(ctx); id:=ui.get_id(ctx,i)
         hovered:=ui.hot(ctx,r)
         if hovered && !m.keyboard { m.recent_selected=i }
+        if !fresh {
+            if ui.pressed_over(ctx,r) { ctx.active=id }
+            if ctx.active==id && ui.released_over(ctx,r) || m.keyboard && m.recent_selected==i && enter { chosen=i }
+        }
         if m.keyboard && m.recent_selected==i || !m.keyboard && hovered { ui.draw_rect(ctx,r,ctx.style.colors[.BUTTON_HOVER]) }
         name:=filepath.base(item.root); if name=="" { name=item.root }
         kind:="Source" if item.explore_only else "Project"
+        // This frame is presented before the editor saves and switches.
+        if chosen==i { name=fmt.tprintf("Opening %s…",name) }
         path_rect:=ui.Rect{r.x+8,r.y+22,max(0,r.w-16),22}
         kind_width:=ctx.text_width(ctx.style.font,kind)+2*ctx.style.padding
         name_width:=max(0,path_rect.w-kind_width)
         ui.draw_control_text(ctx,fit_text(name,f32(max(0,name_width-2*ctx.style.padding)),ui_font_size(ctx.style.font)),{path_rect.x,r.y,name_width,24},.TEXT)
         ui.draw_control_text(ctx,kind,{path_rect.x+name_width,r.y,kind_width,24},.SECONDARY_TEXT)
         ui.draw_control_text(ctx,recent_path_label(ctx,item.root,path_rect.w-2*ctx.style.padding),path_rect,.SECONDARY_TEXT)
-        if !fresh {
-            if ui.pressed_over(ctx,r) { ctx.active=id }
-            if ctx.active==id && ui.released_over(ctx,r) || m.keyboard && m.recent_selected==i && enter { chosen=i }
-        }
     }
     ui.end_window(ctx)
     if chosen>=0 { a.pending_recent=a.recent_projects[chosen]; close_popup(a) }

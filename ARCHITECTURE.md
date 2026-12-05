@@ -110,7 +110,7 @@ The editor runs every frame with `context.allocator` set to the session arena, w
 | --- | --- | --- |
 | `context.temp_allocator` | Labels, tooltips and other per-frame text (pass it explicitly, e.g. `relative_path(...,context.temp_allocator)`) | End of every frame |
 | `session_arena` | Editor identities and paths that must outlive a frame | Exit |
-| `document_arena` (`install_project_data` in `main.odin`) | `a.project` | When load, undo/redo, project switch or compaction installs a fresh copy; compaction runs at a frame start every `DOCUMENT_COMPACT_EDITS` checkpoints |
+| `document_arena` (`adopt_document` in `main.odin`) | `a.project` | Project switches take ownership of the validated document arena. Startup, undo/redo and compaction install a snapshot. Compaction runs at a frame start every `DOCUMENT_COMPACT_EDITS` checkpoints. |
 | `Source_Buffer` (`source_store.odin`) | Source view documents and opened file text | When the view, the bottom panel and Back/Forward (capped at 64 entries) release their references |
 | Index job | Catalog entries, relationships, source snapshots and placeholders | On reindex or project switch |
 | Editor syntax store | Parsed files in individually owned arenas | On file replacement, deletion, project switch or editor exit |
