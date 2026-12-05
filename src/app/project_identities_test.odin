@@ -147,6 +147,9 @@ project_declarations_and_layouts_follow_copies_and_moves :: proc(t:^testing.T) {
     for item in raw.annotations { testing.expect(t,strings.has_prefix(item.key,".")) }
     for layout in raw.layouts {
         testing.expectf(t,!strings.contains(layout.key,original) && !strings.contains(layout.key,a.catalog.root),"Absolute layout: %s",layout.key)
+        for key in layout.relationship_keys {
+            testing.expect(t,!strings.contains(key,original) && !strings.contains(key,a.catalog.root))
+        }
     }
     testing.expect(t,string(e.snapshot(&a.project))==before,"Saving must not rewrite active catalog keys")
     if !testing.expect_value(t,e.write_metadata_file(e.project_path(copy),disk),"") { return }

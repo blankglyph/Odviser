@@ -126,7 +126,12 @@ apply_file_frame_positions :: proc(a:^Editor) {
 }
 
 set_relationship_file_grouping :: proc(a:^Editor, grouped:bool) {
-    if !relation_view(a) || grouped==a.group_by_file { return }
+    if grouped==a.group_by_file || !relationship_controls_available(a,grouping=true) { return }
+    if !a.viewing {
+        a.group_by_file=grouped
+        a.persistence.workspace_dirty=true
+        return
+    }
     cancel_canvas_gesture(a)
     store_view(a)
     a.group_by_file=grouped

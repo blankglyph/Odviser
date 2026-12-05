@@ -231,7 +231,7 @@ relationship_filter_controls :: proc(a:^Editor,layout:^Relationship_Filter_Layou
     filters:=active
     labels:=RELATIONSHIP_FILTER_LABELS
     colors:=RELATIONSHIP_COLORS
-    enabled:=relation_view(a)
+    enabled:=relationship_controls_available(a)
     start:=0
     for end in layout.row_ends[:layout.rows] {
         ui.layout_row(ctx,layout.widths[start:end],RELATIONSHIP_FILTER_HEIGHT)
@@ -307,7 +307,7 @@ graph_header :: proc(a:^Editor) {
             layout:=ui.get_layout(ctx)
             ui.layout_set_next(ctx,{layout.x,layout.row_y,layout.height+2*ctx.style.padding+ctx.text_width(ctx.style.font,label),layout.height},true)
             grouped:=a.group_by_file
-            if .CHANGE in ui.checkbox(ctx,label,&grouped,relation_view(a)) { set_relationship_file_grouping(a,grouped) }
+            if .CHANGE in ui.checkbox(ctx,label,&grouped,relationship_controls_available(a,grouping=true)) { set_relationship_file_grouping(a,grouped) }
             if call_path_active(a) { call_path_header(a); ui.end_window(ctx); return }
             ui.layout_row(ctx,[]i32{88,88,-1},24)
             reset_layout_button(a)

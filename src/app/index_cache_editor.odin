@@ -171,8 +171,10 @@ install_index_view :: proc(a:^Editor,restored_edit:bool) {
     initial:=a.initial_navigation
     pane:=a.source_tab
     if a.view_mode==.Relationships {
-        if !strings.has_prefix(a.view_key,"relationships:path:") || !open_call_query(a,a.call_query) {
-            open_relations(a,.Import,keep_filters=initial)
+        if !strings.has_prefix(a.view_key,"relationships:path:") || !restore_call_query(a,a.call_query) {
+            // A fresh tab has nil filters and inherits Imports. Reindexing
+            // must never clear a live tab's explicit set (including empty).
+            open_relations(a,.Import,keep_filters=true)
         }
     } else if !restored_edit && a.view_mode==.VisualCode && (a.explore_only || e.graph_by_id(&a.project,a.active_graph)==nil) {
         open_procedure_root(a)

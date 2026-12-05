@@ -363,6 +363,22 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
         graph.catalog_selected_index=-1
         restored=restore_navigation(a,graph)
     }
+    if !restored && saved.mode==.Relationships {
+        // Keep this tab's projection and filters. The old selection, source
+        // preview and camera belong to the unavailable neighborhood.
+        a.view_mode=.Relationships
+        forget_view_selection(a)
+        set_catalog_selected_entry(a,nil)
+        graph,has_graph:=saved.graph.?
+        if !has_graph && entry!=nil { open_declaration_relationships(a,entry) }
+        else if !has_graph { open_relations(a,.Import,keep_filters=true) }
+        else if graph.kind==.Overview { open_overview(a) }
+        else { open_relations(a,graph.relation_kind,keep_filters=true) }
+        if has_graph { a.status="Relationship target missing or ambiguous. Showing the project map with your filters." }
+        a.mode_views=saved.mode_views
+        a.source_tab=pane
+        return
+    }
     set_catalog_selected_entry(a,entry)
     if restored {
         if selection.kind!=.None { retain_view_selection(a,selection) }
