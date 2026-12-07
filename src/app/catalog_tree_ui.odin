@@ -14,6 +14,14 @@ CATALOG_TREE_DISCLOSURE_WIDTH :: 18
 Catalog_Kinds :: bit_set[e.Catalog_Kind]
 ALL_CATALOG_KINDS :: ~Catalog_Kinds{}
 
+draw_tree_guides :: proc(ctx:^ui.Context,origin_x:i32,disclosure:ui.Rect) {
+    // Anchor guides to their ancestor columns even when the row's indent is clamped.
+    for offset:=i32(0); offset+CATALOG_TREE_INDENT<=disclosure.x-origin_x; offset+=CATALOG_TREE_INDENT {
+        x:=origin_x+offset+disclosure.w/2
+        ui.draw_rect(ctx,{x,disclosure.y,1,disclosure.h},ctx.style.colors[.BORDER])
+    }
+}
+
 catalog_kind_checkboxes :: proc(a:^Editor) {
     ctx:=&a.ui
     height :: 18
@@ -275,9 +283,7 @@ catalog_tree_ui :: proc(a:^Editor) {
             }
             ui.draw_rect(ctx,bar,color)
         }
-        if indent>=CATALOG_TREE_INDENT {
-            ui.draw_rect(ctx,{disclosure.x-CATALOG_TREE_INDENT+disclosure.w/2,rect.y,1,rect.h},ctx.style.colors[.BORDER])
-        }
+        draw_tree_guides(ctx,rect.x,disclosure)
         if item.has_children {
             arrow:=ui.Icon.EXPANDED if item.expanded else ui.Icon.COLLAPSED
             ui.draw_icon(ctx,arrow,disclosure,ctx.style.colors[.TEXT])

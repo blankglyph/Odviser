@@ -85,6 +85,47 @@ when ODIN_TEST {
     }
 
     @(test)
+    explorer_guides_continue_through_expanded_files :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a:=catalog_cache_test_editor(); defer destroy_catalog_tree_cache(&a.catalog_tree_cache)
+        defer clear_catalog_tree_expansion(&a.catalog_expanded)
+        ctx:=&a.ui; ui.init(ctx,nil,nil); defer ui.destroy(ctx)
+        ctx.text_width=proc(_:ui.Font,s:string)->i32 { return i32(len(s))*7 }
+        ctx.text_height=proc(_:ui.Font)->i32 { return 14 }
+        a.view_mode=.Relationships
+        file_key:=catalog_tree_path_key(.File,a.catalog.entries[1].source.file)
+
+        for expanded in ([]bool{false,true,false}) {
+            set_catalog_tree_expansion(&a.catalog_expanded,file_key,expanded)
+            ui.begin(ctx)
+            _=ui.begin_window(ctx,"Catalog",{0,0,250,250},{.NO_TITLE,.NO_SCROLL})
+            catalog_tree_ui(a)
+            ui.end_window(ctx); ui.end(ctx)
+
+            body:=a.catalog_tree_area
+            guide_x:=body.x+ctx.style.padding+CATALOG_TREE_DISCLOSURE_WIDTH/2
+            guide_y:=body.y+ctx.style.padding
+            // Project, two directories, a file, then its three declarations when expanded.
+            expected:=[7]int{0,1,1,2,3,3,3}
+            testing.expect_value(t,len(a.catalog_tree_cache.rows),7 if expanded else 4)
+            for index in 0..<7 {
+                count:=expected[index] if expanded || index<4 else 0
+                for level in 0..<3 {
+                    guide:=ui.Rect{guide_x+i32(level)*CATALOG_TREE_INDENT,guide_y+i32(index)*CATALOG_TREE_ROW_HEIGHT,1,CATALOG_TREE_ROW_HEIGHT}
+                    found:=false
+                    for item in ctx.commands {
+                        if rect,ok:=item.variant.(ui.Command_Rect); ok && item.clip==body && rect.rect==guide && rect.color==ctx.style.colors[.BORDER] {
+                            found=true; break
+                        }
+                    }
+                    testing.expect_value(t,found,level<count)
+                }
+            }
+        }
+    }
+
+    @(test)
     catalog_kind_checkbox_clicks_filter_the_cached_tree :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)

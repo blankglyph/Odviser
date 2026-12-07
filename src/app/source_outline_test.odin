@@ -82,6 +82,17 @@ source_outline_bulk_buttons_toggle_groups_in_the_displayed_file :: proc(t:^testi
     testing.expect_value(t,len(source_outline_visible(outline)),3)
     if !testing.expect(t,memory_overview_click_text(a,draw,"Expand all",true)) { return }
     testing.expect_value(t,len(source_outline_visible(outline)),6)
+    ui.begin(&a.ui); draw(a); ui.end(&a.ui)
+    body:=source_outline_container(a).body
+    guide_x:=body.x+a.ui.style.padding+CATALOG_TREE_DISCLOSURE_WIDTH/2
+    guides:=0
+    for item in a.ui.commands {
+        if rect,ok:=item.variant.(ui.Command_Rect); ok && item.clip==body && rect.rect.x==guide_x &&
+           rect.rect.w==1 && rect.rect.h==SOURCE_OUTLINE_ROW_HEIGHT && rect.color==a.ui.style.colors[.BORDER] {
+            guides+=1
+        }
+    }
+    testing.expect_value(t,guides,3)
     source_outline_jump(a,1)
     if !testing.expect(t,memory_overview_click_text(a,draw,"Collapse all",true)) { return }
     testing.expect_value(t,len(source_outline_visible(outline)),3)

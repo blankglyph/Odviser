@@ -66,6 +66,7 @@ source_outline_ui :: proc(a:^Editor) {
         if ui.button_pressed(ctx,jump_id,target) { source_outline_jump(a,index) }
 
         ui.list_row_background(ctx,rect,outline.selected==index+1,ctx.focus_id==jump_id)
+        draw_tree_guides(ctx,layout.x,disclosure)
         if symbol.child_count>0 {
             if ctx.focus_id==fold_id { ui.draw_rect(ctx,disclosure,ctx.style.colors[.BUTTON_FOCUS]) }
             arrow:=ui.Icon.COLLAPSED if symbol.collapsed else ui.Icon.EXPANDED
