@@ -46,6 +46,29 @@ memory_reset_timeline_reads_one_reset_as_time :: proc(t:^testing.T) {
         testing.expectf(t,texts[reset_timeline_note(kind)],"Missing note for %v",kind)
     }
 
+    // Group rules span the chart, while rules between sites stay in the label column.
+    plot_start:i32
+    for command in a.ui.commands {
+        if text,ok:=command.variant.(ui.Command_Text); ok && text.str=="Before the reset" { plot_start=text.pos.x-a.ui.style.padding; break }
+    }
+    ui.push_id(&a.ui,"Cleanup results")
+    sites:=ui.get_container(&a.ui,"Sites")
+    ui.pop_id(&a.ui)
+    row_rules,group_rules:=0,0
+    for command in a.ui.commands {
+        if command.clip!=sites.body { continue }
+        divider,ok:=command.variant.(ui.Command_Rect)
+        if !ok || divider.rect.h!=1 || divider.rect.x>=plot_start { continue }
+        if divider.color==MEMORY_GRID_BORDER {
+            row_rules+=1
+            testing.expect(t,divider.rect.x+divider.rect.w<plot_start)
+        } else if divider.color==a.ui.style.colors[.BORDER] && divider.rect.x+divider.rect.w>plot_start {
+            group_rules+=1
+        }
+    }
+    testing.expect(t,row_rules>0)
+    testing.expect_value(t,group_rules,card(kinds)-1)
+
     // A row selects its site for the Source evidence panel.
     target:= -1
     for item,i in v.result.items {

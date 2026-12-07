@@ -34,7 +34,7 @@ Start with the bundled demo below. It follows one value from a wire on the canva
 | If you want to understand… | Read |
 | --- | --- |
 | Why a branch runs, which value a wire carries, or why a connection broke | [Reading a procedure graph](procedure-graphs.md) |
-| Who owns an allocation, what can retire it, and where the evidence ends | [Using the Memory overview](procedure-graphs.md#see-where-a-projects-memory-lives) · [Verified cases and current limits](memory-verification.md) |
+| Who owns an allocation, what can retire it, and where the evidence ends | [Using the Memory overview](procedure-graphs.md#see-where-a-projects-memory-lives) · [Verified cases and current limits](memory-verification.md) · [How the overview is generated](memory-overview-internals.md) |
 | How Odviser finds callers, resolves names, and connects a card to its source | [Following a name from source to the canvas](exploring-source.md) |
 | What Save, Generate, Check, and Run do to a project | [Project files, source edits, and compiler jobs](project-files.md) |
 | Where to change a gesture, a widget, or an operator, and how to test it | [Following an editor change through the code](editor-and-tests.md) |

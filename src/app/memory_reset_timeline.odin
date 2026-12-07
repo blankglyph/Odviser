@@ -138,13 +138,17 @@ cleanup_reset_timeline :: proc(a:^Editor,reset:e.Cleanup_Reset) {
             key:=Row_Key{kind,finding.site.entry,finding.site.source,finding.site.label}
             if drawn[key] { continue }
             drawn[key]=true
-            if first || kind!=previous {
+            starts_group:=first || kind!=previous
+            if starts_group {
                 row(ctx,RESET_HEADING_HEIGHT); h:=ui.layout_next(ctx)
+                if !first { ui.draw_rect(ctx,{h.x,h.y-1,plot_x1-h.x,1},ctx.style.colors[.BORDER]) }
                 ui.draw_control_text(ctx,cleanup_kind_title(kind),{h.x,h.y+4,label_w,h.h-4},.TITLE_TEXT)
                 ui.draw_control_text(ctx,fit_text(reset_timeline_note(kind),f32(plot_x1-plot_x0),14),{plot_x0,h.y+4,plot_x1-plot_x0,h.h-4},.SECONDARY_TEXT)
                 previous=kind; first=false
             }
             row(ctx,RESET_ROW_HEIGHT); r:=ui.layout_next(ctx)
+            // Guide the eye between labels and leave the plotted spans clear.
+            if !starts_group { ui.draw_rect(ctx,{r.x,r.y-1,min(label_w,r.w),1},MEMORY_GRID_BORDER) }
             if ui.intersection(ui.clip(ctx),r).h<=0 { continue }
             ui_id(ctx,i+1); id:=ui.get_id(ctx,"reset row"); ui.pop_id(ctx)
             if ui.button_pressed(ctx,id,r) { v.finding=i }
