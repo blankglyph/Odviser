@@ -86,8 +86,8 @@ render_controls :: proc(commands:[]ui.Draw_Item) {
                 radius:=f32(min(r.w,r.h))/2-1
                 gfx.circle(center,radius,c,inner_radius=radius-1.5)
                 if cmd.id==.RADIO_ON { gfx.circle(center,radius*0.48,c) }
-            case .EXPANDED: gfx.triangle(center+gfx.Vector2{-half,-half/2},center+gfx.Vector2{half,-half/2},center+gfx.Vector2{0,half},c)
-            case .COLLAPSED: gfx.triangle(center+gfx.Vector2{-half/2,-half},center+gfx.Vector2{half,0},center+gfx.Vector2{-half/2,half},c)
+            case .COLLAPSED,.EXPANDED:
+                gfx.disclosure_arrow(center,min(8,f32(min(r.w,r.h))*4/9),cmd.id==.EXPANDED,c)
             case .ARROW_LEFT,.ARROW_RIGHT:
                 dx:=half/2 if cmd.id==.ARROW_RIGHT else -half/2
                 tip:=center+gfx.Vector2{dx,0}

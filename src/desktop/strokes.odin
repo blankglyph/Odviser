@@ -157,6 +157,16 @@ arrowhead :: proc(base,tip,direction:Vector2,half_span,width:f32,color:Color) {
     arrowhead_mesh(&vertices,base,tip,direction,half_span,width,color,state.scale)
 }
 
+// Rotate the same triangle about its centroid. Snap that pivot to the
+// physical pixel grid so a quarter turn preserves coverage on small icons.
+disclosure_arrow :: proc(center:Vector2,span:f32,expanded:bool,color:Color) {
+    scale:=state.scale
+    if scale<=0 { return }
+    pivot:=Vector2{math.round(center.x*scale),math.round(center.y*scale)}/scale
+    direction:=Vector2{0,1} if expanded else Vector2{1,0}
+    arrowhead(pivot-direction*(span/4),pivot+direction*(span/2),direction,span/2,0,color)
+}
+
 arrowhead_mesh :: proc(batch:^[dynamic]sdl.Vertex,base,tip,direction:Vector2,half_span,width:f32,color:Color,scale:f32) {
     length:=distance(base,tip)
     if length<=0 || half_span<=0 || scale<=0 || color.a==0 { return }
@@ -183,7 +193,12 @@ arrowhead_mesh :: proc(batch:^[dynamic]sdl.Vertex,base,tip,direction:Vector2,hal
         outer:=vertex(base-direction*feather+across*(half_span+wing_offset),scale,transparent)
         join:=vertex(base+across*neck,scale,tint)
         shoulder:=vertex(base-direction*feather+across*(neck+feather),scale,transparent)
-        append(batch,center,join,inner_tip,join,inner,inner_tip)
+        if width==0 {
+            // A standalone triangle has no shaft interrupting the base edge.
+            join=vertex(base+direction*feather,scale,tint)
+            shoulder=vertex(base-direction*feather,scale,transparent)
+        } else { append(batch,center,join,inner_tip) }
+        append(batch,join,inner,inner_tip)
         append(batch,inner,outer,outer_tip,inner,outer_tip,inner_tip)
         append(batch,join,shoulder,outer,join,outer,inner)
     }
