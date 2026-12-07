@@ -96,7 +96,7 @@ when ODIN_TEST {
             gate:bool; hold_catalog_index(a,&gate)
             if !testing.expect(t,main_menu_enabled(a,.Source) && a.catalog==nil) { return }
             if mode==.Source { select_catalog_container(a,.File,file) }
-            else { switch_view_mode(a,.Relationships); a.relation_depth=3; a.relationship_filters=e.Relationship_Filter{.Call} }
+            else { switch_view_mode(a,.Relationships); a.relation_depth=3; a.relationship_filters=e.Relationship_Filter{} }
             a.include_dependencies=true; a.persistence.workspace_dirty=true
             testing.expect_value(t,save_editor_workspace(a),"")
             sync.atomic_store(&gate,true); thread.join(a.index_job.worker); service_index_job(a)
@@ -107,7 +107,7 @@ when ODIN_TEST {
                     testing.expect(t,editor.source_view_content.available && same_path(editor.source_location.file,file) &&
                                    strings.contains(editor.source_text,"chosen :: 42"))
                 } else {
-                    testing.expect(t,relation_view(editor) && editor.relation_depth==3 && active_relationship_filters(editor)=={.Call})
+                    testing.expect(t,relation_view(editor) && editor.relation_depth==3 && package_relationship_view(editor) && active_relationship_filters(editor)=={.Import})
                 }
             }
             if mode==.Source {

@@ -51,21 +51,23 @@ call_path_picker_arrows_and_source_tab :: proc(t:^testing.T) {
     switch_view_mode(a,.Relationships)
     frame(a,false)
     colors:=RELATIONSHIP_COLORS
+    declaration_filters:=e.Relationship_Filter{.Call,.Type,.Data,.Uncertain}
     for label,category in RELATIONSHIP_FILTER_LABELS {
         matched:=false
         for command in a.ui.commands {
             text,ok:=command.variant.(ui.Command_Text)
             if !ok || text.str!=label { continue }
-            matched=text.color==transmute(ui.Color)colors[category]
+            matched=true
+            testing.expectf(t,text.color==transmute(ui.Color)colors[category],"%s filter label matches its wire color",label)
             break
         }
-        testing.expectf(t,matched,"%s filter label matches its wire color",label)
+        testing.expectf(t,matched==(category in declaration_filters),"%s filter visibility matches declaration scope",label)
     }
     if !click_label(t,a,"All") || !testing.expect(t,active_relationship_filters(a)=={} && len(a.view.links)==0) { return }
     if !click_label(t,a,"Calls") || !testing.expect(t,active_relationship_filters(a)=={.Call}) { return }
-    if !click_label(t,a,"All") || !testing.expect(t,active_relationship_filters(a)==e.ALL_RELATIONSHIP_CATEGORIES) { return }
+    if !click_label(t,a,"All") || !testing.expect(t,active_relationship_filters(a)==declaration_filters) { return }
     if !click_label(t,a,"Data") { return }
-    filters:=e.ALL_RELATIONSHIP_CATEGORIES-e.Relationship_Filter{.Data}
+    filters:=declaration_filters-{.Data}
     if !testing.expect(t,active_relationship_filters(a)==filters) { return }
     view_key:=a.view_key
     a.view.pan={137,-91}; a.view.zoom=.79

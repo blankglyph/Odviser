@@ -197,21 +197,30 @@ RELATIONSHIP_FILTER_COUNT :: len(RELATIONSHIP_FILTER_LABELS)+1
 RELATIONSHIP_FILTER_ALL_LABEL :: "All"
 
 Relationship_Filter_Layout :: struct {
+    available:e.Relationship_Filter,
+    categories:[RELATIONSHIP_FILTER_COUNT]e.Relationship_Category,
     widths:[RELATIONSHIP_FILTER_COUNT]i32,
     row_ends:[RELATIONSHIP_FILTER_COUNT]int,
     rows:int,
 }
 
-relationship_filter_layout :: proc(ctx:^ui.Context,workspace_width:f32) -> Relationship_Filter_Layout {
+relationship_filter_layout :: proc(a:^Editor,workspace_width:f32) -> Relationship_Filter_Layout {
+    if package_relationship_view(a) { return {} }
+    ctx:=&a.ui
     width:=max(1,i32(workspace_width)-2*ctx.style.padding)
-    layout:Relationship_Filter_Layout
+    available:=available_relationship_filters(a)
+    layout:=Relationship_Filter_Layout{available=available}
     padding:=RELATIONSHIP_FILTER_HEIGHT+2*ctx.style.padding
     layout.widths[0]=min(width,padding+ctx.text_width(ctx.style.font,RELATIONSHIP_FILTER_ALL_LABEL))
+    count:=1
     for label,category in RELATIONSHIP_FILTER_LABELS {
-        layout.widths[int(category)+1]=min(width,padding+ctx.text_width(ctx.style.font,label))
+        if category not_in available { continue }
+        layout.categories[count]=category
+        layout.widths[count]=min(width,padding+ctx.text_width(ctx.style.font,label))
+        count+=1
     }
     used:i32
-    for cell,index in layout.widths {
+    for cell,index in layout.widths[:count] {
         if used>0 && used+ctx.style.spacing+cell>width {
             layout.row_ends[layout.rows]=index
             layout.rows+=1
@@ -220,7 +229,7 @@ relationship_filter_layout :: proc(ctx:^ui.Context,workspace_width:f32) -> Relat
         if used>0 { used+=ctx.style.spacing }
         used+=cell
     }
-    layout.row_ends[layout.rows]=len(layout.widths)
+    layout.row_ends[layout.rows]=count
     layout.rows+=1
     return layout
 }
@@ -237,14 +246,14 @@ relationship_filter_controls :: proc(a:^Editor,layout:^Relationship_Filter_Layou
         ui.layout_row(ctx,layout.widths[start:end],RELATIONSHIP_FILTER_HEIGHT)
         for index in start..<end {
             if index==0 {
-                all:=filters==e.ALL_RELATIONSHIP_CATEGORIES
+                all:=filters==layout.available
                 mixed:=filters!={} && !all
                 if .CHANGE in ui.checkbox(ctx,RELATIONSHIP_FILTER_ALL_LABEL,&all,enabled,mixed) {
-                    filters=e.ALL_RELATIONSHIP_CATEGORIES if all else {}
+                    filters=layout.available if all else {}
                 }
                 continue
             }
-            category:=e.Relationship_Category(index-1)
+            category:=layout.categories[index]
             checked:=category in filters
             if .CHANGE in ui.checkbox(ctx,labels[category],&checked,enabled,label_color=transmute(ui.Color)colors[category]) {
                 if checked { filters+={category} } else { filters-={category} }
@@ -257,7 +266,7 @@ relationship_filter_controls :: proc(a:^Editor,layout:^Relationship_Filter_Layou
 
 graph_header_extra_height :: proc(a:^Editor,width:f32) -> f32 {
     if a.view_mode!=.Relationships || call_path_active(a) { return 0 }
-    rows:=relationship_filter_layout(&a.ui,width).rows
+    rows:=relationship_filter_layout(a,width).rows
     return f32(rows)*f32(RELATIONSHIP_FILTER_HEIGHT+a.ui.style.spacing)
 }
 
@@ -316,10 +325,13 @@ graph_header :: proc(a:^Editor) {
             title:="Choose a declaration to explore"
             if relation_view(a) {
                 title=a.view.name
-                if a.relation_focus=="" { title="Project overview" if a.relation_overview else "Project packages" }
+                if a.relation_focus=="" {
+                    if a.relation_overview { title="Project overview" }
+                    else if package_relationship_view(a) { title="Project packages" }
+                }
             }
             ui.label(ctx,short_text(title,50))
-            filter_layout:=relationship_filter_layout(ctx,r.width)
+            filter_layout:=relationship_filter_layout(a,r.width)
             relationship_filter_controls(a,&filter_layout)
             body_width:=ui.get_layout(ctx).body.w
             depth_width:=i32(120)

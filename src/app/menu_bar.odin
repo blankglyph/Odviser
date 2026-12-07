@@ -159,24 +159,44 @@ toolbar :: proc(a:^Editor,w:f32) {
     ui.draw_rect(ctx,{0,height-1,i32(w),1},ctx.style.colors[.BORDER])
     layout:=ui.get_layout(ctx)
     body:=layout.body
-    memory_label :: "Memory overview"
-    memory_width:=ctx.text_width(ctx.style.font,memory_label)+2*ctx.style.padding+12
-    brand_width:=i32(108) if w>=465+f32(memory_width+ctx.style.spacing) else i32(35)
-    widths:=[7]i32{brand_width,48,48,52,54,50,-1}
+    views:=[?]struct { command:Menu_Command, tab:Tab_Action, label:string, icon:ui.Icon }{
+        {.ProjectPackages,.Packages,"Project packages",.FOLDER},
+        {.ProjectOverview,.Overview,"Project overview",.BRAND},
+        {.MemoryOverview,.MemoryOverview,"Memory overview",.MEMORY},
+    }
+    spacing:=ctx.style.spacing
+    widths:=[7]i32{35,48,48,52,54,50,-1}
     read_only_label :: "Read-only"
     if a.explore_only { widths[4],widths[5]=50,ctx.text_width(ctx.style.font,read_only_label)+16 }
-    fixed_width:=i32(len(widths)-1)*ctx.style.spacing
-    for width in widths[:len(widths)-1] { fixed_width+=width }
-    compact_memory:=fixed_width+memory_width>body.w
-    if compact_memory { memory_width=min(32,body.w) }
-    // At narrow widths the project caption and progress share a second line.
-    stacked:=body.w-fixed_width-memory_width-ctx.style.spacing<240
+    menu_width:=i32(len(widths)-1)*spacing
+    for width in widths[:len(widths)-1] { menu_width+=width }
+    view_widths:[len(views)]i32
+    view_gaps:=i32(len(views)-1)*spacing
+    views_width:=view_gaps
+    for view,i in views {
+        view_widths[i]=ctx.text_width(ctx.style.font,view.label)+2*ctx.style.padding+12
+        views_width+=view_widths[i]
+    }
+    compact:=menu_width+views_width>body.w
+    if compact {
+        icon_width:=clamp((body.w-view_gaps)/i32(len(views)),0,32)
+        for &width in view_widths { width=icon_width }
+        views_width=view_gaps+i32(len(views))*icon_width
+    }
+    views_x:=body.x+body.w-views_width
+    width_before_views:=max(0,views_x-spacing-body.x)
+    views_below:=menu_width+views_width>body.w
+    left:=body
+    if !views_below { left.w=width_before_views }
+    brand_extra :: 108-35
+    if !compact && left.w>=menu_width+brand_extra { widths[0]+=brand_extra; menu_width+=brand_extra }
+    // Give progress its own line when it would be squeezed between the menus and views.
+    stacked:=left.w-menu_width<240 || views_below
     control_height:=i32(28)
     layout.next_row+=3
     if stacked { control_height=22; layout.next_row=1-body.y }
-    memory_rect:=ui.Rect{body.x+body.w-memory_width,body.y+layout.next_row,memory_width,control_height}
-    left:=body
-    left.w=max(0,body.w-memory_width-ctx.style.spacing)
+    view_rect:=ui.Rect{views_x,body.y+layout.next_row,0,control_height}
+    if views_below { view_rect.y,view_rect.h=23,height-24 }
     if stacked { left.y=0; left.h=24 }
     ui.push_clip_rect(ctx,left)
     ui.layout_row(ctx,widths[:],control_height)
@@ -212,18 +232,23 @@ toolbar :: proc(a:^Editor,w:f32) {
     caption:=ui.intersection(ui.layout_next(ctx),left)
     ui.pop_clip_rect(ctx)
     if stacked { caption={body.x,23,body.w,height-23} }
+    if views_below { caption.w=width_before_views }
     stage,completed,total:=project_loading_progress(a)
     if stage!="" { draw_job_progress(ctx,caption,stage,completed,total) }
     else { ui.draw_control_text(ctx,a.root,caption,.SECONDARY_TEXT) }
 
-    ui.layout_set_next(ctx,memory_rect,false)
-    memory_options:=ui.Options{.ALIGN_CENTER}
-    if !main_menu_enabled(a,.MemoryOverview) { memory_options+={.NO_INTERACT} }
-    if cleanup_tab_active(a) { memory_options+={.SELECTED} }
-    label,icon:=memory_label,ui.Icon.NONE
-    if compact_memory { label,icon="",.MEMORY }
-    if .SUBMIT in ui.button(ctx,label,icon,memory_options) && a.popup==.None {
-        main_menu_run(a,.MemoryOverview)
+    active_view:=Tab_Action.None
+    if a.tabs.active>=0 && a.tabs.active<len(a.tabs.items) { active_view=a.tabs.items[a.tabs.active].map_kind }
+    for view,i in views {
+        view_rect.w=view_widths[i]
+        ui.layout_set_next(ctx,view_rect,false)
+        options:=ui.Options{.ALIGN_CENTER}
+        if !main_menu_enabled(a,view.command) { options+={.NO_INTERACT} }
+        if active_view==view.tab { options+={.SELECTED} }
+        label,icon:=view.label,ui.Icon.NONE
+        if compact { label,icon="",view.icon }
+        if .SUBMIT in ui.button(ctx,label,icon,options) && a.popup==.None { main_menu_run(a,view.command) }
+        view_rect.x+=view_rect.w+spacing
     }
 }
 

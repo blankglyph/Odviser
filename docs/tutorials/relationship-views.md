@@ -39,9 +39,9 @@ To move to another declaration, double-click its card, or select it and press **
 
 ## Narrow the map with filters
 
-The checkboxes above the canvas show or hide each kind of relationship. **All** turns every kind on or off. When only some kinds are selected, **All** shows a dash.
+The checkboxes above the canvas show or hide the relationship kinds available in the current view. **All** turns those kinds on or off. When only some kinds are selected, **All** shows a dash.
 
-Clear **Types**, **Data**, and **Imports** to keep only **Calls** and **Uncertain**. Now you can see what `ship` does when it runs. It always calls `accept`, `pick_van`, and `load`. It might also call `audit` or `label`.
+Clear **Types** and **Data** to keep only **Calls** and **Uncertain**. Now you can see what `ship` does when it runs. It always calls `accept`, `pick_van`, and `load`. It might also call `audit` or `label`.
 
 ![The same neighborhood showing only Calls and Uncertain. Green arrows lead from ship to accept, pick_van, and load. Red arrows lead to audit and label.](../screenshots/relationship-filters.png)
 
@@ -83,10 +83,10 @@ Right-click a card and choose **Open source in new tab** to read its source with
 
 ## Zoom out to the whole project
 
-You don't have to start from a declaration.
+Open either map from the top toolbar beside **Memory overview** or from the **View** menu.
 
-- **View → Project packages** opens a tab with one card per package and its imports. In the depot, that is `depot → route`. **Back** in a focused view also opens this map.
-- **View → Project overview** opens a tab with every declaration and the calls, type uses, and data references between them, grouped by package. Double-click any card to focus on it.
+- **Project packages** opens a tab with one card per package and arrows for imports. In the depot, the import arrow is `depot → route`. Unresolved imports are red. **Back** in a focused view also opens this map.
+- **Project overview** opens a tab with declaration relationships and package imports. Double-click any card to focus on it.
 
 Three options in **Source Explorer → Filters** change what every map includes:
 

@@ -747,3 +747,50 @@ memory_overview_toolbar_opens_and_reuses_tab :: proc(t:^testing.T) {
     }
     testing.expect(t,false,"The narrow toolbar still shows the Memory overview button")
 }
+
+@test
+project_map_toolbar_buttons_open_and_reuse_separate_tabs :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+
+    a:=path_test_editor("tests/fixtures/memory_overview",ready=false); defer path_test_close(a)
+    a.tabs.items[0].map_kind=.None
+    a.explore_only=true
+    draw :: proc(a:^Editor) { toolbar(a,1200) }
+    maps:=[?]struct { label:string, kind:Tab_Action, icon:ui.Icon }{
+        {"Project packages",.Packages,.FOLDER}, {"Project overview",.Overview,.BRAND},
+    }
+    catalog:=a.catalog
+    a.catalog=nil
+    for view in maps {
+        path_test_click(t,a,draw,view.label,true)
+        testing.expect_value(t,len(a.tabs.items),1)
+    }
+    a.catalog=catalog
+    tabs:[len(maps)]^Editor_Tab
+    for view,i in maps {
+        path_test_click(t,a,draw,view.label,true)
+        if !testing.expect_value(t,len(a.tabs.items),i+2) { return }
+        tab:=a.tabs.items[a.tabs.active]
+        testing.expect_value(t,tab.map_kind,view.kind)
+        testing.expect(t,relation_view(a) && a.relation_overview==(view.kind==.Overview))
+        tabs[i]=tab
+    }
+
+    for view,i in maps {
+        ui.begin(&a.ui); toolbar(a,400); ui.end(&a.ui)
+        target:ui.Rect
+        for command in a.ui.commands {
+            if icon,ok:=command.variant.(ui.Command_Icon); ok && icon.id==view.icon && icon.rect.x>target.x {
+                target=icon.rect
+            }
+        }
+        if !testing.expectf(t,target.w>0,"Missing narrow toolbar button for %s",view.label) { return }
+        x,y:=target.x+target.w/2,target.y+target.h/2
+        ui.input_mouse_down(&a.ui,x,y,.LEFT); ui.input_mouse_up(&a.ui,x,y,.LEFT)
+        ui.begin(&a.ui); toolbar(a,400); ui.end(&a.ui)
+        service_editor_tab_request(a)
+        testing.expect(t,len(a.tabs.items)==3 && a.tabs.items[a.tabs.active]==tabs[i])
+    }
+}

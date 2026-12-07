@@ -157,7 +157,10 @@ when ODIN_TEST {
         home:=test_project_path(t); root:=persistence_fixture(t,home)
         other:=e.join_path(home,"other")
         testing.expect(t,os.make_directory_all(other)==nil)
-        testing.expect(t,os.write_entire_file(e.join_path(root,"type.odin"),"package sample\nPoint :: struct { x:int }\n")==nil)
+        library:=e.join_path(root,"library")
+        testing.expect(t,os.make_directory_all(library)==nil)
+        testing.expect(t,os.write_entire_file(e.join_path(library,"lib.odin"),"package library\n") == nil)
+        testing.expect(t,os.write_entire_file(e.join_path(root,"type.odin"),"package sample\nimport \"library\"\nPoint :: struct { x:int }\n")==nil)
         a:=layout_test_open(t,home,root); defer switch_test_close(a)
         open_preference_map(t,a); set_relationship_filters(a,{.Type,.Call})
         a.view.pan={11,22}
@@ -172,9 +175,19 @@ when ODIN_TEST {
         set_relationship_file_grouping(a,false)
         new_editor_tab(a)
         a.view_mode=.Relationships; open_declaration_relationships(a,pkg)
-        set_relationship_filters(a,{.Import,.Data})
+        // Older tabs could save declaration categories on a package view.
+        a.relationship_filters=e.Relationship_Filter{.Import,.Data}
+        reload_relationship_view(a)
         project_map_tab(a,.Packages)
-        testing.expect(t,active_relationship_filters(a)=={.Import} && a.relation_focus=="")
+        for &relation in a.catalog.relations { if relation.kind==.Import { relation.unresolved=true } }
+        package_view_key:=a.view_key
+        // A saved package tab can have Imports turned off from the old checkbox.
+        a.relationship_filters=e.Relationship_Filter{}
+        reload_relationship_view(a)
+        if !testing.expect(t,active_relationship_filters(a)=={.Import} && a.relation_focus=="" && len(a.view.links)==1 && a.view_key==package_view_key) { return }
+        link:=a.view.links[0]
+        socket:=e.socket_by_id(e.node_by_id(&a.view,link.from_node),link.from_socket,true)
+        testing.expect(t,socket!=nil && socket.name=="imports" && link.broken)
         file:=e.join_path(root,"main.odin")
         testing.expect(t,os.write_entire_file(file,"package sample\n// shifted\nhelper :: proc() {}\nrun :: proc() { helper() }\n")==nil)
         refresh_index(a); thread.join(a.index_job.worker); service_index_job(a)
@@ -185,9 +198,9 @@ when ODIN_TEST {
         if !testing.expect(t,open_project_directory(a,root)) { return }
         thread.join(a.index_job.worker); service_index_job(a)
         if !testing.expect(t,len(a.tabs.items)==4 && a.tabs.active==3 && !a.persistence.workspace_reset) { return }
-        testing.expect(t,relation_view(a) && active_relationship_filters(a)=={.Import} && a.relation_focus=="")
+        testing.expect(t,relation_view(a) && active_relationship_filters(a)=={.Import} && a.relation_focus=="" && len(a.view.links)==1)
         switch_editor_tab(a,2)
-        testing.expect(t,strings.has_suffix(a.relation_focus,"::package") && active_relationship_filters(a)=={.Import,.Data} &&
+        testing.expect(t,strings.has_suffix(a.relation_focus,"::package") && active_relationship_filters(a)=={.Import} &&
             !a.relation_overview && a.view_key==relationship_view_key(a))
         switch_editor_tab(a,1)
         testing.expect(t,strings.has_suffix(a.relation_focus,"::Point") && active_relationship_filters(a)=={} &&

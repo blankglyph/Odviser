@@ -485,10 +485,13 @@ draw_canvas :: proc(a:^Editor) {
             draw_text("Conditional or unresolved",a.canvas.x+72,y,13,RELATIONSHIP_COLORS[.Uncertain])
         } else if relation_view(a) {
             y:=a.canvas.y+a.canvas.height-26
-            offsets:=[e.Relationship_Category]f32{.Call=16,.Type=72,.Data=126,.Import=174,.Uncertain=241}
+            x:=a.canvas.x+16
+            available:=available_relationship_filters(a)
             colors:=RELATIONSHIP_COLORS
             for label,category in RELATIONSHIP_FILTER_LABELS {
-                draw_text(label,a.canvas.x+offsets[category],y,13,colors[category])
+                if category not_in available { continue }
+                draw_text(label,x,y,13,colors[category])
+                x+=gfx.measure(ui_font,label,13).x+24
             }
             if len(g.nodes)==0 { draw_text("No relationships match these filters",a.canvas.x+30,a.canvas.y+80,19,muted) }
             else if g.zoom<0.35 { draw_text("Wheel zooms / select a declaration for a focused view",a.canvas.x+16,a.canvas.y+34,14,accent) }

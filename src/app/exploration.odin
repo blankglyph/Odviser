@@ -27,16 +27,31 @@ projection_options :: proc(a:^Editor) -> e.Projection_Options {
             depth=max(1,a.relation_depth),relationship_filters=a.relationship_filters}
 }
 
-active_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
+package_relationship_view :: proc(a:^Editor) -> bool {
+    return !a.relation_overview && a.relation_kind==.Import
+}
+
+available_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
+    if package_relationship_view(a) { return {.Import} }
+    if a.relation_focus!="" { return e.ALL_RELATIONSHIP_CATEGORIES-{.Import} }
+    return e.ALL_RELATIONSHIP_CATEGORIES
+}
+
+configured_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
     if filters,custom:=a.relationship_filters.(e.Relationship_Filter); custom { return filters }
     if a.relation_overview { return e.ALL_RELATIONSHIP_CATEGORIES }
     return {e.relationship_category(a.relation_kind)}
 }
 
+active_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
+    if package_relationship_view(a) { return {.Import} }
+    return configured_relationship_filters(a) & available_relationship_filters(a)
+}
+
 // A suspended map still has live tab controls. Only the projection needs
 // the new catalog. Call paths have a separate toolbar without edge filters.
 relationship_controls_available :: proc(a:^Editor,grouping:=false) -> bool {
-    if a.view_mode!=.Relationships { return false }
+    if a.view_mode!=.Relationships || !grouping && package_relationship_view(a) { return false }
     if a.viewing { return grouping || !call_path_active(a) }
     if len(a.tabs.items)==0 { return false }
     tab:=a.tabs.items[a.tabs.active]
@@ -62,13 +77,15 @@ relationship_target :: proc(c:^e.Catalog,key:string) -> ^e.Catalog_Entry {
 
 relationship_projection_options :: proc(a:^Editor) -> e.Projection_Options {
     options:=projection_options(a)
-    options.relationship_filters=active_relationship_filters(a)
+    // The package projection includes both resolved and unresolved imports.
+    if package_relationship_view(a) { options.relationship_filters=nil }
+    else { options.relationship_filters=active_relationship_filters(a) }
     return options
 }
 
 set_relationship_filters :: proc(a:^Editor,filters:e.Relationship_Filter) {
     if !relationship_controls_available(a) { return }
-    a.relationship_filters=filters
+    a.relationship_filters=filters & available_relationship_filters(a)
     a.persistence.workspace_dirty=true
     g:=current_graph(a)
     if g==nil { return }
@@ -113,10 +130,13 @@ frame_relationship_view :: proc(a:^Editor,focus:string) {
 // A restored projection can use newer filters than the saved bookmark.
 relationship_view_key :: proc(a:^Editor) -> string {
     key:string
+    // Keep layouts saved with older filter sets reachable.
+    filters:=configured_relationship_filters(a)
+    if package_relationship_view(a) && .Import not_in filters { filters={.Import} }
     if a.relation_overview {
-        key=fmt.tprintf("overview:v4:%s:dependencies=%v:tests=%v:inactive=%v:depth=%d:filters=%v",a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),active_relationship_filters(a))
+        key=fmt.tprintf("overview:v4:%s:dependencies=%v:tests=%v:inactive=%v:depth=%d:filters=%v",a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),filters)
     } else {
-        key=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),active_relationship_filters(a))
+        key=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),filters)
     }
     return retain_bookmark(a.view_key,key)
 }

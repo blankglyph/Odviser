@@ -146,7 +146,8 @@ editor_tab_caption :: proc(a:^Editor) -> (string,Editor_Tab_Symbol) {
         if relation_view(a) {
             if a.relation_focus=="" {
                 if a.relation_overview { return "Project overview",ui.Icon.BRAND }
-                return "Project packages",Catalog_Tree_Kind.Directory
+                if package_relationship_view(a) { return "Project packages",Catalog_Tree_Kind.Directory }
+                return g.name,ui.Icon.BRAND
             }
             // The first card describes the focus even when a neighbor is selected.
             if len(g.nodes)>0 {
@@ -288,6 +289,7 @@ refresh_switch_mode :: proc(a:^Editor,mode:View_Mode) -> bool {
             saved.graph=location
             saved.navigation=slice.clone_to_dynamic(state.navigation[:],mem.dynamic_arena_allocator(&a.session_arena))
             a.relation_kind=location.relation_kind
+            a.relation_focus=location.relation_focus
             a.relation_overview=location.kind==.Overview
         }
     }

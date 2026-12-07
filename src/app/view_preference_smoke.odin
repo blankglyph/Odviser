@@ -253,15 +253,12 @@ view_preference_smoke_input :: proc(a:^Editor,elapsed:int) {
     case 143,144:
         if scenario_frame==143 { a.view.pan={137,-91}; a.view.zoom=.79 }
         smoke_hover_menu_command(a,.View,"Project packages")
-    case 145,150,154,158,162,167,175,179: smoke_button(.LEFT,true)
-    case 146,151,155,159,163,168,176,180: smoke_button(.LEFT,false)
-    case 148,149: smoke_hover_graph_header(a,"Calls")
+    case 145,162,167,175,179: smoke_button(.LEFT,true)
+    case 146,163,168,176,180: smoke_button(.LEFT,false)
     case 152:
         point:=gfx.Vector2{a.canvas.x+20,a.canvas.y+20}
-        smoke_expect(node_at(a,current_graph(a),point)==0,"The filter test clicks empty canvas space")
+        smoke_expect(node_at(a,current_graph(a),point)==0,"The package map test clicks empty canvas space")
         smoke_mouse(point); smoke_button(.LEFT,true); smoke_button(.LEFT,false)
-    case 153: smoke_hover_graph_header(a,"Types")
-    case 156,157: smoke_hover_graph_header(a,"Data")
     case 160,161: smoke_hover_menu_command(a,.View,"Project overview")
     case 164: switch_view_mode(a,.Source)
     case 165,166: smoke_hover_view_radio(a,.Relationships)
@@ -383,15 +380,21 @@ view_preference_smoke_verify :: proc(a:^Editor,elapsed:int) -> bool {
         smoke_expect(a.view_mode==.Relationships && a.relation_focus=="" && selected_catalog_entry(a)!=nil && a.relation_overview==(scenario_frame==163),
                      fmt.tprintf("Project maps open from View and preserve the selected declaration (step %d, %v, focus %q, selected %v, overview %v)",
                                  scenario_frame,a.view_mode,a.relation_focus,a.entry_key,a.relation_overview))
+        if scenario_frame==147 {
+            header:=ui.get_container(&a.ui,"Graph tabs")
+            smoke_expect(graph_header_extra_height(a,a.graph_workspace.width)==0,"Project packages leaves room for the canvas without a filter row")
+            for command in a.ui.commands {
+                label,ok:=command.variant.(ui.Command_Text)
+                if !ok || !ui.contains(header.rect,label.pos) { continue }
+                smoke_expect(label.str!="All","Project packages has no All filter")
+                for filter in RELATIONSHIP_FILTER_LABELS {
+                    smoke_expect(label.str!=filter,"Project packages has no relationship checkboxes")
+                }
+            }
+        }
     case 152:
         entry:=relationship_workspace_entry(a)
         smoke_expect(a.selected==0 && entry!=nil && a.relation_focus=="","Clearing the canvas selection preserves the selected declaration and project map")
-    case 151,155,159:
-        expected:=e.Relationship_Filter{.Import,.Call}
-        if scenario_frame>=155 { expected+={.Type} }
-        if scenario_frame>=159 { expected+={.Data} }
-        smoke_expect(active_relationship_filters(a)==expected && a.relation_focus=="" && !a.relation_overview,
-                     "Relationship checkboxes combine independently without changing the project map")
     case 169:
         entry:=selected_catalog_entry(a)
         smoke_expect(entry!=nil && a.relation_focus==entry.key && len(a.view.nodes)==1,"Returning from Source opens the selected declaration despite the cached project map")
@@ -406,8 +409,8 @@ view_preference_smoke_verify :: proc(a:^Editor,elapsed:int) -> bool {
         smoke_expect(len(a.tabs.items)==3 && a.tabs.items[a.tabs.active].map_kind==wanted && a.relation_focus=="" && a.relation_overview==(wanted==.Overview),"Each project map reuses its own tab")
         _,symbol:=editor_tab_caption(a)
         smoke_expect(wanted==.Packages && symbol==Catalog_Tree_Kind.Directory || wanted==.Overview && symbol==ui.Icon.BRAND,"Project maps use the folder and graph symbols")
-        expected:=e.Relationship_Filter{.Call,.Type,.Data,.Import} if wanted==.Packages else e.Relationship_Filter{.Call,.Type}
-        smoke_expect(active_relationship_filters(a)==expected,"Each map tab remembers its own relationship filters")
+        expected:=e.Relationship_Filter{.Import} if wanted==.Packages else e.Relationship_Filter{.Call,.Type}
+        smoke_expect(active_relationship_filters(a)==expected,"Project packages displays imports and Project overview remembers its filters")
     case 187:
         smoke_expect(type_root_view(a) && len(a.view.nodes)==1 && selected_catalog_entry(a)!=nil && a.view.pan=={137,-91} && a.view.zoom==.79,"The original type, selection and camera survive both project-map tabs")
         // Restore this test project's local authoring mode for the normal
