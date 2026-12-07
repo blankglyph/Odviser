@@ -312,22 +312,31 @@ graph_header :: proc(a:^Editor) {
             return
         }
         if a.view_mode==.Relationships {
-            label :: "Group by file"
+            packages:=package_relationship_view(a)
+            label:="Show files" if packages else "Group by file"
             layout:=ui.get_layout(ctx)
             ui.layout_set_next(ctx,{layout.x,layout.row_y,layout.height+2*ctx.style.padding+ctx.text_width(ctx.style.font,label),layout.height},true)
-            grouped:=a.group_by_file
-            if .CHANGE in ui.checkbox(ctx,label,&grouped,relationship_controls_available(a,grouping=true)) { set_relationship_file_grouping(a,grouped) }
+            if packages {
+                show:=!a.compact_packages
+                if .CHANGE in ui.checkbox(ctx,label,&show,a.viewing) { set_package_compact(a,!show) }
+            } else {
+                grouped:=a.group_by_file
+                if .CHANGE in ui.checkbox(ctx,label,&grouped,relationship_controls_available(a,grouping=true)) { set_relationship_file_grouping(a,grouped) }
+            }
             if call_path_active(a) { call_path_header(a); ui.end_window(ctx); return }
-            ui.layout_row(ctx,[]i32{88,88,-1},24)
+            if packages { ui.layout_row(ctx,[]i32{88,-1},24) }
+            else { ui.layout_row(ctx,[]i32{88,88,-1},24) }
             reset_layout_button(a)
-            entry:=relationship_workspace_entry(a)
-            if ui.action_button(ctx,"Call paths",e.call_path_procedure(entry)) { start_call_query(a,entry) }
+            if !packages {
+                entry:=relationship_workspace_entry(a)
+                if ui.action_button(ctx,"Call paths",e.call_path_procedure(entry)) { start_call_query(a,entry) }
+            }
             title:="Choose a declaration to explore"
             if relation_view(a) {
                 title=a.view.name
                 if a.relation_focus=="" {
                     if a.relation_overview { title="Project overview" }
-                    else if package_relationship_view(a) { title="Project packages" }
+                    else if packages { title="Project packages" }
                 }
             }
             ui.label(ctx,short_text(title,50))
@@ -335,18 +344,22 @@ graph_header :: proc(a:^Editor) {
             relationship_filter_controls(a,&filter_layout)
             body_width:=ui.get_layout(ctx).body.w
             depth_width:=i32(120)
-            remaining:=body_width-depth_width-4*ctx.style.spacing
+            remaining:=body_width-3*ctx.style.spacing
+            if !packages { remaining-=depth_width+ctx.style.spacing }
             button_width:=clamp((remaining-1)/3,1,65)
             label_width:=max(i32(1),remaining-3*button_width)
-            ui.layout_row(ctx,[]i32{button_width,label_width,button_width,button_width,depth_width},24)
+            widths:=[?]i32{button_width,label_width,button_width,button_width,depth_width}
+            ui.layout_row(ctx,widths[:4] if packages else widths[:],24)
             if button(ctx,"Back") { go_parent(a) }
             if a.relation_focus!="" && a.catalog!=nil {
                 entry:=e.catalog_entry(a.catalog,a.relation_focus); if entry!=nil { ui.label(ctx,fit_text(fmt.tprintf("Neighbors of %s.%s",package_display_name(a,entry),entry.name),f32(label_width),16)) } else { ui.label(ctx,fit_text("Focused relationships",f32(label_width),16)) }
             } else { ui.label(ctx,fit_text("Select to inspect relationships",f32(label_width),16)) }
             if button(ctx,"Fit all") { frame_graph(a,false) }
             if button(ctx,"Fit node") { frame_graph(a,true) }
-            depth:=ui.integer_stepper(ctx,"Depth",a.relation_depth,1,e.MAX_RELATION_DEPTH)
-            if depth!=a.relation_depth { a.persistence.workspace_dirty=true; a.relation_depth=depth; reload_relationship_view(a) }
+            if !packages {
+                depth:=ui.integer_stepper(ctx,"Depth",a.relation_depth,1,e.MAX_RELATION_DEPTH)
+                if depth!=a.relation_depth { a.persistence.workspace_dirty=true; a.relation_depth=depth; reload_relationship_view(a) }
+            }
             ui.end_window(ctx); return
         }
         if import_root_view(a) {

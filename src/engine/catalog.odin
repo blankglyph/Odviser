@@ -1156,6 +1156,8 @@ project_relationships :: proc(c:^Catalog,kinds:bit_set[Relation_Kind],focus_key:
     }
     for rel,i in c.relations {
         if filtering {
+            // Unresolved imports belong to the package map even when Uncertain is enabled.
+            if rel.kind==.Import && .Import not_in filters { continue }
             if relationship_category(rel.kind,rel.unresolved || rel.conditional) not_in filters { continue }
         } else if rel.kind not_in kinds { continue }
         if !projection_key_visible(c,entries,rel.from_key,options) || !projection_key_visible(c,entries,rel.to_key,options) { continue }

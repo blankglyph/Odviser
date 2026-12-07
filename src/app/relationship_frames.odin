@@ -27,12 +27,15 @@ Relationship_File_Layout :: struct {
 
 relationship_card_size :: proc(n:^e.Node,cards:map[e.Id]Package_Card,allow_collapse:=true) -> e.Vec2 {
     size:=e.Vec2{e.RELATION_NODE_WIDTH,RELATION_CARD_HEIGHT}
-    if card,ok:=cards[n.id]; ok { size=card.size }
+    if card,ok:=cards[n.id]; ok {
+        size=card.size
+        if allow_collapse && n.collapsed { return {e.RELATION_NODE_WIDTH,PACKAGE_COMPACT_HEIGHT} }
+    }
     if allow_collapse && n.collapsed { size.y=34 }
     return size
 }
 
-build_relationship_file_layout :: proc(g:^e.Graph, root,key:string,cards:map[e.Id]Package_Card) -> Relationship_File_Layout {
+build_relationship_file_layout :: proc(g:^e.Graph, root,key:string) -> Relationship_File_Layout {
     result:=Relationship_File_Layout{positions=make([]e.Vec2,len(g.nodes)),key=fmt.aprintf("%s|file-frames",key)}
     // Package cards represent whole packages. An unresolved call may carry
     // a use-site location, but that is not its declaration's file.
@@ -93,10 +96,6 @@ build_relationship_file_layout :: proc(g:^e.Graph, root,key:string,cards:map[e.I
         rows:=(count+columns-1)/columns
         size:=e.Vec2{2*FILE_FRAME_PAD+e.RELATION_NODE_WIDTH+f32(columns-1)*pitch.x,
                      FILE_FRAME_HEADER+FILE_FRAME_PAD+RELATION_CARD_HEIGHT+f32(rows-1)*pitch.y}
-        if g.nodes[frame.members[0]].id in cards {
-            size=layout_package_cards(g,cards,frame.members[:],result.positions)+e.Vec2{2*FILE_FRAME_PAD,FILE_FRAME_HEADER+FILE_FRAME_PAD}
-            columns=0
-        }
         tiles[i]={columns,size}
         area+=(size.x+gap)*(size.y+gap)
     }
@@ -110,10 +109,6 @@ build_relationship_file_layout :: proc(g:^e.Graph, root,key:string,cards:map[e.I
             shelf_height=0
         }
         for index,slot in frame.members {
-            if tile.columns==0 {
-                result.positions[index]+=cursor+e.Vec2{FILE_FRAME_PAD,FILE_FRAME_HEADER}
-                continue
-            }
             cell:=e.Vec2{f32(slot%tile.columns),f32(slot/tile.columns)}
             result.positions[index]=cursor+e.Vec2{FILE_FRAME_PAD,FILE_FRAME_HEADER}+cell*pitch
         }
@@ -130,7 +125,7 @@ projected_layout_key :: proc(a:^Editor) -> string {
 apply_file_frame_positions :: proc(a:^Editor) {
     if a.relationship_files.key=="" {
         context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
-        a.relationship_files=build_relationship_file_layout(&a.view,a.root,a.view_key,a.package_cards)
+        a.relationship_files=build_relationship_file_layout(&a.view,a.root,a.view_key)
     }
     a.relationship_files.active=true
     for &node,i in a.view.nodes { node.position=a.relationship_files.positions[i] }

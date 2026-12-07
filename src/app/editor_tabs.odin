@@ -32,7 +32,7 @@ Editor_Tab_Content :: struct {
     relation_focus:string,
     relation_depth:int,
     relationship_filters:Maybe(e.Relationship_Filter),
-    group_by_file:bool,
+    group_by_file,compact_packages:bool,
     call_query:Call_Query,
     call_site:e.Id,
     explorer_selected_path:string,
@@ -365,11 +365,11 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
 
 new_editor_tab :: proc(a:^Editor) {
     preferred,links_enabled,side,depth:=a.preferred_view_mode,a.definition_links_enabled,a.source_side_tab,a.relation_depth
-    group_by_file:=a.group_by_file
+    group_by_file,compact_packages:=a.group_by_file,a.compact_packages
     park_editor_tab(a)
     tab:=new(Editor_Tab,runtime.heap_allocator())
     tab.content.view_mode=.Source; tab.content.preferred_view_mode=preferred
-    tab.content.group_by_file=group_by_file
+    tab.content.group_by_file=group_by_file; tab.content.compact_packages=compact_packages
     tab.content.definition_links_enabled=links_enabled
     tab.content.source_side_tab=side; tab.content.relation_depth=max(1,depth)
     tab.content.visual_code_selection_unavailable=true; tab.content.catalog_selected_index= -1
@@ -408,6 +408,7 @@ project_map_tab :: proc(a:^Editor,kind:Tab_Action) {
     if target<0 {
         new_editor_tab(a)
         a.tabs.items[a.tabs.active].map_kind=kind
+        if kind==.Packages { a.compact_packages=true }
     } else { switch_editor_tab(a,target) }
     overview:=kind==.Overview
     if !relation_view(a) || a.relation_focus!="" || a.relation_overview!=overview || !overview && a.relation_kind!=.Import {

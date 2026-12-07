@@ -52,7 +52,7 @@ file_frames_follow_declarations_and_keep_independent_layouts :: proc(t:^testing.
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
-    a:=Editor{view_mode=.Relationships,view_key="relationships:test",viewing=true,canvas={0,0,900,600},project=e.new_project()}
+    a:=Editor{view_mode=.Relationships,view_key="relationships:test",relation_overview=true,viewing=true,canvas={0,0,900,600},project=e.new_project()}
     mem.dynamic_arena_init(&a.view_arena); defer mem.dynamic_arena_destroy(&a.view_arena)
     defer clear_editor_history(&a)
     a.root=e.absolute_path("tests/fixtures")

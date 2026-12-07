@@ -17,7 +17,7 @@ initialize_editor_workspace :: proc(a:^Editor) {
     a.catalog_expanded.states=make(map[string]bool,heap)
     a.catalog_filter_expanded.states=make(map[string]bool,heap)
     a.catalog_selected_index=-1
-    a.definition_links_enabled=true; a.group_by_file=true; a.relation_depth=1
+    a.definition_links_enabled=true; a.group_by_file=true; a.compact_packages=true; a.relation_depth=1
     a.left_width=275; a.right_width=285; a.bottom_height=210; a.graph_sidebar_width=GRAPH_SIDEBAR_WIDTH
 }
 

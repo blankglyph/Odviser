@@ -4,8 +4,10 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:testing"
+import "core:strings"
 import gfx "../desktop"
 import e "../engine"
+import ui "../ui"
 
 @test
 package_cards_include_empty_files_and_respect_visibility :: proc(t:^testing.T) {
@@ -32,11 +34,13 @@ package_cards_include_empty_files_and_respect_visibility :: proc(t:^testing.T) {
     }
     catalog:=e.build_catalog(root,&a.project.config)
     a.catalog=&catalog
-    open_relations(&a,.Import)
-    if !testing.expect(t,len(a.view.nodes)==4 && len(a.package_cards)==4) { return }
-    testing.expect(t,len(a.view.links)==1)
     for grouped in ([]bool{false,true}) {
-        set_relationship_file_grouping(&a,grouped)
+        a.group_by_file=grouped
+        open_relations(&a,.Import)
+        if !testing.expect(t,len(a.view.nodes)==4 && len(a.package_cards)==4) { return }
+        testing.expect(t,len(a.view.links)==1 && !a.relationship_files.active && len(a.relationship_files.frames)==0)
+        set_relationship_file_grouping(&a,!grouped)
+        testing.expect(t,a.group_by_file==grouped && projected_layout_key(&a)==a.view_key)
         for &node,i in a.view.nodes {
             card:=a.package_cards[node.id]
             testing.expect(t,!node.collapsed && len(card.files)>0 && card.files[0]=="shared.odin")
@@ -47,7 +51,7 @@ package_cards_include_empty_files_and_respect_visibility :: proc(t:^testing.T) {
                 r:=node_rect(&a,&a.view,&node)
                 testing.expect(t,node_at(&a,&a.view,{r.x+r.width-8,r.y+r.height-8})==node.id)
                 node.collapsed=true
-                testing.expect(t,node_rect(&a,&a.view,&node).height==34*a.view.zoom)
+                testing.expect(t,node_rect(&a,&a.view,&node).height==PACKAGE_COMPACT_HEIGHT*a.view.zoom)
                 node.collapsed=false
             } else { testing.expect(t,len(card.files)==1) }
             r:=node_rect(&a,&a.view,&node)
@@ -287,4 +291,151 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
     }
     open_relations(&a,.Import)
     testing.expect(t,a.pinned_imports.id==0)
+}
+
+@test
+package_map_omits_declaration_controls_and_frame :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/call_paths",ready=false)
+    mem.dynamic_arena_init(&a.session_arena); defer mem.dynamic_arena_destroy(&a.session_arena)
+    defer path_test_close(a); defer clear_editor_history(a)
+    a.tabs.items[0].map_kind=.Packages
+    a.project=e.new_project(); a.view_mode=.Relationships; a.group_by_file=true; a.relation_depth=1
+    a.graph_workspace=a.canvas
+    check_header :: proc(t:^testing.T,a:^Editor,packages:bool) {
+        ui.begin(&a.ui)
+        graph_header(a)
+        ui.end(&a.ui)
+        labels:=make(map[string]bool,context.temp_allocator)
+        for command in a.ui.commands {
+            if label,ok:=command.variant.(ui.Command_Text); ok { labels[label.str]=true }
+        }
+        for label in ([]string{"Group by file","Call paths","Depth 1"}) {
+            testing.expectf(t,labels[label]==!packages,"Unexpected visibility for %s in %s",label,a.view.name)
+        }
+        testing.expect(t,labels["Show files"]==packages && !labels["Imports"])
+        testing.expect(t,labels["Back"] && labels["Fit all"] && labels["Fit node"])
+    }
+    open_relations(a,.Import)
+    check_header(t,a,true)
+    if !testing.expect(t,len(a.view.nodes)>0 && !a.relationship_files.active) { return }
+    original:=a.view.nodes[0].position
+    a.view.nodes[0].position={375,135}
+    a.view.pan={16,72}
+    e.store_layout(&a.project,fmt.aprintf("%s|file-frames",a.view_key),&a.view,relationships=true)
+    a.viewing=false
+    open_relations(a,.Import)
+    testing.expect(t,a.view.nodes[0].position=={375,135} && a.view.pan=={16,72} && !a.relationship_files.active)
+    reset_node_layout(a)
+    testing.expect_value(t,a.view.nodes[0].position,original)
+    open_relations(a,.Import,a.view.nodes[0].callee)
+    check_header(t,a,true)
+    testing.expect(t,!a.relationship_files.active)
+    append(&a.catalog.relations,e.Relation{kind=.Import,from_key=a.view.nodes[0].callee,to_key="missing::package",unresolved=true})
+    a.relationship_filters=e.ALL_RELATIONSHIP_CATEGORIES
+    open_overview(a)
+    testing.expect(t,.Import not_in active_relationship_filters(a))
+    for node in a.view.nodes { testing.expect(t,node.type_name!="Package" && node.callee!="missing::package") }
+    check_header(t,a,false)
+    testing.expect(t,a.group_by_file && a.relationship_files.active)
+}
+
+when ODIN_TEST {
+    @test
+    compact_packages_restore_layout_and_inline_expansion :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena
+        mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t); root:=persistence_fixture(t,home)
+        for dir in ([]string{"route","storage","other"}) {
+            path:=e.join_path(root,dir)
+            testing.expect(t,os.make_directory_all(path)==nil)
+            testing.expect(t,os.write_entire_file(e.join_path(path,"data.odin"),e.cat("package ",dir,"\n"))==nil)
+        }
+        for file in ([]string{"app.odin","dispatch.odin"}) {
+            testing.expect(t,os.write_entire_file(e.join_path(root,file),"package sample\nimport \"route\"\n")==nil)
+        }
+        a:=layout_test_open(t,home,root); defer switch_test_close(a)
+        testing.expect(t,a.compact_packages)
+        set_package_compact(a,false) // A new map starts compact even from an expanded tab.
+        project_map_tab(a,.Packages)
+        a.graph_workspace=a.canvas
+        if !testing.expect(t,a.compact_packages && len(a.view.links)==1 && len(a.view.nodes)==4) { return }
+        link:=a.view.links[0]
+        from,to:=e.node_by_id(&a.view,link.from_node),e.node_by_id(&a.view,link.to_node)
+        toggle :: proc(t:^testing.T,a:^Editor) {
+            frame :: proc(a:^Editor) { ui.begin(&a.ui); graph_header(a); ui.end(&a.ui) }
+            frame(a)
+            for cmd in a.ui.commands {
+                label,ok:=cmd.variant.(ui.Command_Text)
+                if !ok || label.str!="Show files" { continue }
+                x,y:=label.pos.x+3,label.pos.y+5
+                ui.input_mouse_move(&a.ui,x,y); frame(a)
+                ui.input_mouse_down(&a.ui,x,y,.LEFT); ui.input_mouse_up(&a.ui,x,y,.LEFT); frame(a)
+                return
+            }
+            testing.expect(t,false,"Missing Show files checkbox")
+        }
+        for node in a.view.nodes { testing.expect(t,node.collapsed) }
+        // The previous compact grid used 230 x 34 headers on a 290 x 72 pitch.
+        original:=a.view.nodes[3].position
+        for &node,i in a.view.nodes { node.position={f32(i%2)*290,f32(i/2)*72} }
+        a.view.nodes[3].position+=e.Vec2{8,9}
+        e.store_layout(&a.project,strings.trim_suffix(a.view_key,"-v2"),&a.view,relationships=true)
+        testing.expect(t,restore_package_layout(a))
+        testing.expect(t,a.view.nodes[3].position==original+e.Vec2{8,9})
+        testing.expect(t,!gfx.overlaps(node_rect(a,&a.view,&a.view.nodes[1]),node_rect(a,&a.view,&a.view.nodes[3])))
+        testing.expect_value(t,package_directory_label(from),"Project root")
+        testing.expect_value(t,package_directory_label(to),"route")
+        card:=a.package_cards[from.id]
+        testing.expect_value(t,package_file_count(card),"3 files")
+        arrows:[dynamic]Package_Arrow
+        collect_package_arrows(a,&a.view,from,to,link,card,{to.id,-1},&arrows)
+        testing.expect(t,len(arrows)==1 && arrows[0].summary && arrows[0].highlighted)
+        double_click :: proc(a:^Editor,node:^e.Node) {
+            point:=e.Vec2{42,70} if node.collapsed else e.Vec2{42,15}
+            a.drag_start=world_to_screen(a,&a.view,node.position+point)
+            package_card_click(a,&a.view,node,a.drag_start,1)
+            package_card_click(a,&a.view,node,a.drag_start,2)
+        }
+        compact_key:=a.view_key
+        toggle(t,a)
+        if !testing.expect(t,!a.compact_packages && a.view_key!=compact_key && a.persistence.workspace_dirty) { return }
+        expanded_key:=a.view_key
+        from.position={193,241}; a.view.pan={12,34}; a.view.zoom=.75
+        toggle(t,a)
+        if !testing.expect(t,a.compact_packages && a.view_key==compact_key) { return }
+        before:=from.position
+        double_click(a,from)
+        testing.expect(t,!from.collapsed && a.pinned_imports=={} && from.position==before && a.relation_focus=="")
+        for &other in a.view.nodes {
+            if other.id!=from.id { testing.expect(t,other.collapsed && !gfx.overlaps(node_rect(a,&a.view,from),node_rect(a,&a.view,&other))) }
+        }
+        clear(&arrows)
+        collect_package_arrows(a,&a.view,from,to,link,card,{to.id,-1},&arrows)
+        testing.expect(t,len(arrows)==2 && !arrows[0].summary && !arrows[1].summary)
+        double_click(a,from)
+        testing.expect(t,from.collapsed && from.position==before)
+        double_click(a,from)
+        from.position={21,48}; a.view.pan={91,87}; a.view.zoom=.92
+        toggle(t,a)
+        testing.expect(t,!a.compact_packages && a.view_key==expanded_key && from.position=={193,241} && a.view.pan=={12,34} && a.view.zoom==.75)
+        toggle(t,a)
+        testing.expect(t,a.compact_packages && a.view_key==compact_key && from.position=={21,48} && a.view.pan=={91,87} && a.view.zoom==.92)
+        testing.expect_value(t,save_editor_on_leave(a),"")
+        b:=layout_test_open(t,home,root); defer switch_test_close(b)
+        if !testing.expect(t,b.compact_packages && b.view_key==compact_key && len(b.view.links)==1) { return }
+        restored:=e.node_by_id(&b.view,b.view.links[0].from_node)
+        testing.expect(t,!restored.collapsed && restored.position=={21,48} && b.view.pan=={91,87} && b.view.zoom==.92)
+        testing.expect(t,e.node_by_id(&b.view,b.view.links[0].to_node).collapsed)
+        set_package_compact(b,false)
+        testing.expect(t,restored.position=={193,241} && b.view.pan=={12,34} && b.view.zoom==.75)
+        testing.expect_value(t,save_editor_on_leave(b),"")
+        c:=layout_test_open(t,home,root); defer switch_test_close(c)
+        project_map_tab(c,.Packages)
+        testing.expect(t,!c.compact_packages && c.view_key==expanded_key)
+        for node in c.view.nodes { testing.expect(t,!node.collapsed) }
+    }
 }

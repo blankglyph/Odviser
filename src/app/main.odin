@@ -196,6 +196,7 @@ Editor_Workspace :: struct {
     view_key:string,
     relationship_files:Relationship_File_Layout,
     package_cards:map[e.Id]Package_Card,
+    package_columns:[]f32,
     move_positions:map[e.Id]e.Vec2,
     tab_scroll:int,
     process_reported:bool,

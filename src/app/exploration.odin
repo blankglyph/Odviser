@@ -33,8 +33,7 @@ package_relationship_view :: proc(a:^Editor) -> bool {
 
 available_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
     if package_relationship_view(a) { return {.Import} }
-    if a.relation_focus!="" { return e.ALL_RELATIONSHIP_CATEGORIES-{.Import} }
-    return e.ALL_RELATIONSHIP_CATEGORIES
+    return e.ALL_RELATIONSHIP_CATEGORIES-{.Import}
 }
 
 configured_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
@@ -51,7 +50,7 @@ active_relationship_filters :: proc(a:^Editor) -> e.Relationship_Filter {
 // A suspended map still has live tab controls. Only the projection needs
 // the new catalog. Call paths have a separate toolbar without edge filters.
 relationship_controls_available :: proc(a:^Editor,grouping:=false) -> bool {
-    if a.view_mode!=.Relationships || !grouping && package_relationship_view(a) { return false }
+    if a.view_mode!=.Relationships || package_relationship_view(a) { return false }
     if a.viewing { return grouping || !call_path_active(a) }
     if len(a.tabs.items)==0 { return false }
     tab:=a.tabs.items[a.tabs.active]
@@ -119,7 +118,7 @@ frame_relationship_view :: proc(a:^Editor,focus:string) {
     frame_graph(a,false)
     g:=current_graph(a); if g==nil { return }
     // Fit all can shrink large maps below the file text visibility threshold.
-    if len(a.package_cards)>0 && g.zoom<0.6 {
+    if len(a.package_cards)>0 && !a.compact_packages && g.zoom<0.6 {
         for node in g.nodes {
             if node.id not_in a.package_cards || focus!="" && node.callee!=focus { continue }
             g.zoom=0.8
@@ -150,6 +149,7 @@ relationship_view_key :: proc(a:^Editor) -> string {
         version:=5 if package_relationship_view(a) else 4
         key=fmt.tprintf("relationships:v%d:%v:%s:%v:%v:%v:%d:filters=%v",version,a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),filters)
     }
+    if package_relationship_view(a) && a.compact_packages { key=fmt.tprintf("%s|compact-packages-v2",key) }
     return retain_bookmark(a.view_key,key)
 }
 

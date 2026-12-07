@@ -9,6 +9,7 @@ import "core:strings"
 import gfx "../desktop"
 import e "../engine"
 
+PACKAGE_COMPACT_HEIGHT :: 92
 PACKAGE_COLUMN_WIDTH :: 280
 PACKAGE_ROW_HEIGHT :: 24
 PACKAGE_FILES_TOP :: 64
@@ -57,52 +58,98 @@ prepare_package_cards :: proc(a:^Editor) {
 
     index_package_imports(a)
 
-    // Keep the import graph's left-to-right ordering around a focus.
-    members:=make([]int,len(a.view.nodes),context.temp_allocator)
-    positions:=make([]e.Vec2,len(members),context.temp_allocator)
-    for &index,i in members { index=i }
-    _=layout_package_cards(&a.view,a.package_cards,members,positions)
-    for &node,i in a.view.nodes { node.position=positions[i] }
+    a.package_columns=make([]f32,len(a.view.nodes))
+    for node,i in a.view.nodes { a.package_columns[i]=node.position.x }
 }
 
-package_column :: proc(node:^e.Node) -> f32 {
-    if origin,ok:=node.layout_origin.(e.Vec2); ok { return origin.x }
-    return node.position.x
+set_package_compact :: proc(a:^Editor,compact:bool) {
+    if !relation_view(a) || !package_relationship_view(a) || compact==a.compact_packages { return }
+    cancel_canvas_gesture(a)
+    store_view(a)
+    a.compact_packages=compact
+    a.persistence.workspace_dirty=true
+    a.view_key=relationship_view_key(a)
+    a.restored_layout={}
+    if !restore_package_layout(a) { frame_relationship_view(a,a.relation_focus) }
 }
 
-// Stack each column independently so a long file list only pushes down
-// packages in its own column. Reserve the expanded size even when folded.
-layout_package_cards :: proc(g:^e.Graph,cards:map[e.Id]Package_Card,members:[]int,positions:[]e.Vec2) -> e.Vec2 {
+restore_package_layout :: proc(a:^Editor) -> bool {
+    for &node in a.view.nodes { node.collapsed=a.compact_packages && node.id in a.package_cards }
+    layout_package_cards(a,.Initial)
+    restored:=e.apply_layout(&a.project,a.view_key,&a.view)
+    // Older expanded maps could save positions inside an outer file frame.
+    if !restored && !a.compact_packages && a.group_by_file {
+        restored=e.apply_layout(&a.project,fmt.tprintf("%s|file-frames",a.view_key),&a.view)
+    }
+    if restored && a.compact_packages { layout_package_cards(a,.Restored) }
+    if !restored && a.compact_packages {
+        // Rebase saved offsets from the former header-only grid.
+        old_key:=strings.trim_suffix(a.view_key,"-v2")
+        if e.apply_layout(&a.project,old_key,&a.view) {
+            layout_package_cards(a,.Restored,legacy=true)
+            layout_package_cards(a,.Resize)
+            return true
+        }
+    }
+    return restored
+}
+
+// Recompute the generated grid when opening a compact card. Keep each
+// manual offset when neighboring cards resize. Reset uses the new grid.
+Package_Layout_Pass :: enum { Initial, Restored, Resize }
+layout_package_cards :: proc(a:^Editor,pass:Package_Layout_Pass,legacy:=false) {
+    g:=&a.view
     context.allocator=context.temp_allocator
     Column :: struct { width, bottom, x:f32 }
     columns:=make(map[f32]Column)
     order:[dynamic]f32
-    for index in members {
-        node:=&g.nodes[index]
-        x:=package_column(node)
+    positions:=make([]e.Vec2,len(g.nodes))
+    // Keep directional columns in focused views. Balance an unfocused
+    // compact map across more columns as the number of packages grows.
+    per_row:=max(2,int(math.ceil(math.sqrt(f32(len(g.nodes))/2))))
+    for &node,i in g.nodes {
+        x:=a.package_columns[i]
+        if a.compact_packages && a.relation_focus=="" { x=f32(i%per_row) }
         if x not_in columns { append(&order,x); columns[x]={} }
-        size:=relationship_card_size(node,cards,false)
+        size:=relationship_card_size(&node,a.package_cards,a.compact_packages)
+        if legacy && node.collapsed && node.id in a.package_cards { size={230,34} }
         column:=&columns[x]
         column.width=max(column.width,size.x)
-        positions[index].y=column.bottom
+        positions[i]={x,column.bottom}
         column.bottom+=size.y+38
     }
     slice.sort(order[:])
-    bounds:e.Vec2
+    left:f32
     for x in order {
         column:=&columns[x]
-        column.x=bounds.x
-        bounds.x+=column.width+60
-        bounds.y=max(bounds.y,column.bottom-38)
+        column.x=left
+        left+=column.width+60
     }
-    for index in members { positions[index].x=columns[package_column(&g.nodes[index])].x }
-    return {bounds.x-60,bounds.y}
+    for &node,i in g.nodes {
+        position:=positions[i]
+        position.x=columns[position.x].x
+        switch pass {
+        case .Initial: node.position=position
+        case .Restored: // Preserve saved coordinates and update the reset position only.
+        case .Resize:
+            if old,ok:=node.layout_origin.(e.Vec2); ok { node.position+=position-old }
+        }
+        node.layout_origin=position
+    }
+}
+
+package_directory_label :: proc(node:^e.Node) -> string {
+    if node.value=="" || node.value=="." { return "Project root" }
+    return node.value
+}
+
+package_file_count :: proc(card:Package_Card) -> string {
+    return "1 file" if len(card.files)==1 else fmt.tprintf("%d files",len(card.files))
 }
 
 draw_package_files :: proc(a:^Editor,n:^e.Node,card:Package_Card,r:gfx.Rectangle,zoom:f32,detail:gfx.Color) {
     small:=i32(max(9,13*zoom))
-    count:=fmt.tprintf("%d files",len(card.files))
-    if len(card.files)==1 { count="1 file" }
+    count:=package_file_count(card)
     width:=r.width-24*zoom
     count_width:=gfx.measure(ui_font,count,f32(small)).x
     draw_text(count,r.x+r.width-12*zoom-count_width,r.y+40*zoom,small,detail)
@@ -148,17 +195,28 @@ draw_package_file_hover :: proc(a:^Editor,card:Package_Card,local:e.Vec2,mouse:g
 package_card_click :: proc(a:^Editor,g:^e.Graph,node:^e.Node,release:gfx.Vector2,clicks:u8) {
     card:=a.package_cards[node.id]
     local:=screen_to_world(a,g,release)-node.position
-    file:=package_file_index_at(card,local)
-    if file!=package_file_index_at(card,screen_to_world(a,g,a.drag_start)-node.position) {
-        a.click_node=0
-        return
+    file:=-1
+    if !node.collapsed {
+        file=package_file_index_at(card,local)
+        if file!=package_file_index_at(card,screen_to_world(a,g,a.drag_start)-node.position) {
+            a.click_node=0
+            return
+        }
     }
     target:=Package_Target{node.id,file}
     double_click:=clicks==2 && a.click_node==node.id && a.pinned_imports==target
     a.pinned_imports=target
     if !double_click { a.click_node=node.id; return }
     a.click_node=0
-    if file<0 { enter_selected(a,g,false); return }
+    if file<0 {
+        if a.compact_packages {
+            a.pinned_imports={}
+            node.collapsed=!node.collapsed
+            layout_package_cards(a,.Resize)
+            a.dirty=true
+        } else { enter_selected(a,g,false) }
+        return
+    }
     name:=card.files[file]
     directory:=strings.trim_suffix(node.callee,"::package")
     path,err:=filepath.join({directory,name},context.temp_allocator)

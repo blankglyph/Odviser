@@ -222,9 +222,13 @@ draw_package_importers :: proc(a:^Editor,g:^e.Graph,node:^e.Node,card:Package_Ca
     count:=len(card.importers)
     rows:=clamp(count,1,importer_rows(a))
     first:=clamp(card.importer_scroll,0,max(0,count-rows))
+    directory:=package_directory_label(node)
+    show_path:=node.collapsed && (g.zoom<0.4 || gfx.measure(ui_font,directory,f32(i32(max(9,13*g.zoom)))).x>rect.width-24*g.zoom)
     width:=min(f32(340),a.canvas.width-20)
+    if show_path { width=min(a.canvas.width-20,max(width,gfx.measure(ui_font,directory,14).x+24)) }
     height:=f32(42+rows*IMPORTER_ROW_HEIGHT)
     if count>rows { height+=22 }
+    if show_path { height+=IMPORTER_ROW_HEIGHT }
     x:=clamp(rect.x,a.canvas.x+10,a.canvas.x+a.canvas.width-width-10)
     y:=rect.y-height-10
     if y<a.canvas.y+10 { y=min(rect.y+rect.height+10,a.canvas.y+a.canvas.height-height-10) }
@@ -235,11 +239,16 @@ draw_package_importers :: proc(a:^Editor,g:^e.Graph,node:^e.Node,card:Package_Ca
     if count==1 { title=fmt.tprintf("%s · Imported by 1 file",node.name) }
     if count==0 { title=node.name }
     gfx.draw_text(heading_font,fit_text(title,width-24,15,heading_font),{x+12,y+9},15,ink)
-    if count==0 { draw_text("No importing files in this view",x+12,y+33,14,muted) }
+    top:=y+33
+    if show_path {
+        draw_text(fit_text(directory,width-24,14),x+12,top,14,muted)
+        top+=IMPORTER_ROW_HEIGHT
+    }
+    if count==0 { draw_text("No importing files in this view",x+12,top,14,muted) }
     for path,i in card.importers[first:min(first+rows,count)] {
         label:=path
         if gfx.measure(ui_font,path,14).x>width-24 { label=fmt.tprintf("…/%s",filepath.base(path)) }
-        draw_text(fit_text(label,width-24,14),x+12,y+33+f32(i)*IMPORTER_ROW_HEIGHT,14,ink)
+        draw_text(fit_text(label,width-24,14),x+12,top+f32(i)*IMPORTER_ROW_HEIGHT,14,ink)
     }
     if count>rows {
         hint:=fmt.tprintf("%d–%d of %d   ·   Shift + wheel to scroll",first+1,first+rows,count)

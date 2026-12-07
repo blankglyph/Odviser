@@ -253,8 +253,8 @@ view_preference_smoke_input :: proc(a:^Editor,elapsed:int) {
     case 143,144:
         if scenario_frame==143 { a.view.pan={137,-91}; a.view.zoom=.79 }
         smoke_hover_menu_command(a,.View,"Project packages")
-    case 145,162,167,175,179: smoke_button(.LEFT,true)
-    case 146,163,168,176,180: smoke_button(.LEFT,false)
+    case 145,162,167,179: smoke_button(.LEFT,true)
+    case 146,163,168,180: smoke_button(.LEFT,false)
     case 152:
         point:=gfx.Vector2{a.canvas.x+20,a.canvas.y+20}
         smoke_expect(node_at(a,current_graph(a),point)==0,"The package map test clicks empty canvas space")
@@ -267,7 +267,6 @@ view_preference_smoke_input :: proc(a:^Editor,elapsed:int) {
         main_menu_run(a,.ProjectOverview)
     case 172: smoke_hover_graph_header(a,"Data"); smoke_button(.LEFT,true)
     case 173: smoke_button(.LEFT,false)
-    case 174: smoke_hover_graph_header(a,"Imports")
     case 177,178: smoke_hover_graph_header(a,"Uncertain")
     case 182: main_menu_run(a,.ProjectPackages)
     case 184: main_menu_run(a,.ProjectOverview)
@@ -382,6 +381,7 @@ view_preference_smoke_verify :: proc(a:^Editor,elapsed:int) -> bool {
                                  scenario_frame,a.view_mode,a.relation_focus,a.entry_key,a.relation_overview))
         if scenario_frame==147 {
             header:=ui.get_container(&a.ui,"Graph tabs")
+            smoke_expect(!a.relationship_files.active && len(a.relationship_files.frames)==0,"Package cards have no outer frame")
             card:=a.package_cards[a.view.nodes[0].id]
             smoke_expect(!a.view.nodes[0].collapsed && len(card.files)==1 && card.files[0]=="types.odin","Project packages opens with files inside the package card")
             sidebar_smoke_capture(a,"project-packages.png")
@@ -389,6 +389,8 @@ view_preference_smoke_verify :: proc(a:^Editor,elapsed:int) -> bool {
             for command in a.ui.commands {
                 label,ok:=command.variant.(ui.Command_Text)
                 if !ok || !ui.contains(header.rect,label.pos) { continue }
+                smoke_expect(label.str!="Group by file" && label.str!="Call paths" && !strings.has_prefix(label.str,"Depth "),
+                             "Project packages omits grouping, call paths and depth controls")
                 smoke_expect(label.str!="All","Project packages has no All filter")
                 for filter in RELATIONSHIP_FILTER_LABELS {
                     smoke_expect(label.str!=filter,"Project packages has no relationship checkboxes")
@@ -402,11 +404,10 @@ view_preference_smoke_verify :: proc(a:^Editor,elapsed:int) -> bool {
         entry:=selected_catalog_entry(a)
         smoke_expect(entry!=nil && a.relation_focus==entry.key && len(a.view.nodes)==1,"Returning from Source opens the selected declaration despite the cached project map")
     case 174,177,181:
-        expected:=e.ALL_RELATIONSHIP_CATEGORIES-e.Relationship_Filter{.Data}
-        if scenario_frame>=177 { expected-={.Import} }
+        expected:=e.ALL_RELATIONSHIP_CATEGORIES-e.Relationship_Filter{.Data,.Import}
         if scenario_frame>=181 { expected-={.Uncertain} }
         smoke_expect(a.relation_overview && a.relation_focus=="" && selected_catalog_entry(a)==nil && active_relationship_filters(a)==expected,
-                     "Project overview can toggle Data, Imports, and Uncertain without a selected declaration")
+                     "Project overview can toggle Data and Uncertain without a selected declaration")
     case 182,184:
         wanted:=Tab_Action.Packages if scenario_frame==182 else Tab_Action.Overview
         smoke_expect(len(a.tabs.items)==3 && a.tabs.items[a.tabs.active].map_kind==wanted && a.relation_focus=="" && a.relation_overview==(wanted==.Overview),"Each project map reuses its own tab")

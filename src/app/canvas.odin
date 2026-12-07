@@ -313,13 +313,17 @@ draw_node :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
     if n.kind==.TypeDefinition { if !n.collapsed { draw_type_card_body(a,g,n,r) }; return }
     if n.kind==.ImportDefinition { if !n.collapsed { draw_import_card_body(a,g,n,r) }; return }
     if relation_view(a) {
-        if n.collapsed { return }
         if g.zoom>=0.4 {
             small:=i32(max(9,13*g.zoom))
             if card,ok:=a.package_cards[n.id]; ok {
-                draw_package_files(a,n,card,r,g.zoom,detail_color)
+                if n.collapsed {
+                    path:=package_directory_label(n)
+                    draw_text(fit_text(path,r.width-24*g.zoom,small),r.x+12*g.zoom,r.y+42*g.zoom,small,detail_color)
+                    draw_text(package_file_count(card),r.x+12*g.zoom,r.y+65*g.zoom,small,detail_color)
+                } else { draw_package_files(a,n,card,r,g.zoom,detail_color) }
                 return
             }
+            if n.collapsed { return }
             kind:=fmt.tprintf("%s / %s",n.type_name,n.import_alias)
             if focused { kind=fmt.tprintf("Focus · %s",kind) }
             draw_text(fit_text(kind,r.width-24*g.zoom,small),r.x+12*g.zoom,r.y+42*g.zoom,small,detail_color)
@@ -445,7 +449,7 @@ draw_canvas :: proc(a:^Editor) {
     gfx.set_clip(i32(a.canvas.x),i32(a.canvas.y),i32(a.canvas.width),i32(a.canvas.height)); defer gfx.clear_clip()
     gfx.dot_grid(a.canvas,world_to_screen(a,g,{0,0}),max(f32(18),40*g.zoom),{40,52,60,255})
     headers:[]Relationship_File_Header
-    if relation_view(a) && a.group_by_file { headers=draw_relationship_file_frames(a,g) }
+    if relation_view(a) && a.relationship_files.active { headers=draw_relationship_file_frames(a,g) }
     for &n in g.nodes { if canvas_node_visible(a,g,&n) && n.kind==.Frame { draw_node(a,g,&n) } }
     imports:=make([dynamic]Package_Arrow,allocator=context.temp_allocator)
     hover:=package_hover(a,g,gfx.mouse_position())
@@ -576,7 +580,7 @@ frame_graph :: proc(a:^Editor,selected:bool) {
         count+=1
     }
     if count==0 { return }
-    if !selected && relation_view(a) && a.group_by_file {
+    if !selected && relation_view(a) && a.relationship_files.active {
         lo-=e.Vec2{FILE_FRAME_PAD,FILE_FRAME_HEADER}; hi+=e.Vec2{FILE_FRAME_PAD,FILE_FRAME_PAD}
     }
     g.pan=-(lo+hi)/2; g.zoom=clamp(min((a.canvas.width-80)/((hi[0]-lo[0])*canvas_horizontal_scale(a)),(a.canvas.height-80)/(hi[1]-lo[1])),0.05,1.2)
@@ -787,7 +791,13 @@ canvas_input :: proc(a:^Editor) {
         if gfx.key_pressed(.BACKSPACE) { go_parent(a); return }
         if gfx.key_pressed(.B) { a.box_armed=true }
         if gfx.key_pressed(.A) && !shift && !ctrl { for &n in g.nodes { if canvas_node_visible(a,g,&n) { a.selection[n.id]=true } } }
-        if gfx.key_pressed(.H) { if !g.read_only { checkpoint(a) }; for &n in g.nodes { if canvas_node_visible(a,g,&n) && (a.selection[n.id] || n.id==a.selected) { n.collapsed=!n.collapsed; a.dirty=true } } }
+        if gfx.key_pressed(.H) {
+            if !g.read_only { checkpoint(a) }
+            for &n in g.nodes {
+                if canvas_node_visible(a,g,&n) && (a.selection[n.id] || n.id==a.selected) { n.collapsed=!n.collapsed; a.dirty=true }
+            }
+            if relation_view(a) && package_relationship_view(a) && a.compact_packages { layout_package_cards(a,.Resize) }
+        }
         if !g.read_only && shift&&gfx.key_pressed(.D) { duplicate_selected(a,g) }
         if !g.read_only && (gfx.key_pressed(.DELETE)||gfx.key_pressed(.X)) && !ctrl { checkpoint(a); ids:[dynamic]e.Id; for &n in g.nodes { if a.selection[n.id] || n.id==a.selected { append(&ids,n.id); for id in e.folded_call_stores(g,&n) { append(&ids,id) } } }; for id in ids { e.delete_node(g,id) }; clear(&a.selection); a.selected=0 }
         if gfx.key_pressed(.G) && a.selected!=0 { begin_move(a,g); a.grab=true; a.last_mouse=mouse }
@@ -810,7 +820,7 @@ canvas_input :: proc(a:^Editor) {
                 for link in g.links { if link.to_node==hit { select_call_site(a,link.id); return } }
             }
         }
-        if hit==0 && !a.box_armed && relation_view(a) && a.group_by_file && begin_file_frame_drag(a,g,mouse) { return }
+        if hit==0 && !a.box_armed && relation_view(a) && a.relationship_files.active && begin_file_frame_drag(a,g,mouse) { return }
         if call_path_active(a) && !a.box_armed { a.call_site=0 }
         node,socket,output:=socket_at(a,g,mouse)
         if socket!=0 && memory_available(a) && (a.memory_view.enabled || g.read_only) && !shift && !ctrl && !alt {

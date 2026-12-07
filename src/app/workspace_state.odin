@@ -23,6 +23,7 @@ Workspace_Tab_State :: struct {
     relation_depth:int,
     relationship_filters:Maybe(e.Relationship_Filter),
     group_by_file,visual_code_unavailable,definition_links:bool,
+    compact_packages:bool `json:"compact_packages,omitempty"`,
     source_file:string,
     source_whole_file:bool,
     source_location:e.Source_Location,
@@ -91,6 +92,7 @@ capture_workspace_controls :: proc(saved:^Workspace_Tab_State,page:^Editor_Tab_C
     saved.mode=page.view_mode; saved.preferred_mode=page.preferred_view_mode
     saved.initial_navigation=page.initial_navigation && workspace_can_start_navigation(saved)
     saved.relation_depth=page.relation_depth; saved.relationship_filters=page.relationship_filters
+    saved.compact_packages=page.compact_packages
     saved.group_by_file=page.group_by_file; saved.definition_links=page.definition_links_enabled
     saved.source_side=page.source_side_tab; saved.source_pane=page.source_tab
 }
@@ -275,7 +277,7 @@ stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
         tab.content={
             initial_navigation=initial,
             view_mode=saved.mode,preferred_view_mode=saved.preferred_mode,catalog_selected_index= -1,
-            group_by_file=saved.group_by_file,relation_depth=clamp(saved.relation_depth,1,e.MAX_RELATION_DEPTH),
+            group_by_file=saved.group_by_file,compact_packages=saved.compact_packages,relation_depth=clamp(saved.relation_depth,1,e.MAX_RELATION_DEPTH),
             relationship_filters=saved.relationship_filters,definition_links_enabled=saved.definition_links,
             source_side_tab=saved.source_side,source_tab=saved.source_pane,
         }
