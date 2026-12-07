@@ -409,6 +409,9 @@ go_parent :: proc(a:^Editor) {
     g:=current_graph(a); if g==nil { return }; scope:=e.scope_by_id(g,current_scope(a,g))
     if a.view_mode==.Relationships {
         if call_path_active(a) { return_from_call_path(a) }
+        else if package_relationship_view(a) && a.relation_focus!="" {
+            open_project_relationships(a,false,{},nil)
+        }
         else { open_relations(a,.Import) }
         return
     }

@@ -344,11 +344,17 @@ graph_header :: proc(a:^Editor) {
             depth_width:=i32(120)
             remaining:=body_width-3*ctx.style.spacing
             if !packages { remaining-=depth_width+ctx.style.spacing }
-            button_width:=clamp((remaining-1)/3,1,65)
-            label_width:=max(i32(1),remaining-3*button_width)
-            widths:=[?]i32{button_width,label_width,button_width,button_width,depth_width}
+            back_label:="Back"
+            back_width:=clamp((remaining-1)/3,1,65)
+            if packages && a.relation_focus!="" {
+                back_label="All packages"
+                back_width=max(back_width,ctx.text_width(ctx.style.font,back_label)+2*ctx.style.padding)
+            }
+            button_width:=clamp((remaining-back_width-1)/2,1,65)
+            label_width:=max(i32(1),remaining-back_width-2*button_width)
+            widths:=[?]i32{back_width,label_width,button_width,button_width,depth_width}
             ui.layout_row(ctx,widths[:4] if packages else widths[:],24)
-            if button(ctx,"Back") { go_parent(a) }
+            if button(ctx,back_label) { go_parent(a) }
             if a.relation_focus!="" && a.catalog!=nil {
                 entry:=e.catalog_entry(a.catalog,a.relation_focus); if entry!=nil { ui.label(ctx,fit_text(fmt.tprintf("Neighbors of %s.%s",package_display_name(a,entry),entry.name),f32(label_width),16)) } else { ui.label(ctx,fit_text("Focused relationships",f32(label_width),16)) }
             } else { ui.label(ctx,fit_text("Select to inspect relationships",f32(label_width),16)) }

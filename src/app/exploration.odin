@@ -172,10 +172,14 @@ open_overview :: proc(a:^Editor,focus:="") {
 // the target of the local filters, even when its card is absent from this map.
 open_project_relationships :: proc(a:^Editor,overview:bool,selection:View_Selection,entry:^e.Catalog_Entry) {
     if a.catalog==nil { return }
+    leaving_package:=!overview && relation_view(a) && package_relationship_view(a) && a.relation_focus!=""
+    if leaving_package { cancel_canvas_gesture(a) }
     _=begin_catalog_selection(a,.Relationships,entry,true)
     a.preferred_view_mode=.Relationships
     if entry==nil { a.visual_code_selection_unavailable=false }
     if overview { open_overview(a) } else { open_relations(a,.Import) }
+    // Keep saved card positions, but show the whole map even if it was zoomed in.
+    if leaving_package { frame_graph(a,false) }
     if entry!=nil { retain_view_selection(a,selection) }
 }
 

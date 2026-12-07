@@ -357,7 +357,9 @@ package_map_omits_declaration_controls_and_frame :: proc(t:^testing.T) {
             testing.expectf(t,labels[label]==!packages,"Unexpected visibility for %s in %s",label,a.view.name)
         }
         testing.expect(t,labels["Show files"]==packages && !labels["Imports"])
-        testing.expect(t,labels["Back"] && labels["Fit all"] && labels["Fit node"])
+        focused:=packages && a.relation_focus!=""
+        testing.expect(t,labels["All packages"]==focused && labels["Back"]==!focused)
+        testing.expect(t,labels["Fit all"] && labels["Fit node"])
     }
     open_relations(a,.Import)
     check_header(t,a,true)
@@ -384,6 +386,58 @@ package_map_omits_declaration_controls_and_frame :: proc(t:^testing.T) {
 }
 
 when ODIN_TEST {
+    click_package_control :: proc(t:^testing.T,a:^Editor,name:string) {
+        frame :: proc(a:^Editor) { ui.begin(&a.ui); graph_header(a); ui.end(&a.ui) }
+        frame(a)
+        for cmd in a.ui.commands {
+            label,ok:=cmd.variant.(ui.Command_Text)
+            if !ok || label.str!=name { continue }
+            x,y:=label.pos.x+3,label.pos.y+5
+            ui.input_mouse_move(&a.ui,x,y); frame(a)
+            ui.input_mouse_down(&a.ui,x,y,.LEFT); ui.input_mouse_up(&a.ui,x,y,.LEFT); frame(a)
+            return
+        }
+        testing.expectf(t,false,"Missing package control %s",name)
+    }
+
+    @test
+    all_packages_restores_disconnected_cards_and_fits_saved_layout :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t); root:=persistence_fixture(t,home)
+        other:=e.join_path(root,"other")
+        testing.expect(t,os.make_directory_all(other)==nil)
+        testing.expect(t,os.write_entire_file(e.join_path(other,"data.odin"),"package other\n")==nil)
+        a:=layout_test_open(t,home,root); defer switch_test_close(a)
+        project_map_tab(a,.Packages)
+        a.graph_workspace=a.canvas
+        for action in 0..<3 {
+            compact:=action!=0
+            set_package_compact(a,compact)
+            if !testing.expect(t,len(a.view.nodes)==2) { return }
+            a.view.nodes[1].position={1700,900}
+            a.view.pan={-3000,2000}; a.view.zoom=2
+            node:=&a.view.nodes[0]; a.selected=node.id
+            if compact { enter_selected(a,&a.view,false) }
+            else {
+                a.drag_start=world_to_screen(a,&a.view,node.position+e.Vec2{42,15})
+                package_card_click(a,&a.view,node,a.drag_start,1)
+                package_card_click(a,&a.view,node,a.drag_start,2)
+            }
+            if !testing.expect(t,a.relation_focus!="" && len(a.view.nodes)==1) { return }
+            if action==0 { click_package_control(t,a,"All packages") }
+            else if action==1 { go_parent(a) }
+            else { project_map_tab(a,.Packages) }
+            if !testing.expect(t,a.relation_focus=="" && len(a.view.nodes)==2 && a.compact_packages==compact) { return }
+            testing.expect(t,a.selected==0 && a.pinned_imports=={})
+            testing.expect(t,a.view.nodes[1].position=={1700,900})
+            for &card in a.view.nodes {
+                r:=node_rect(a,&a.view,&card)
+                testing.expect(t,r.x>=0 && r.y>=0 && r.x+r.width<=a.canvas.width && r.y+r.height<=a.canvas.height)
+            }
+        }
+    }
+
     @test
     compact_packages_restore_layout_and_inline_expansion :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena
@@ -406,19 +460,6 @@ when ODIN_TEST {
         if !testing.expect(t,a.compact_packages && len(a.view.links)==1 && len(a.view.nodes)==4) { return }
         link:=a.view.links[0]
         from,to:=e.node_by_id(&a.view,link.from_node),e.node_by_id(&a.view,link.to_node)
-        toggle :: proc(t:^testing.T,a:^Editor) {
-            frame :: proc(a:^Editor) { ui.begin(&a.ui); graph_header(a); ui.end(&a.ui) }
-            frame(a)
-            for cmd in a.ui.commands {
-                label,ok:=cmd.variant.(ui.Command_Text)
-                if !ok || label.str!="Show files" { continue }
-                x,y:=label.pos.x+3,label.pos.y+5
-                ui.input_mouse_move(&a.ui,x,y); frame(a)
-                ui.input_mouse_down(&a.ui,x,y,.LEFT); ui.input_mouse_up(&a.ui,x,y,.LEFT); frame(a)
-                return
-            }
-            testing.expect(t,false,"Missing Show files checkbox")
-        }
         for node in a.view.nodes { testing.expect(t,node.collapsed) }
         // The previous compact grid used 230 x 34 headers on a 290 x 72 pitch.
         original:=a.view.nodes[3].position
@@ -442,11 +483,11 @@ when ODIN_TEST {
             package_card_click(a,&a.view,node,a.drag_start,2)
         }
         compact_key:=a.view_key
-        toggle(t,a)
+        click_package_control(t,a,"Show files")
         if !testing.expect(t,!a.compact_packages && a.view_key!=compact_key && a.persistence.workspace_dirty) { return }
         expanded_key:=a.view_key
         from.position={193,241}; a.view.pan={12,34}; a.view.zoom=.75
-        toggle(t,a)
+        click_package_control(t,a,"Show files")
         if !testing.expect(t,a.compact_packages && a.view_key==compact_key) { return }
         before:=from.position
         double_click(a,from)
@@ -461,9 +502,9 @@ when ODIN_TEST {
         testing.expect(t,from.collapsed && from.position==before)
         double_click(a,from)
         from.position={21,48}; a.view.pan={91,87}; a.view.zoom=.92
-        toggle(t,a)
+        click_package_control(t,a,"Show files")
         testing.expect(t,!a.compact_packages && a.view_key==expanded_key && from.position=={193,241} && a.view.pan=={12,34} && a.view.zoom==.75)
-        toggle(t,a)
+        click_package_control(t,a,"Show files")
         testing.expect(t,a.compact_packages && a.view_key==compact_key && from.position=={21,48} && a.view.pan=={91,87} && a.view.zoom==.92)
         testing.expect_value(t,save_editor_on_leave(a),"")
         b:=layout_test_open(t,home,root); defer switch_test_close(b)

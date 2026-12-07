@@ -86,9 +86,9 @@ Right-click a card and choose **Open source in new tab** to read its source with
 Open either map from the top toolbar beside **Memory overview** or from the **View** menu.
 
 - **Project packages** opens in compact mode by default. Each card shows the package name, relative directory, file count, and one arrow per imported package. Hover over a card to read a shortened path. Double-click its header to expand or collapse that package in place. The tab remembers the mode, and each layout keeps its own card positions, pan, and zoom.
-  - Check **Show files** to expand the map. Each card lists its indexed Odin files alphabetically, following the Explorer’s test and inactive-file filters. Double-click a package header in this layout to focus the package. Select a package and press **H** to collapse or expand its file list.
+  - Check **Show files** to expand the map. Each card lists its indexed Odin files alphabetically, following the Explorer’s test and inactive-file filters. Double-click a package header in this layout to focus the package. Click **All packages** or press **Backspace** on the canvas to fit the full package map in the window. This keeps your card positions and **Show files** setting. Select a package and press **H** to collapse or expand its file list.
   - In an expanded card, each arrow starts at the file that imports the destination package. In the depot, the arrow runs from `main.odin` to `route`. Unresolved imports are red. Hover over a file to read its name and preview its imports in light blue. Click a file to pin its imports in yellow, then hover over another file to compare them. Moving the pointer away clears only the light-blue preview. Double-click it to open it in a new **Source** tab while keeping the package map open.
-  - Hover over a package header to highlight incoming arrows and list importing files, including files in collapsed cards. Hold **Shift** and scroll over the header to read longer lists. Click a package header to pin its arrows. Yellow arrows show what the selection imports. Blue arrows show which files import the selected package. Red arrowheads mark unresolved imports. Click another header or file to switch the highlight, or click empty canvas to clear it. **Back** in a focused view also opens this map.
+  - Hover over a package header to highlight incoming arrows and list importing files, including files in collapsed cards. Hold **Shift** and scroll over the header to read longer lists. Click a package header to pin its arrows. Yellow arrows show what the selection imports. Blue arrows show which files import the selected package. Red arrowheads mark unresolved imports. Click another header or file to switch the highlight, or click empty canvas to clear it.
 - **Project overview** shows calls, type references, data uses, and uncertain declaration relationships. Use **Project packages** for imports. Double-click any card to focus on it.
 
 Three options in **Source Explorer → Filters** change what every map includes:
@@ -120,7 +120,7 @@ A pair of cards gets one arrow per kind, even if the reference appears several t
 | Action | In the Relationships view |
 | --- | --- |
 | Focus on a card | Double-click, or select and press **Enter** or **Tab** |
-| Leave the focused view | **Back** or **Backspace** |
+| Leave the focused view | **All packages** for packages, **Back** for declarations, or **Backspace** for either |
 | Fit everything / fit the selection | **Home** / **.** |
 | Select every card / box-select | **A** / drag across empty canvas |
 | Collapse or expand selected cards | **H** |
