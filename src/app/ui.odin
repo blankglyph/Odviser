@@ -300,9 +300,13 @@ graph_header :: proc(a:^Editor) {
                 row(ctx); if ui.action_button(ctx,"Memory overview",memory_overview_available(a)) { a.tabs.request={kind=.MemoryOverview} }
             } else {
                 label :: "Definition links"
-                ui.layout_row(ctx,{24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label),82},24)
+                links:=24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label)
+                if source_memory_available(a) {
+                    links=clamp(ui.get_layout(ctx).body.w-ctx.style.spacing-memory_button_width(ctx),24,links)
+                }
+                ui.layout_row(ctx,{links,-1},24)
                 if .CHANGE in ui.checkbox(ctx,label,&a.definition_links_enabled) { a.persistence.workspace_dirty=true }
-                if source_memory_available(a) { memory_toggle(a) }
+                if source_memory_available(a) { memory_mode_controls(a) }
             }
             ui.end_window(ctx)
             if back { source_history_move(a,-1) }
@@ -396,14 +400,19 @@ graph_header :: proc(a:^Editor) {
                 start_call_query(a,entry); ui.end_window(ctx); return
             }
             ui.label(ctx,fit_text(fmt.tprintf("%s / Tab returns to parent",name),r.width-290,16))
-            columns(ctx,procedure_body ? 7 : 6,24)
+            if procedure_body {
+                available:=ui.get_layout(ctx).body.w-6*ctx.style.spacing
+                controls:=min(memory_controls_width(ctx),max(memory_button_width(ctx)+28,available-6*64))
+                col:=max(1,(available-controls)/6)
+                ui.layout_row(ctx,{col,col,col,col,col,col,-1},24)
+            } else { columns(ctx,6,24) }
             if button(ctx,"Back") { go_parent(a) }
             if button(ctx,"Procedure root") { open_procedure_root(a) }
             if button(ctx,"Fit all") { frame_graph(a,false) }
             if button(ctx,"Fit node") { frame_graph(a,true) }
             if button(ctx,"Arrange L-R") { arrange_procedure_flow(a) }
             if procedure_body { if button(ctx,"Variables") { a.popup=.Variables } } else { ui.label(ctx,"") }
-            if procedure_body { memory_toggle(a) }
+            if procedure_body { memory_mode_controls(a) }
             ui.end_window(ctx); return
         }
         count:=max(1,min(5,int((r.width-262)/125))); a.tab_scroll=clamp(a.tab_scroll,0,max(0,len(a.project.graphs)-count))
@@ -420,14 +429,14 @@ graph_header :: proc(a:^Editor) {
         if g!=nil {
             scope:=e.scope_by_id(g,current_scope(a,g)); label:=g.name; if scope!=nil { label=fmt.tprintf("%s / %s",g.name,scope.name) }
             for previous in a.navigation { caller:=e.graph_by_id(&a.project,previous.graph); if caller!=nil { label=fmt.tprintf("%s > %s",caller.name,label) } }
-            fixed:=i32(65+48+48+80+64)+5*ctx.style.spacing
-            breadcrumb:=max(1,ui.get_layout(ctx).body.w-fixed)
-            ui.layout_row(ctx,[]i32{65,breadcrumb,48,48,80,64},24)
+            fixed:=i32(65+48+48+80)+5*ctx.style.spacing
+            breadcrumb:=max(1,ui.get_layout(ctx).body.w-fixed-memory_controls_width(ctx))
+            ui.layout_row(ctx,[]i32{65,breadcrumb,48,48,80,-1},24)
             if button(ctx,"Parent") { go_parent(a) }
             ui.label(ctx,label)
             if button(ctx,"Body") { enter_selected(a,g,false) }; if button(ctx,"Else") { enter_selected(a,g,true) }
             if button(ctx,"Arrange L-R") { arrange_procedure_flow(a) }
-            memory_toggle(a)
+            memory_mode_controls(a)
         } else { ui.label(ctx,"No active graph") }; ui.end_window(ctx)
     }
 }
@@ -856,7 +865,7 @@ bottom_panel :: proc(a:^Editor,w,h:f32) {
     ctx:=&a.ui; if !panel(ctx,"Source and diagnostics",area) { return }; defer ui.end_window(ctx)
     labels:=[]string{"Odin source","Validation and compiler messages","Process output"}
     if a.source_tab<0 || a.source_tab>=len(labels) { a.source_tab=0 }
-    memory:=a.memory_view.enabled && (source_memory_available(a) || memory_available(a))
+    memory:=memory_mode_active(a)
     // The temporary Memory tab leaves the saved source pane intact.
     tabs:=[]string{"Source","Diagnostics","Output","Memory lifetimes"}
     if !memory { tabs=tabs[:3] }

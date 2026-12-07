@@ -35,14 +35,55 @@ destroy_memory_view :: proc(v:^Memory_View) {
     if v.initialized { mem.dynamic_arena_destroy(&v.arena) }
     v^={}
 }
-memory_toggle :: proc(a:^Editor) {
-    v:=&a.memory_view
-    opt:=ui.Options{.ALIGN_CENTER}; if v.enabled { opt+={.SELECTED} }
-    if .SUBMIT in ui.button(&a.ui,"Memory",.NONE,opt) {
-        v.enabled=!v.enabled; v.lifetimes_selected=v.enabled
-        if v.enabled && a.view_mode==.Source { a.source_side_tab=.Inspector }
+memory_mode_active :: proc(a:^Editor) -> bool {
+    return a.memory_view.enabled && (source_memory_available(a) || memory_available(a))
+}
+
+MEMORY_MODE_TITLE :: "Memory mode"
+MEMORY_MODE_EXIT :: "Exit memory"
+
+memory_button_width :: proc(ctx:^ui.Context) -> i32 {
+    return ctx.text_width(ctx.style.font,MEMORY_MODE_EXIT)+20
+}
+
+// Reserve the banner space so entering Memory mode never moves the button.
+memory_controls_width :: proc(ctx:^ui.Context) -> i32 {
+    return memory_button_width(ctx)+ctx.style.spacing+ctx.text_width(ctx.style.font,MEMORY_MODE_TITLE)+34
+}
+
+memory_mode_controls :: proc(a:^Editor) {
+    ctx:=&a.ui
+    slot:=ui.layout_next(ctx)
+    active:=memory_mode_active(a)
+    width:=min(slot.w,memory_button_width(ctx))
+    control:=ui.Rect{slot.x,slot.y,width,slot.h}
+    ui.layout_set_next(ctx,control,false)
+    if !active {
+        if button(ctx,"Memory") {
+            a.memory_view.enabled=true
+            a.memory_view.lifetimes_selected=true
+            if a.view_mode==.Source { a.source_side_tab=.Inspector }
+        }
+        return
+    }
+
+    bar:=ui.Rect{slot.x+width+ctx.style.spacing,slot.y,slot.w-width-ctx.style.spacing,slot.h}
+    if bar.w>=24 {
+        accent:=ctx.style.colors[.ACCENT]
+        ui.draw_surface(ctx,bar,ctx.style.colors[.SELECTION_BG])
+        ui.draw_rect(ctx,{bar.x,bar.y,3,bar.h},accent)
+        ui.draw_icon(ctx,.MEMORY,{bar.x+6,bar.y+(bar.h-16)/2,16,16},accent)
+        if bar.w>=29+ctx.text_width(ctx.style.font,MEMORY_MODE_TITLE) {
+            ui.draw_control_text(ctx,MEMORY_MODE_TITLE,{bar.x+24,bar.y,bar.w-24,bar.h},.ACCENT)
+        }
+    }
+    label:=MEMORY_MODE_EXIT if width>=ctx.text_width(ctx.style.font,MEMORY_MODE_EXIT)+8 else "Exit"
+    if .SUBMIT in ui.button(ctx,label,opt={.ALIGN_CENTER,.PRIMARY}) {
+        a.memory_view.enabled=false
+        a.memory_view.lifetimes_selected=false
     }
 }
+
 memory_ensure :: proc(a:^Editor,g:^e.Graph) {
     memory_ensure_trace(a,g,nil,a.viewing)
 }

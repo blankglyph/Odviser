@@ -32,7 +32,7 @@ A **binding** is the particular declaration a name refers to. In the [dataflow e
 
 ## Follow a memory lifetime
 
-In **Source**, turn on **Memory** and click inside a procedure. In **Visual Code**, open a procedure body and click **Memory** in the graph header. In both views, the **Memory lifetimes** tab opens in the bottom pane. You can switch to **Source**, **Diagnostics**, or **Output** and return to the same step while memory highlighting stays active.
+In **Source**, turn on **Memory** and click inside a procedure. In **Visual Code**, open a procedure body and click **Memory** in the graph header. In both views, the **Memory lifetimes** tab opens in the bottom pane. You can switch to **Source**, **Diagnostics**, or **Output** and return to the same step while memory highlighting stays active. Choose **Exit memory** beside the **Memory mode** banner to return to normal browsing.
 
 The timeline shows one bordered row per tracked storage location and one column per step. The highlighted column and summary show what happens at the selected step. Solid teal spans show a traced lifetime, lavender marks storage already present when first observed, and dashed amber spans indicate uncertainty. A filled square marks the start, an outlined square marks a reference, and a coral cap marks an end such as release or scope exit. A chevron means the analysis traced no end on that path. Coral and amber exclamation marks distinguish traced and possible uses after the lifetime ends. Storage names and step headings stay visible as you scroll. The arrow buttons move the selection through the trace.
 

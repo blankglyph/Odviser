@@ -129,6 +129,20 @@ work :: proc() {
     }
 }
 
+expect_inline_memory_controls :: proc(t:^testing.T,a:^Editor,neighbor:string) {
+    position :: proc(a:^Editor,label:string) -> ui.Vec2 {
+        for cmd in a.ui.commands {
+            if text,ok:=cmd.variant.(ui.Command_Text); ok && text.str==label { return text.pos }
+        }
+        return {-1,-1}
+    }
+    before:=position(a,neighbor)
+    title:=position(a,"Memory mode")
+    exit:=position(a,"Exit memory")
+    testing.expect(t,before.x>=0 && before.x<exit.x && exit.x<title.x && before.y==title.y && title.y==exit.y)
+    testing.expect(t,graph_header_extra_height(a,a.graph_workspace.width)==0)
+}
+
 @test
 memory_drawer_click_and_follow_keep_canvas_and_selection_in_sync :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena); context.allocator=mem.dynamic_arena_allocator(&arena)
@@ -142,10 +156,11 @@ memory_drawer_click_and_follow_keep_canvas_and_selection_in_sync :: proc(t:^test
     memory_prepare(a,&a.view)
     release:=memory_test_step(t,&a.memory_view.trace,"Release")
     a.view_mode=.VisualCode; a.memory_view.lifetimes_selected=true; a.bottom_height=200
+    a.graph_workspace=a.canvas
     target:ui.Vec2
     for frame in 0..<2 {
         if frame==1 { ui.input_mouse_down(&a.ui,target.x,target.y,.LEFT); ui.input_mouse_up(&a.ui,target.x,target.y,.LEFT) }
-        ui.begin(&a.ui); bottom_panel(a,1200,874); ui.end(&a.ui)
+        ui.begin(&a.ui); graph_header(a); bottom_panel(a,1200,874); ui.end(&a.ui)
         for command in a.ui.commands { if text,ok:=command.variant.(ui.Command_Text); ok && strings.contains(text.str,"Release") { target={text.pos[0]+4,text.pos[1]+4} } }
     }
     testing.expect(t,target.x>0 && a.memory_view.cursor==release && a.selected==a.memory_view.trace.steps[release].node)
@@ -158,10 +173,21 @@ memory_drawer_click_and_follow_keep_canvas_and_selection_in_sync :: proc(t:^test
             break
         }
     }
-    ui.begin(&a.ui); bottom_panel(a,1200,874); ui.end(&a.ui)
+    ui.begin(&a.ui); graph_header(a); bottom_panel(a,1200,874); ui.end(&a.ui)
     testing.expect(t,a.source_tab==2 && !a.memory_view.lifetimes_selected && a.memory_view.cursor==release)
+    expect_inline_memory_controls(t,a,"Variables")
+    testing.expect(t,!source_link_smoke_text(a,"Memory"))
+    for command in a.ui.commands {
+        if text,ok:=command.variant.(ui.Command_Text); ok && text.str=="Exit memory" {
+            ui.input_mouse_down(&a.ui,text.pos.x+2,text.pos.y+2,.LEFT)
+            ui.input_mouse_up(&a.ui,text.pos.x+2,text.pos.y+2,.LEFT)
+            break
+        }
+    }
+    ui.begin(&a.ui); graph_header(a); bottom_panel(a,1200,874); ui.end(&a.ui)
+    testing.expect(t,!a.memory_view.enabled && a.selected==node.id && source_link_smoke_text(a,"Process output"))
     memory_follow(a,&a.view,node)
-    ui.begin(&a.ui); bottom_panel(a,1200,874); ui.end(&a.ui)
+    ui.begin(&a.ui); graph_header(a); bottom_panel(a,1200,874); ui.end(&a.ui)
     testing.expect(t,source_link_smoke_text(a,"Memory lifetimes") && source_link_smoke_text(a,"Storage"))
     testing.expect(t,a.memory_view.track==a.memory_view.trace.steps[release].track && a.view.pan==pan)
     a.memory_view.pin=a.memory_view.track

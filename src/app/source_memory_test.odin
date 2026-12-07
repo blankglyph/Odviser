@@ -17,7 +17,7 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
     a:=new(Editor); a.view_mode=.Source
     a.catalog=new(e.Catalog); append(&a.catalog.entries,entry,other)
     append(&a.catalog.files,entry.file); a.definition_links_enabled=true
-    a.graph_workspace={0,0,760,115}
+    a.graph_workspace={0,230,760,115}
     c:=&a.ui; ui.init(c,nil,nil); defer ui.destroy(c)
     c.text_width=proc(_:ui.Font,s:string)->i32 { return i32(len(s))*8 }; c.text_height=proc(_:ui.Font)->i32 { return 16 }
     a.source_view_content=source_content_for_location(entry.source.file,src,{},true)
@@ -31,12 +31,10 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
     defer { source_history_clear(&a.source_history); delete(a.source_history.entries) }
     frame :: proc(a:^Editor) {
         ui.begin(&a.ui)
-        if panel(&a.ui,"Memory toolbar",{0,382,760,40}) {
-            row(&a.ui); memory_toggle(a); ui.end_window(&a.ui)
-        }
+        graph_header(a)
         if source_memory_active(a) { source_memory_prepare(a) }
         a.bottom_height=230+ui.SPLITTER_WIDTH
-        bottom_panel(a,760,374)
+        bottom_panel(a,760,604)
         source_view_ui(a)
         ui.end(&a.ui)
     }
@@ -59,6 +57,7 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
     click_label :: proc(t:^testing.T,a:^Editor,label:string) {
         for cmd in a.ui.commands {
             if text,ok:=cmd.variant.(ui.Command_Text); ok && text.str==label {
+                if label=="Source" && text.pos.y<i32(a.graph_workspace.y) { continue }
                 click(a,text.pos+{2,2})
                 return
             }
@@ -90,11 +89,13 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
     cursor,track:=v.cursor,v.track
     for label,i in ([3]string{"Source","Diagnostics","Output"}) {
         click_label(t,a,label)
+        expect_inline_memory_controls(t,a,"Definition links")
         testing.expect(t,a.source_tab==i && source_memory_active(a) && !source_link_smoke_text(a,"Storage"))
     }
     click_label(t,a,"Memory lifetimes")
     testing.expect(t,source_link_smoke_text(a,"Storage") && v.cursor==cursor && v.track==track)
-    click_label(t,a,"Memory")
+    click_label(t,a,"Exit memory")
+    testing.expect(t,!source_link_smoke_text(a,"Memory mode") && source_link_smoke_text(a,"Memory"))
     testing.expect(t,!source_link_smoke_text(a,"Memory lifetimes") && source_link_smoke_text(a,"Process output"))
     click_label(t,a,"Memory")
     testing.expect(t,source_link_smoke_text(a,"Storage") && v.cursor==cursor)
