@@ -35,7 +35,7 @@ draw_folded_stores :: proc(a:^Editor,g:^e.Graph,call:^e.Node) {
                 label:=fmt.tprintf("Store %s",store.name); font:=i32(max(8,12*g.zoom))
                 draw_text(fit_text(label,r.width-16*g.zoom,font),r.x+6*g.zoom,r.y+(r.height-f32(font))/2,font,ink)
             }
-            for socket in store.outputs { if socket.kind==.Value { gfx.circle(socket_position(a,g,store,socket.id,true),max(2,4*g.zoom),socket_color(socket)) } }
+            for socket in store.outputs { if socket.kind==.Value { gfx.connector_dot(socket_position(a,g,store,socket.id,true),max(2,4*g.zoom),arrow_width(g.zoom,false)+1.5,socket_color(socket)) } }
             continue
         }
         op:=store_operation_label(store)
@@ -44,7 +44,7 @@ draw_folded_stores :: proc(a:^Editor,g:^e.Graph,call:^e.Node) {
         if g.read_only || g.zoom<0.65 { draw_text(fit_text(store.name,name.width-8*g.zoom,size),name.x+4*g.zoom,name.y+(name.height-f32(size))/2,size,ink) }
         label:=fmt.tprintf(": %s",store.type_name)
         draw_text(fit_text(label,47*g.zoom,size),r.x+r.width-51*g.zoom,r.y+(r.height-f32(size))/2,size,muted)
-        for socket in store.outputs { if socket.kind==.Value { gfx.circle(socket_position(a,g,store,socket.id,true),5*g.zoom,socket_color(socket)) } }
+        for socket in store.outputs { if socket.kind==.Value { gfx.connector_dot(socket_position(a,g,store,socket.id,true),5*g.zoom,arrow_width(g.zoom,false),socket_color(socket)) } }
     }
 }
 

@@ -142,6 +142,5 @@ draw_graph_sidebar :: proc(a:^Editor) {
     center:=gfx.Vector2{toggle.x+toggle.width/2,toggle.y+toggle.height/2}
     direction:=f32(-1); if a.graph_sidebar_open { direction=1 }
     tip:=center+gfx.Vector2{direction*3,0}
-    gfx.line(center+gfx.Vector2{-direction*3,-5},tip,1.5,color)
-    gfx.line(tip,center+gfx.Vector2{-direction*3,5},1.5,color)
+    gfx.stroke_path({center+gfx.Vector2{-direction*3,-5},tip,center+gfx.Vector2{-direction*3,5}},1.5,color)
 }

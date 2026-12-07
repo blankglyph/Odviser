@@ -147,32 +147,29 @@ Foreground_Arrow :: struct {
     broken:bool,
 }
 
-draw_arrow_shape :: proc(a:^Editor,g:^e.Graph,arrow:Relationship_Arrow,color:gfx.Color,label:string,selected:bool,broken:=false) {
+arrow_width :: proc(zoom:f32,highlighted:bool) -> f32 {
+    return max(f32(1.5),2*zoom)+(2 if highlighted else 0)
+}
+
+draw_arrow_shape :: proc(a:^Editor,g:^e.Graph,arrow:Relationship_Arrow,color:gfx.Color,label:string,selected:bool,broken:=false,approach:[]gfx.Vector2=nil) {
     using shape:=arrow
     margin:=head+2
-    if max(start.x,control1.x,control2.x,tip.x)+margin<a.canvas.x ||
-       min(start.x,control1.x,control2.x,tip.x)-margin>a.canvas.x+a.canvas.width ||
-       max(start.y,control1.y,control2.y,tip.y)+margin<a.canvas.y ||
-       min(start.y,control1.y,control2.y,tip.y)-margin>a.canvas.y+a.canvas.height { return }
+    lo,hi:=start,start
+    for axis in 0..<2 {
+        lo[axis]=min(start[axis],control1[axis],control2[axis],base[axis],tip[axis])
+        hi[axis]=max(start[axis],control1[axis],control2[axis],base[axis],tip[axis])
+        for p in approach { lo[axis]=min(lo[axis],p[axis]); hi[axis]=max(hi[axis],p[axis]) }
+    }
+    if hi.x+margin<a.canvas.x || lo.x-margin>a.canvas.x+a.canvas.width ||
+       hi.y+margin<a.canvas.y || lo.y-margin>a.canvas.y+a.canvas.height { return }
 
-    width:=max(f32(1.5),2*g.zoom)
-    if selected { width+=2 }
-    gfx.cubic(start,control1,control2,base,width,color)
-    wing:=gfx.Vector2{-direction.y,direction.x}*(head*0.52)
-    // DrawTriangle expects counterclockwise winding in screen coordinates.
-    gfx.triangle(tip,base-wing,base+wing,RELATIONSHIP_COLORS[.Uncertain] if broken else color)
+    width:=arrow_width(g.zoom,selected)
+    gfx.curved_arrow(start,control1,control2,base,tip,direction,head,width,color,
+                      RELATIONSHIP_COLORS[.Uncertain] if broken else color,approach)
     if label!="" {
         middle:=gfx.cubic_point(start,control1,control2,base,0.5)
         draw_text(label,middle.x+4,middle.y-15,12,color)
     }
-}
-
-point_segment_distance :: proc(mouse,start,end:gfx.Vector2) -> f32 {
-    d:=end-start; length_sq:=d.x*d.x+d.y*d.y
-    if length_sq==0 { return gfx.distance(mouse,start) }
-    offset:=mouse-start
-    t:=clamp((offset.x*d.x+offset.y*d.y)/length_sq,f32(0),1)
-    return gfx.distance(mouse,start+t*d)
 }
 
 call_arrow_at :: proc(a:^Editor,g:^e.Graph,mouse:gfx.Vector2,card:e.Id=0) -> e.Id {
@@ -192,12 +189,9 @@ call_arrow_at :: proc(a:^Editor,g:^e.Graph,mouse:gfx.Vector2,card:e.Id=0) -> e.I
         along:=offset.x*direction.x+offset.y*direction.y
         if along>=-0.5 && along<=head && math.abs(offset.x*direction.y-offset.y*direction.x)<=along*0.52+0.5 { return link.id }
         if card!=0 { continue }
-        distance:=point_segment_distance(mouse,base,tip)
-        prev:=start
-        for i in 1..=24 {
-            p:=gfx.cubic_point(start,control1,control2,base,f32(i)/24)
-            distance=min(distance,point_segment_distance(mouse,prev,p)); prev=p
-        }
+        buffer:gfx.Curve_Buffer = ---
+        curve:=gfx.cubic_points(&buffer,start,control1,control2,base)
+        distance:=min(gfx.path_distance(curve,mouse),gfx.path_distance({base,tip},mouse))
         if distance<=closest { closest=distance; hit=link.id }
     }
     return hit
@@ -206,20 +200,23 @@ draw_text :: proc(text:string,x,y:f32,size:i32,color:gfx.Color) { gfx.draw_text(
 
 // Return on the outside of the cards so a right-to-left wire never runs
 // behind its source or enters the loop through the wrong side.
-draw_loop_back :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,p,q:gfx.Vector2,width:f32,color:gfx.Color) {
+loop_back_path :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,p,q:gfx.Vector2) -> [6]gfx.Vector2 {
     pad:=max(f32(8),22*g.zoom)
     top:=min(node_rect(a,g,from).y,node_rect(a,g,to).y)-pad
     right:=max(p.x,q.x)+pad; left:=min(p.x,q.x)-pad
+    return {p,{right,p.y},{right,top},{left,top},{left,q.y},q}
+}
+
+draw_loop_back :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,p,q:gfx.Vector2,width:f32,color:gfx.Color) {
+    path:=loop_back_path(a,g,from,to,p,q)
+    right,left,top:=path[2].x,path[3].x,path[2].y
     if right<a.canvas.x || left>a.canvas.x+a.canvas.width || top>a.canvas.y+a.canvas.height || max(p.y,q.y)<a.canvas.y { return }
-    gfx.line(p,{right,p.y},width,color)
-    gfx.line({right,p.y},{right,top},width,color)
-    gfx.line({right,top},{left,top},width,color)
-    gfx.line({left,top},{left,q.y},width,color)
     head:=clamp(8*g.zoom,f32(4),8)
     middle:=(right+left)/2
-    gfx.triangle({middle-head/2,top},{middle+head/2,top+head/2},{middle+head/2,top-head/2},color)
-    gfx.line({left,q.y},q,width,color)
-    gfx.triangle(q,{q.x-head,q.y-head/2},{q.x-head,q.y+head/2},color)
+    path[5]={q.x-head,q.y}
+    gfx.stroke_path(path[:],width,color)
+    gfx.arrowhead({middle+head/2,top},{middle-head/2,top},{-1,0},head/2,width,color)
+    gfx.arrowhead(path[5],q,{1,0},head/2,width,color)
 }
 utf8_prefix :: proc(s:string,limit:int) -> string {
     n:=clamp(limit,0,len(s))
@@ -390,7 +387,7 @@ draw_node :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
     }
     for s,i in n.inputs {
         pos:=socket_position(a,g,n,s.id,false); color:=socket_color(s)
-        if s.kind==.Execution { gfx.rect_i(i32(pos.x-4),i32(pos.y-4),8,8,color) } else { gfx.circle(pos,5*g.zoom,color) }
+        if s.kind==.Execution { gfx.rect_i(i32(pos.x-4),i32(pos.y-4),8,8,color) } else { gfx.connector_dot(pos,5*g.zoom,arrow_width(g.zoom,false),color) }
         label:=s.name
         default_field:=s.kind==.Value && !node_input_linked(g,n,s.id,a) && g.zoom>=0.65 && (!g.read_only || s.has_default)
         if (g.read_only || variable_card(n)) && s.kind==.Value && !default_field { label=node_typed_socket_label(s,(r.width/2)-20*g.zoom,detail_size) }
@@ -409,7 +406,7 @@ draw_node :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
     }
     for s,i in n.outputs {
         pos:=socket_position(a,g,n,s.id,true); color:=socket_color(s)
-        if s.kind==.Execution { gfx.rect_i(i32(pos.x-4),i32(pos.y-4),8,8,color) } else { gfx.circle(pos,5*g.zoom,color) }
+        if s.kind==.Execution { gfx.rect_i(i32(pos.x-4),i32(pos.y-4),8,8,color) } else { gfx.connector_dot(pos,5*g.zoom,arrow_width(g.zoom,false),color) }
         label:=s.name
         available:=(r.width/2)-20*g.zoom; if e.text_literal_node(n) || n.kind==.Read || n.kind==.Declare && s.kind==.Value { available=r.width-24*g.zoom }
         if (g.read_only || operator_card(n) || variable_card(n) || e.text_literal_node(n)) && s.kind==.Value {
@@ -457,14 +454,13 @@ draw_canvas :: proc(a:^Editor) {
     imports:=make([dynamic]Package_Arrow,allocator=context.temp_allocator)
     foreground:=make([dynamic]Foreground_Arrow,allocator=context.temp_allocator)
     hover:=package_hover(a,g,gfx.mouse_position())
-    highlight:=package_highlight(a,hover)
     for l in g.links {
         from,to:=canvas_node_by_id(a,g,l.from_node),canvas_node_by_id(a,g,l.to_node); if from==nil || to==nil || !canvas_scope_visible(a,g,from.scope) || !canvas_scope_visible(a,g,to.scope) { continue }
         if !relation_view(a) && (canvas_hidden_entry(a,g,from) || canvas_hidden_entry(a,g,to) || canvas_folded_link(a,g,l)) { continue }
         out:=e.socket_by_id(from,l.from_socket,true); color:=RELATIONSHIP_COLORS[.Uncertain]; if out!=nil && !l.broken { color=socket_color(out^); if relation_view(a) { color=relation_color(out) } }
         if relation_view(a) {
             if card,ok:=a.package_cards[from.id]; ok {
-                collect_package_arrows(a,g,from,to,l,card,highlight,&imports)
+                collect_package_arrows(a,g,from,to,l,card,hover,&imports)
                 continue
             }
             label:=""
@@ -485,7 +481,7 @@ draw_canvas :: proc(a:^Editor) {
         p,q:=socket_position(a,g,from,l.from_socket,true),socket_position(a,g,to,l.to_socket,false)
         margin:=max(f32(4),8*g.zoom)
         if !l.loop_back && (max(p.x,q.x)+margin<a.canvas.x || min(p.x,q.x)-margin>a.canvas.x+a.canvas.width || max(p.y,q.y)+margin<a.canvas.y || min(p.y,q.y)-margin>a.canvas.y+a.canvas.height) { continue }
-        thickness:=max(f32(1.5),2*g.zoom)
+        thickness:=arrow_width(g.zoom,false)
         if compact_flow(a) && a.selected!=0 {
             if a.selection[from.id] || a.selection[to.id] || from.id==a.selected || to.id==a.selected ||
                canvas_folded_owner(a,g,from.id)==a.selected || canvas_folded_owner(a,g,to.id)==a.selected { thickness+=1.5 }
@@ -497,7 +493,7 @@ draw_canvas :: proc(a:^Editor) {
     for arrow in foreground { draw_arrow_shape(a,g,arrow.shape,arrow.color,arrow.label,true,arrow.broken) }
     draw_relationship_file_headers(headers,g.zoom)
     for &n in g.nodes { if canvas_node_visible(a,g,&n) && n.kind!=.Frame { draw_node(a,g,&n) } }
-    draw_package_origins(a,g,imports[:],highlight)
+    draw_package_origins(a,g,imports[:],hover)
     draw_memory_path_overlay(a,g)
     if a.wire_node!=0 { n:=canvas_node_by_id(a,g,a.wire_node); if n!=nil { p:=socket_position(a,g,n,a.wire_socket,a.wire_output); mouse:=gfx.mouse_position(); if a.wire_output { gfx.wire(p,mouse,2,accent) } else { gfx.wire(mouse,p,2,accent) } } }
     if a.box_select { mouse:=gfx.mouse_position(); r:=gfx.Rectangle{min(mouse.x,a.box_start.x),min(mouse.y,a.box_start.y),math.abs(mouse.x-a.box_start.x),math.abs(mouse.y-a.box_start.y)}; gfx.fill_rect(r,{108,198,174,25}); gfx.outline(r,1,accent) }
@@ -606,10 +602,16 @@ cut_links :: proc(a:^Editor,g:^e.Graph,start,end:gfx.Vector2) {
     for i:=len(g.links)-1;i>=0;i-=1 {
         l:=g.links[i]; n,m:=e.node_by_id(g,l.from_node),e.node_by_id(g,l.to_node); if n==nil || m==nil || !canvas_scope_visible(a,g,n.scope) || !canvas_scope_visible(a,g,m.scope) { continue }
         if e.hidden_scope_entry(g,n) || e.hidden_scope_entry(g,m) || e.folded_internal_link(g,l) { continue }
-        p,q:=socket_position(a,g,n,l.from_socket,true),socket_position(a,g,m,l.to_socket,false); previous:=p; hit:=false
-        for k in 1..=24 { t:=f32(k)/24; u:=1-t; mid:=(p.x+q.x)/2; pos:=gfx.Vector2{u*u*u*p.x+3*u*u*t*mid+3*u*t*t*mid+t*t*t*q.x,u*u*u*p.y+3*u*u*t*p.y+3*u*t*t*q.y+t*t*t*q.y}
+        p,q:=socket_position(a,g,n,l.from_socket,true),socket_position(a,g,m,l.to_socket,false)
+        buffer:gfx.Curve_Buffer = ---
+        loop:[6]gfx.Vector2
+        path:[]gfx.Vector2
+        if l.loop_back { loop=loop_back_path(a,g,n,m,p,q); path=loop[:] }
+        else { path=gfx.wire_points(&buffer,p,q) }
+        hit:=false
+        for k in 1..<len(path) {
             collision:gfx.Vector2
-            if gfx.segments_intersect(start,end,previous,pos,&collision) { hit=true }; previous=pos
+            if gfx.segments_intersect(start,end,path[k-1],path[k],&collision) { hit=true; break }
         }
         if hit { if !changed { checkpoint(a); changed=true }; e.disconnect_link(g,l.id) }
     }

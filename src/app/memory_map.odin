@@ -1,7 +1,6 @@
 package main
 
 import "core:fmt"
-import "core:math"
 import "core:slice"
 import "core:strings"
 import e "../engine"
@@ -331,18 +330,9 @@ memory_map_curve :: proc(from,to:[2]f32,t:f32) -> [2]f32 {
     mid:=(from.x+to.x)*0.5
     return gfx.cubic_point(from,{mid,from.y},{mid,to.y},to,t)
 }
-MAP_CURVE_STEPS :: 24
 memory_map_edge_distance :: proc(edge:Memory_Map_Edge,p:[2]f32) -> f32 {
-    best:=max(f32)
-    previous:=edge.from
-    for i in 1..=MAP_CURVE_STEPS {
-        next:=memory_map_curve(edge.from,edge.to,f32(i)/MAP_CURVE_STEPS)
-        d:=next-previous; length:=d.x*d.x+d.y*d.y
-        t:=clamp(((p.x-previous.x)*d.x+(p.y-previous.y)*d.y)/length,0,1) if length>0 else 0
-        q:=previous+d*t; best=min(best,math.sqrt((p.x-q.x)*(p.x-q.x)+(p.y-q.y)*(p.y-q.y)))
-        previous=next
-    }
-    return best
+    buffer:gfx.Curve_Buffer = ---
+    return gfx.path_distance(gfx.wire_points(&buffer,edge.from,edge.to),p)
 }
 // The card or edge under a point, and whether it is a card.
 memory_map_target :: proc(m:^Memory_Map,l:^Memory_Map_Layout,p:ui.Vec2) -> (Memory_Map_Pick,bool) {

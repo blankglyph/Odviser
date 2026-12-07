@@ -46,7 +46,7 @@ render_controls :: proc(commands:[]ui.Draw_Item) {
             r:=cmd.rect; color:=transmute(gfx.Color)cmd.color
             if cmd.corner==0 { gfx.rect_i(r.x,r.y,r.w,r.h,color) }
             else { gfx.fill_surface({f32(r.x),f32(r.y),f32(r.w),f32(r.h)},f32(cmd.corner),color) }
-        case ui.Command_Wire: gfx.stroke_wire(cmd.from,cmd.to,cmd.width,transmute(gfx.Color)cmd.color,cmd.dashed)
+        case ui.Command_Wire: gfx.wire(cmd.from,cmd.to,cmd.width,transmute(gfx.Color)cmd.color,cmd.dashed)
         case ui.Command_Text: gfx.draw_text(ui_font_face(cmd.font),cmd.str,{f32(cmd.pos.x),f32(cmd.pos.y)},f32(ui_font_size(cmd.font)),transmute(gfx.Color)cmd.color)
         case ui.Command_Icon:
             r:=cmd.rect; c:=transmute(gfx.Color)cmd.color
@@ -91,13 +91,11 @@ render_controls :: proc(commands:[]ui.Draw_Item) {
             case .ARROW_LEFT,.ARROW_RIGHT:
                 dx:=half/2 if cmd.id==.ARROW_RIGHT else -half/2
                 tip:=center+gfx.Vector2{dx,0}
-                gfx.line(center+gfx.Vector2{-dx,-half},tip,2,c)
-                gfx.line(tip,center+gfx.Vector2{-dx,half},2,c)
+                gfx.stroke_path({center+gfx.Vector2{-dx,-half},tip,center+gfx.Vector2{-dx,half}},2,c)
             case .ARROW_UP,.ARROW_DOWN:
                 dy:=half/2 if cmd.id==.ARROW_DOWN else -half/2
                 tip:=center+gfx.Vector2{0,dy}
-                gfx.line(center+gfx.Vector2{-half,-dy},tip,2,c)
-                gfx.line(tip,center+gfx.Vector2{half,-dy},2,c)
+                gfx.stroke_path({center+gfx.Vector2{-half,-dy},tip,center+gfx.Vector2{half,-dy}},2,c)
             case .PROCEDURE,.OVERLOAD,.IMPORT,.TYPE,.CONSTANT,.GLOBAL,.FOREIGN,.FILE,.FOLDER,.UNRESOLVED:
                 size:=f32(min(r.w,r.h))
                 draw_catalog_glyph({cmd.id,cmd.color},center-gfx.Vector2{size/2,size/2},size)

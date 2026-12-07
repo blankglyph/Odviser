@@ -108,22 +108,20 @@ package_double_click_opens_exact_file_and_keeps_map :: proc(t:^testing.T) {
     over_header:=package_hover(a,&a.view,world_to_screen(a,&a.view,node.position+header))
     over_file:=package_hover(a,&a.view,world_to_screen(a,&a.view,node.position+target))
     testing.expect(t,over_file.file==12 && over_header.file== -1)
-    testing.expect_value(t,package_highlight(a,over_header),over_file)
+    testing.expect_value(t,a.pinned_imports,over_file)
     click(a,target+e.Vec2{0,PACKAGE_ROW_HEIGHT},2)
     testing.expect(t,a.tabs.request.kind==.None && a.relation_focus=="" && a.pinned_imports.file==13)
     click(a,header,1)
-    testing.expect_value(t,package_highlight(a,over_file),over_header)
-    testing.expect_value(t,package_highlight(a,{}),over_header)
+    testing.expect_value(t,a.pinned_imports,over_header)
     // A drag that leaves the click tolerance must not pin its starting row.
     gfx.state={}
     point:=world_to_screen(a,&a.view,node.position+target)
     gfx.pointer_event(point); gfx.button_event(.LEFT,true); canvas_input(a)
     gfx.state.presses={}
     gfx.pointer_event(point+gfx.Vector2{9,0}); gfx.button_event(.LEFT,false); canvas_input(a)
-    testing.expect_value(t,package_highlight(a,over_file),over_header)
+    testing.expect_value(t,a.pinned_imports,over_header)
     click(a,screen_to_world(a,&a.view,{10,10})-node.position,1)
     testing.expect(t,a.pinned_imports.id==0)
-    testing.expect_value(t,package_highlight(a,over_file),over_file)
     click(a,target,1); click(a,target,2)
     if !testing.expect(t,a.tabs.request.kind==.SourceFile) { return }
     service_editor_tab_request(a)
@@ -269,7 +267,7 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
                     highlighted+=1
                     if arrow.summary { summaries+=1 }
                     if hover==incoming { testing.expect(t,to==common && arrow.layer==.Incoming && arrow.color==RELATIONSHIP_COLORS[.Import]) }
-                    else { testing.expect(t,from==client && arrow.layer==.Outgoing && arrow.color==OUTGOING_ARROW_COLOR) }
+                    else { testing.expect(t,from==client && arrow.layer==.Preview && arrow.color==RELATIONSHIP_COLORS[.Import]) }
                 }
             }
             if hover==incoming { testing.expect(t,highlighted==15 && summaries==(1 if collapsed else 0)) }
@@ -281,11 +279,10 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
     package_card_click(&a,g,common,header,1)
     for collapsed in ([2]bool{false,true}) {
         common.collapsed=collapsed
-        focus:=package_highlight(&a,outgoing)
         for link in g.links {
             from,to:=e.node_by_id(g,link.from_node),e.node_by_id(g,link.to_node)
             arrows:[dynamic]Package_Arrow
-            collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],focus,&arrows)
+            collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],{},&arrows)
             testing.expect(t,len(arrows)>0)
             for arrow in arrows {
                 if from==common {
@@ -298,15 +295,39 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
     }
     a.drag_start=file
     package_card_click(&a,g,client,file,1)
+    // Hover another row that shares a destination with the pinned file.
+    other:=package_hover(&a,g,file+gfx.Vector2{0,PACKAGE_ROW_HEIGHT*g.zoom})
+    testing.expect(t,other.id==client.id && other.file==1)
+    for preview in ([3]Package_Target{other,outgoing,{}}) {
+        yellow,blue:=0,0
+        for link in g.links {
+            from,to:=e.node_by_id(g,link.from_node),e.node_by_id(g,link.to_node)
+            arrows:[dynamic]Package_Arrow
+            collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],preview,&arrows)
+            for arrow in arrows {
+                switch arrow.layer {
+                case .Outgoing:
+                    testing.expect(t,from==client && arrow.color==OUTGOING_ARROW_COLOR)
+                    yellow+=1
+                case .Preview:
+                    testing.expect(t,from==client && to==common && arrow.color==RELATIONSHIP_COLORS[.Import])
+                    blue+=1
+                case .Normal: testing.expect(t,arrow.color.a<255)
+                case .Incoming: testing.expect(t,false)
+                }
+            }
+        }
+        testing.expect(t,yellow==2 && blue==(1 if preview==other else 0))
+        testing.expect_value(t,a.pinned_imports,outgoing)
+    }
     client.collapsed=true
     a.moving=true
     testing.expect(t,package_hover(&a,g,header).id==0)
-    focus:=package_highlight(&a,incoming)
-    testing.expect_value(t,focus,outgoing)
+    testing.expect_value(t,a.pinned_imports,outgoing)
     for link in g.links {
         from,to:=e.node_by_id(g,link.from_node),e.node_by_id(g,link.to_node)
         arrows:[dynamic]Package_Arrow
-        collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],focus,&arrows)
+        collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],{},&arrows)
         testing.expect(t,len(arrows)==1 && arrows[0].summary && (arrows[0].layer==.Outgoing)==(from==client))
     }
     open_relations(&a,.Import)

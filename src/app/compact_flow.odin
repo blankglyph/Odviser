@@ -98,7 +98,7 @@ draw_compact_card :: proc(a:^Editor,g:^e.Graph,n:^e.Node,r:gfx.Rectangle,title:s
             p:=socket_position(a,g,n,s.id,output); tint:=socket_color(s)
             radius:=max(2,4.5*z)
             if s.kind==.Execution { gfx.fill_rect({p.x-radius,p.y-radius,2*radius,2*radius},tint) }
-            else { gfx.circle(p,radius,tint) }
+            else { gfx.connector_dot(p,radius,arrow_width(z,false)+1.5,tint) }
             route:=s.kind==.Execution && len(n.branch_arms)>0 && (output || e.inline_loop(n) && s.name=="Repeat")
             if z<0.62 && !(route && z>=0.4) { continue }
             font:=i32(max(9,13*z)); available:=r.width-18*z
