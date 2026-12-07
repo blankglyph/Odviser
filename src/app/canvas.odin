@@ -65,6 +65,7 @@ socket_color :: proc(s:e.Socket) -> gfx.Color {
     if s.kind==.Execution { return ink }; if s.type_name=="bool" { return {208,131,171,255} }; if s.type_name=="string" { return {224,191,120,255} }
     if s.type_name=="?" { return {145,150,158,255} }; if strings.has_prefix(s.type_name,"f") { return accent }; if e.numeric_type(s.type_name) { return {118,165,229,255} }; return {170,141,222,255}
 }
+OUTGOING_ARROW_COLOR :: gfx.Color{255,235,75,255}
 RELATIONSHIP_COLORS :: [e.Relationship_Category]gfx.Color{
     .Call=accent, .Type={178,145,225,255}, .Data={230,191,109,255},
     .Import={119,166,232,255}, .Uncertain={220,108,126,255},
@@ -138,13 +139,15 @@ relationship_arrow_shape :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,link:e.Lin
     return {start,control1,control2,base,tip,direction,head}
 }
 
-draw_relationship_arrow :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,link:e.Link,color:gfx.Color,label:string) {
-    shape:=relationship_arrow_shape(a,g,from,to,link)
-    selected:=call_path_active(a) && a.call_site==link.id
-    draw_arrow_shape(a,g,shape,ink if selected else color,label,selected)
+// Keep the selected connection above crossing arrows without obscuring card text.
+Foreground_Arrow :: struct {
+    shape:Relationship_Arrow,
+    color:gfx.Color,
+    label:string,
+    broken:bool,
 }
 
-draw_arrow_shape :: proc(a:^Editor,g:^e.Graph,arrow:Relationship_Arrow,color:gfx.Color,label:string,selected:bool) {
+draw_arrow_shape :: proc(a:^Editor,g:^e.Graph,arrow:Relationship_Arrow,color:gfx.Color,label:string,selected:bool,broken:=false) {
     using shape:=arrow
     margin:=head+2
     if max(start.x,control1.x,control2.x,tip.x)+margin<a.canvas.x ||
@@ -157,7 +160,7 @@ draw_arrow_shape :: proc(a:^Editor,g:^e.Graph,arrow:Relationship_Arrow,color:gfx
     gfx.cubic(start,control1,control2,base,width,color)
     wing:=gfx.Vector2{-direction.y,direction.x}*(head*0.52)
     // DrawTriangle expects counterclockwise winding in screen coordinates.
-    gfx.triangle(tip,base-wing,base+wing,color)
+    gfx.triangle(tip,base-wing,base+wing,RELATIONSHIP_COLORS[.Uncertain] if broken else color)
     if label!="" {
         middle:=gfx.cubic_point(start,control1,control2,base,0.5)
         draw_text(label,middle.x+4,middle.y-15,12,color)
@@ -452,6 +455,7 @@ draw_canvas :: proc(a:^Editor) {
     if relation_view(a) && a.relationship_files.active { headers=draw_relationship_file_frames(a,g) }
     for &n in g.nodes { if canvas_node_visible(a,g,&n) && n.kind==.Frame { draw_node(a,g,&n) } }
     imports:=make([dynamic]Package_Arrow,allocator=context.temp_allocator)
+    foreground:=make([dynamic]Foreground_Arrow,allocator=context.temp_allocator)
     hover:=package_hover(a,g,gfx.mouse_position())
     highlight:=package_highlight(a,hover)
     for l in g.links {
@@ -470,7 +474,12 @@ draw_canvas :: proc(a:^Editor) {
                     label=fmt.tprintf("%d:%d",location.line,location.column)
                 }
             } else if g.zoom>0.55 && (a.selected==from.id || a.selected==to.id) && out!=nil { label=out.name }
-            draw_relationship_arrow(a,g,from,to,l,color,label)
+            shape:=relationship_arrow_shape(a,g,from,to,l)
+            site_selected:=call_path_active(a) && a.call_site==l.id
+            if site_selected || from.id==a.selected {
+                tint:=ink if site_selected else OUTGOING_ARROW_COLOR
+                append(&foreground,Foreground_Arrow{shape,tint,label,l.broken})
+            } else { draw_arrow_shape(a,g,shape,color,label,false) }
             continue
         }
         p,q:=socket_position(a,g,from,l.from_socket,true),socket_position(a,g,to,l.to_socket,false)
@@ -484,7 +493,8 @@ draw_canvas :: proc(a:^Editor) {
         if l.loop_back { draw_loop_back(a,g,from,to,p,q,thickness,color) }
         else { gfx.wire(p,q,thickness,color) }
     }
-    for arrow in imports { if !arrow.highlighted { draw_package_arrow(a,g,arrow) } }
+    for arrow in imports { if arrow.layer==.Normal { draw_package_arrow(a,g,arrow) } }
+    for arrow in foreground { draw_arrow_shape(a,g,arrow.shape,arrow.color,arrow.label,true,arrow.broken) }
     draw_relationship_file_headers(headers,g.zoom)
     for &n in g.nodes { if canvas_node_visible(a,g,&n) && n.kind!=.Frame { draw_node(a,g,&n) } }
     draw_package_origins(a,g,imports[:],highlight)

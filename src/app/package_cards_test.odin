@@ -225,7 +225,7 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
         testing.expect(t,os.make_directory_all(path)==nil)
         source:=e.cat("package ",dir,"\n")
         if dir=="client" || dir=="worker" { source=e.cat(source,"import \"../common\"\n") }
-        if dir=="client" { source=e.cat(source,"import \"../other\"\n") }
+        if dir=="client" || dir=="common" { source=e.cat(source,"import \"../other\"\n") }
         testing.expect(t,os.write_entire_file(e.join_path(path,"main.odin"),source)==nil)
     }
     for i in 0..<13 {
@@ -242,7 +242,7 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
         if node.name=="client" { client=&node }
         if node.name=="worker" { worker=&node }
     }
-    if !testing.expect(t,common!=nil && client!=nil && worker!=nil && len(g.links)==3) { return }
+    if !testing.expect(t,common!=nil && client!=nil && worker!=nil && len(g.links)==4) { return }
     card:=&a.package_cards[common.id]
     if !testing.expect(t,len(card.importers)==15) { return }
     testing.expect(t,card.importers[0]=="client/main.odin" && card.importers[14]=="worker/main.odin")
@@ -265,15 +265,35 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
                 arrows:[dynamic]Package_Arrow
                 collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],hover,&arrows)
                 for arrow in arrows {
-                    if !arrow.highlighted { testing.expect(t,arrow.color.a<255); continue }
+                    if arrow.layer==.Normal { testing.expect(t,arrow.color.a<255); continue }
                     highlighted+=1
                     if arrow.summary { summaries+=1 }
-                    if hover==incoming { testing.expect(t,to==common) }
-                    else { testing.expect(t,from==client) }
+                    if hover==incoming { testing.expect(t,to==common && arrow.layer==.Incoming && arrow.color==RELATIONSHIP_COLORS[.Import]) }
+                    else { testing.expect(t,from==client && arrow.layer==.Outgoing && arrow.color==OUTGOING_ARROW_COLOR) }
                 }
             }
             if hover==incoming { testing.expect(t,highlighted==15 && summaries==(1 if collapsed else 0)) }
             else { testing.expect(t,highlighted==2 && summaries==0) }
+        }
+    }
+    // A pinned header keeps incoming imports blue and puts its outgoing arrows on top.
+    a.drag_start=header
+    package_card_click(&a,g,common,header,1)
+    for collapsed in ([2]bool{false,true}) {
+        common.collapsed=collapsed
+        focus:=package_highlight(&a,outgoing)
+        for link in g.links {
+            from,to:=e.node_by_id(g,link.from_node),e.node_by_id(g,link.to_node)
+            arrows:[dynamic]Package_Arrow
+            collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],focus,&arrows)
+            testing.expect(t,len(arrows)>0)
+            for arrow in arrows {
+                if from==common {
+                    testing.expect(t,arrow.layer==.Outgoing && arrow.color==OUTGOING_ARROW_COLOR && arrow.summary==collapsed)
+                } else if to==common {
+                    testing.expect(t,arrow.layer==.Incoming && arrow.color==RELATIONSHIP_COLORS[.Import])
+                } else { testing.expect(t,arrow.layer==.Normal && arrow.color.a<255) }
+            }
         }
     }
     a.drag_start=file
@@ -287,7 +307,7 @@ package_hover_highlights_all_importers_and_preserves_file_hover :: proc(t:^testi
         from,to:=e.node_by_id(g,link.from_node),e.node_by_id(g,link.to_node)
         arrows:[dynamic]Package_Arrow
         collect_package_arrows(&a,g,from,to,link,a.package_cards[from.id],focus,&arrows)
-        testing.expect(t,len(arrows)==1 && arrows[0].summary && arrows[0].highlighted==(from==client))
+        testing.expect(t,len(arrows)==1 && arrows[0].summary && (arrows[0].layer==.Outgoing)==(from==client))
     }
     open_relations(&a,.Import)
     testing.expect(t,a.pinned_imports.id==0)
@@ -393,7 +413,7 @@ when ODIN_TEST {
         testing.expect_value(t,package_file_count(card),"3 files")
         arrows:[dynamic]Package_Arrow
         collect_package_arrows(a,&a.view,from,to,link,card,{to.id,-1},&arrows)
-        testing.expect(t,len(arrows)==1 && arrows[0].summary && arrows[0].highlighted)
+        testing.expect(t,len(arrows)==1 && arrows[0].summary && arrows[0].layer==.Incoming)
         double_click :: proc(a:^Editor,node:^e.Node) {
             point:=e.Vec2{42,70} if node.collapsed else e.Vec2{42,15}
             a.drag_start=world_to_screen(a,&a.view,node.position+point)

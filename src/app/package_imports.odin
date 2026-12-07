@@ -59,12 +59,15 @@ index_package_imports :: proc(a:^Editor) {
     for _,card in a.package_cards { slice.sort(card.importers[:]) }
 }
 
+Package_Arrow_Layer :: enum { Normal, Incoming, Outgoing }
+
 Package_Arrow :: struct {
     origin,exit,start:gfx.Vector2,
     target:gfx.Rectangle,
     shape:Relationship_Arrow,
     color:gfx.Color,
-    highlighted,summary:bool,
+    layer:Package_Arrow_Layer,
+    summary,broken:bool,
 }
 
 // Leave the row horizontally when it faces the target. For inner columns
@@ -112,28 +115,28 @@ package_arrow :: proc(source,target:gfx.Rectangle,card:Package_Card,file:int,zoo
 }
 
 draw_package_arrow :: proc(a:^Editor,g:^e.Graph,arrow:Package_Arrow) {
-    if arrow.highlighted { gfx.outline(arrow.target,max(f32(2),2*g.zoom),arrow.color) }
+    if arrow.layer!=.Normal { gfx.outline(arrow.target,max(f32(2),2*g.zoom),arrow.color) }
     if arrow.start!=arrow.shape.start {
         width:=max(f32(1.5),2*g.zoom)
-        if arrow.highlighted { width+=2 }
+        if arrow.layer!=.Normal { width+=2 }
         turn:=arrow.shape.direction*24*g.zoom
         corner:=gfx.Vector2{arrow.start.x+turn.x*2,arrow.shape.start.y}
         gfx.cubic(arrow.start,arrow.start+turn,corner-turn,corner,width,arrow.color)
         gfx.line(corner,arrow.shape.start,width,arrow.color)
     }
-    draw_arrow_shape(a,g,arrow.shape,arrow.color,"",arrow.highlighted)
+    draw_arrow_shape(a,g,arrow.shape,arrow.color,"",arrow.layer!=.Normal,arrow.broken && arrow.layer==.Outgoing)
 }
 
 draw_package_origins :: proc(a:^Editor,g:^e.Graph,arrows:[]Package_Arrow,focus:Package_Target) {
     zoom:=g.zoom
     shaded:=false
-    for highlighted in ([2]bool{false,true}) { for arrow in arrows {
-        if arrow.highlighted!=highlighted { continue }
-        if highlighted {
-            if !arrow.summary && (!shaded || focus.file<0) {
+    for layer in Package_Arrow_Layer { for arrow in arrows {
+        if arrow.layer!=layer { continue }
+        if layer!=.Normal {
+            if !arrow.summary && (layer==.Incoming || focus.file>=0 && !shaded) {
                 x:=arrow.exit.x
                 if arrow.origin.x<x { x-=PACKAGE_COLUMN_WIDTH*zoom }
-                tint:=RELATIONSHIP_COLORS[.Import]; tint.a=42
+                tint:=arrow.color; tint.a=42
                 gfx.fill_rect({x,arrow.origin.y-PACKAGE_ROW_HEIGHT*zoom/2,PACKAGE_COLUMN_WIDTH*zoom,PACKAGE_ROW_HEIGHT*zoom},tint)
                 shaded=true
             }
@@ -141,7 +144,7 @@ draw_package_origins :: proc(a:^Editor,g:^e.Graph,arrows:[]Package_Arrow,focus:P
         }
         if arrow.summary || arrow.origin.y>a.canvas.y+a.canvas.height || arrow.exit.y<a.canvas.y { continue }
         width:=max(f32(1.5),2*zoom)
-        if arrow.highlighted { width+=1 }
+        if arrow.layer!=.Normal { width+=1 }
         corner:=gfx.Vector2{arrow.exit.x,arrow.origin.y}
         gfx.line(arrow.origin,corner,width,arrow.color)
         if arrow.exit.y!=corner.y {
@@ -176,25 +179,32 @@ package_highlight :: proc(a:^Editor,hover:Package_Target) -> Package_Target {
 
 collect_package_arrows :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,link:e.Link,card:Package_Card,focus:Package_Target,arrows:^[dynamic]Package_Arrow) {
     incoming:=focus.id==to.id && focus.file<0
+    // Hovering a header previews importers. A pinned header also shows all its outgoing imports.
+    package_selected:=focus.id==from.id && focus.file<0 && a.pinned_imports==focus
     source,target:=node_rect(a,g,from),node_rect(a,g,to)
     sites:=card.imports[to.id]
+    style :: proc(arrow:^Package_Arrow,focused,incoming,outgoing:bool) {
+        arrow.color=RELATIONSHIP_COLORS[.Uncertain] if arrow.broken else RELATIONSHIP_COLORS[.Import]
+        if outgoing { arrow.layer=.Outgoing; arrow.color=OUTGOING_ARROW_COLOR }
+        else if incoming { arrow.layer=.Incoming }
+        else if focused { arrow.color.a=60 }
+    }
     if from.collapsed || len(sites)==0 {
         shape:=relationship_arrow_shape(a,g,from,to,link)
-        color:=RELATIONSHIP_COLORS[.Uncertain] if link.broken else RELATIONSHIP_COLORS[.Import]
-        highlighted:=incoming
+        arrow:=Package_Arrow{shape=shape,start=shape.start,target=target,summary=true,broken=link.broken}
+        outgoing:=package_selected
         if focus.id==from.id && focus.file>=0 {
             // Folding a pinned file still shows its outgoing package links.
-            for site in sites { if site.file==focus.file { highlighted=true; break } }
+            for site in sites { if site.file==focus.file { outgoing=true; break } }
         }
-        if focus.id!=0 && !highlighted { color.a=60 }
-        append(arrows,Package_Arrow{shape=shape,start=shape.start,target=target,color=color,summary=true,highlighted=highlighted})
+        style(&arrow,focus.id!=0,incoming,outgoing)
+        append(arrows,arrow)
         return
     }
     for site,slot in sites {
         arrow:=package_arrow(source,target,card,site.file,g.zoom,slot,len(sites))
-        arrow.color=RELATIONSHIP_COLORS[.Uncertain] if site.broken else RELATIONSHIP_COLORS[.Import]
-        arrow.highlighted=incoming || focus.id==from.id && focus.file==site.file
-        if focus.id!=0 && !arrow.highlighted { arrow.color.a=60 }
+        arrow.broken=site.broken
+        style(&arrow,focus.id!=0,incoming,package_selected || focus.id==from.id && focus.file==site.file)
         append(arrows,arrow)
     }
 }
