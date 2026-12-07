@@ -15,6 +15,9 @@ restore_projected_layout :: proc(a:^Editor) -> bool {
     defer profile_navigation_work_end(a,.Saved_Layout,started)
     a.relationship_files={}
     a.restored_layout={}
+    a.package_cards=nil
+    a.pinned_imports={} // Node IDs and file indices belong to this projection.
+    if relation_view(a) && package_relationship_view(a) && a.catalog!=nil { prepare_package_cards(a) }
     remember_node_positions(&a.view)
     if relation_view(a) && a.group_by_file { apply_file_frame_positions(a) }
     return e.apply_layout(&a.project,projected_layout_key(a),&a.view)

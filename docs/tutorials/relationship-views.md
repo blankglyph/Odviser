@@ -85,7 +85,7 @@ Right-click a card and choose **Open source in new tab** to read its source with
 
 Open either map from the top toolbar beside **Memory overview** or from the **View** menu.
 
-- **Project packages** opens a tab with one card per package and arrows for imports. In the depot, the import arrow is `depot → route`. Unresolved imports are red. **Back** in a focused view also opens this map.
+- **Project packages** opens a tab with one expanded card per package and arrows for imports. Each card lists its indexed Odin files alphabetically, following the Explorer’s test and inactive-file filters. Double-click a file to open it in a new **Source** tab while keeping the package map open. Hover over a shortened filename to read it. Select a package and press **H** to collapse or expand its file list. Each arrow starts at the file that imports the destination package. Hover over a file to highlight its arrows and the packages it imports. Hover over a package header to highlight the files that import it and their arrows. Click a package header or file to keep its arrows highlighted as you move the pointer. Click another header or file to switch the highlight, or click empty canvas to clear it. The list includes files in collapsed cards. Hold **Shift** and scroll over the header to read longer lists. Collapsed cards show one arrow per imported package. In the depot, the arrow runs from `main.odin` to `route`. Unresolved imports are red. **Back** in a focused view also opens this map.
 - **Project overview** opens a tab with declaration relationships and package imports. Double-click any card to focus on it.
 
 Three options in **Source Explorer → Filters** change what every map includes:

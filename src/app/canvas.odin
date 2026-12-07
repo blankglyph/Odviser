@@ -37,7 +37,7 @@ node_rect :: proc(a:^Editor,g:^e.Graph,n:^e.Node) -> gfx.Rectangle {
         height+=f32(len(canvas_folded_stores(a,g,n)))*e.FOLDED_STORE_ROW_HEIGHT
     }
     if n.kind==.Frame { height=max(100,n.size[1]) }; if n.collapsed { height=34 }
-    if relation_view(a) { width=e.RELATION_NODE_WIDTH; height=relationship_card_height(n) }
+    if relation_view(a) { size:=relationship_card_size(n,a.package_cards); width=size.x; height=size.y }
     return {p.x,p.y,width*canvas_scale(a,g).x,height*g.zoom}
 }
 socket_position :: proc(a:^Editor,g:^e.Graph,n:^e.Node,s:e.Id,output:bool) -> gfx.Vector2 {
@@ -139,24 +139,28 @@ relationship_arrow_shape :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,link:e.Lin
 }
 
 draw_relationship_arrow :: proc(a:^Editor,g:^e.Graph,from,to:^e.Node,link:e.Link,color:gfx.Color,label:string) {
-    using shape:=relationship_arrow_shape(a,g,from,to,link)
+    shape:=relationship_arrow_shape(a,g,from,to,link)
+    selected:=call_path_active(a) && a.call_site==link.id
+    draw_arrow_shape(a,g,shape,ink if selected else color,label,selected)
+}
+
+draw_arrow_shape :: proc(a:^Editor,g:^e.Graph,arrow:Relationship_Arrow,color:gfx.Color,label:string,selected:bool) {
+    using shape:=arrow
     margin:=head+2
     if max(start.x,control1.x,control2.x,tip.x)+margin<a.canvas.x ||
        min(start.x,control1.x,control2.x,tip.x)-margin>a.canvas.x+a.canvas.width ||
        max(start.y,control1.y,control2.y,tip.y)+margin<a.canvas.y ||
        min(start.y,control1.y,control2.y,tip.y)-margin>a.canvas.y+a.canvas.height { return }
 
-    selected:=call_path_active(a) && a.call_site==link.id
-    stroke:=ink if selected else color
     width:=max(f32(1.5),2*g.zoom)
     if selected { width+=2 }
-    gfx.cubic(start,control1,control2,base,width,stroke)
+    gfx.cubic(start,control1,control2,base,width,color)
     wing:=gfx.Vector2{-direction.y,direction.x}*(head*0.52)
     // DrawTriangle expects counterclockwise winding in screen coordinates.
-    gfx.triangle(tip,base-wing,base+wing,stroke)
+    gfx.triangle(tip,base-wing,base+wing,color)
     if label!="" {
         middle:=gfx.cubic_point(start,control1,control2,base,0.5)
-        draw_text(label,middle.x+4,middle.y-15,12,stroke)
+        draw_text(label,middle.x+4,middle.y-15,12,color)
     }
 }
 
@@ -312,6 +316,10 @@ draw_node :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
         if n.collapsed { return }
         if g.zoom>=0.4 {
             small:=i32(max(9,13*g.zoom))
+            if card,ok:=a.package_cards[n.id]; ok {
+                draw_package_files(a,n,card,r,g.zoom,detail_color)
+                return
+            }
             kind:=fmt.tprintf("%s / %s",n.type_name,n.import_alias)
             if focused { kind=fmt.tprintf("Focus · %s",kind) }
             draw_text(fit_text(kind,r.width-24*g.zoom,small),r.x+12*g.zoom,r.y+42*g.zoom,small,detail_color)
@@ -439,11 +447,18 @@ draw_canvas :: proc(a:^Editor) {
     headers:[]Relationship_File_Header
     if relation_view(a) && a.group_by_file { headers=draw_relationship_file_frames(a,g) }
     for &n in g.nodes { if canvas_node_visible(a,g,&n) && n.kind==.Frame { draw_node(a,g,&n) } }
+    imports:=make([dynamic]Package_Arrow,allocator=context.temp_allocator)
+    hover:=package_hover(a,g,gfx.mouse_position())
+    highlight:=package_highlight(a,hover)
     for l in g.links {
         from,to:=canvas_node_by_id(a,g,l.from_node),canvas_node_by_id(a,g,l.to_node); if from==nil || to==nil || !canvas_scope_visible(a,g,from.scope) || !canvas_scope_visible(a,g,to.scope) { continue }
         if !relation_view(a) && (canvas_hidden_entry(a,g,from) || canvas_hidden_entry(a,g,to) || canvas_folded_link(a,g,l)) { continue }
         out:=e.socket_by_id(from,l.from_socket,true); color:=RELATIONSHIP_COLORS[.Uncertain]; if out!=nil && !l.broken { color=socket_color(out^); if relation_view(a) { color=relation_color(out) } }
         if relation_view(a) {
+            if card,ok:=a.package_cards[from.id]; ok {
+                collect_package_arrows(a,g,from,to,l,card,highlight,&imports)
+                continue
+            }
             label:=""
             if call_path_active(a) {
                 if g.zoom>0.55 && a.call_site==l.id {
@@ -465,8 +480,10 @@ draw_canvas :: proc(a:^Editor) {
         if l.loop_back { draw_loop_back(a,g,from,to,p,q,thickness,color) }
         else { gfx.wire(p,q,thickness,color) }
     }
+    for arrow in imports { if !arrow.highlighted { draw_package_arrow(a,g,arrow) } }
     draw_relationship_file_headers(headers,g.zoom)
     for &n in g.nodes { if canvas_node_visible(a,g,&n) && n.kind!=.Frame { draw_node(a,g,&n) } }
+    draw_package_origins(a,g,imports[:],highlight)
     draw_memory_path_overlay(a,g)
     if a.wire_node!=0 { n:=canvas_node_by_id(a,g,a.wire_node); if n!=nil { p:=socket_position(a,g,n,a.wire_socket,a.wire_output); mouse:=gfx.mouse_position(); if a.wire_output { gfx.wire(p,mouse,2,accent) } else { gfx.wire(mouse,p,2,accent) } } }
     if a.box_select { mouse:=gfx.mouse_position(); r:=gfx.Rectangle{min(mouse.x,a.box_start.x),min(mouse.y,a.box_start.y),math.abs(mouse.x-a.box_start.x),math.abs(mouse.y-a.box_start.y)}; gfx.fill_rect(r,{108,198,174,25}); gfx.outline(r,1,accent) }
@@ -503,6 +520,17 @@ draw_canvas :: proc(a:^Editor) {
         if gfx.contains(mouse,a.canvas) {
             hovered:=canvas_node_by_id(a,g,node_at(a,g,mouse))
             if hovered!=nil {
+                if hover.id==hovered.id && hover.file<0 {
+                    draw_package_importers(a,g,hovered,a.package_cards[hover.id])
+                    return
+                }
+                if card,ok:=a.package_cards[hovered.id]; ok && !hovered.collapsed {
+                    local:=screen_to_world(a,g,mouse)-hovered.position
+                    if local.y>=PACKAGE_FILES_TOP {
+                        draw_package_file_hover(a,card,local,mouse,g.zoom)
+                        return
+                    }
+                }
                 width:=min(f32(390),a.canvas.width-20); height:=f32(82)
                 x:=clamp(mouse.x+16,a.canvas.x+10,a.canvas.x+a.canvas.width-width-10)
                 y:=clamp(mouse.y+18,a.canvas.y+10,a.canvas.y+a.canvas.height-height-10)
@@ -696,7 +724,9 @@ update_canvas_motion :: proc(a:^Editor) {
     if graph_sidebar_blocks_canvas(a,mouse) { return }
     if gfx.contains(mouse,a.canvas) {
         wheel:=gfx.mouse_wheel()
-        if wheel!=0 && !type_view_scrolls_at(a,g,mouse) {
+        if wheel!=0 && (gfx.key_down(.LSHIFT) || gfx.key_down(.RSHIFT)) && scroll_package_importers(a,g,mouse,wheel) {
+            a.ui.wheel.y=0
+        } else if wheel!=0 && !type_view_scrolls_at(a,g,mouse) {
             zoom_factor*=math.exp(wheel*0.12)
             // Zoom can reveal a scroll panel under the pointer in this frame.
             // The canvas already used this wheel event.
@@ -773,6 +803,7 @@ canvas_input :: proc(a:^Editor) {
     if inside && !a.node_control_hover && gfx.mouse_pressed(.LEFT) {
         if a.grab { a.grab=false; return }
         hit:=node_at(a,g,mouse)
+        if a.pinned_imports.id!=0 && (hit not_in a.package_cards || a.box_armed) { a.pinned_imports={} }
         if call_path_active(a) && !a.box_armed {
             if arrow:=call_arrow_at(a,g,mouse,hit); arrow!=0 { select_call_site(a,arrow); return }
             if n:=canvas_node_by_id(a,g,hit); n!=nil && n.callee=="" {
@@ -835,7 +866,9 @@ canvas_input :: proc(a:^Editor) {
             hit:=a.pending_click_node; a.pending_click_node=0
             release:=gfx.release_position(.LEFT)
             if inside && hit==a.selected && gfx.distance(release,a.drag_start)<=4 && node_at(a,g,release)==hit {
-                if gfx.mouse_click_count(.LEFT)==2 && a.click_node==hit { enter_selected(a,g,false) }
+                if relation_view(a) && hit in a.package_cards {
+                    package_card_click(a,g,canvas_node_by_id(a,g,hit),release,gfx.mouse_click_count(.LEFT))
+                } else if gfx.mouse_click_count(.LEFT)==2 && a.click_node==hit { enter_selected(a,g,false) }
                 else { a.click_node=hit }
             } else { a.click_node=0 }
             return

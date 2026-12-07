@@ -1172,6 +1172,10 @@ ui_frame :: proc(a:^Editor) {
     w,h:=f32(gfx.window_width()),f32(gfx.window_height()); splitters(a,w,h)
     graph_sidebar_update_layout(a,w,h)
     graph_sidebar_input(a)
+    if a.pinned_imports.id!=0 && gfx.mouse_pressed(.LEFT) {
+        press:=gfx.press_position(.LEFT)
+        if popup_at_start || !gfx.contains(press,a.canvas) || graph_sidebar_blocks_canvas(a,press) { a.pinned_imports={} }
+    }
     if !a.framed { frame_graph(a,false); a.framed=true }
     service_index_job(a)
     service_memory_preload(a)

@@ -382,6 +382,9 @@ view_preference_smoke_verify :: proc(a:^Editor,elapsed:int) -> bool {
                                  scenario_frame,a.view_mode,a.relation_focus,a.entry_key,a.relation_overview))
         if scenario_frame==147 {
             header:=ui.get_container(&a.ui,"Graph tabs")
+            card:=a.package_cards[a.view.nodes[0].id]
+            smoke_expect(!a.view.nodes[0].collapsed && len(card.files)==1 && card.files[0]=="types.odin","Project packages opens with files inside the package card")
+            sidebar_smoke_capture(a,"project-packages.png")
             smoke_expect(graph_header_extra_height(a,a.graph_workspace.width)==0,"Project packages leaves room for the canvas without a filter row")
             for command in a.ui.commands {
                 label,ok:=command.variant.(ui.Command_Text)

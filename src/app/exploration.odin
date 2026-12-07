@@ -117,12 +117,23 @@ capture_requested :: proc(a:^Editor) {
 
 frame_relationship_view :: proc(a:^Editor,focus:string) {
     frame_graph(a,false)
-    g:=current_graph(a); if g==nil || focus=="" || g.zoom>=0.45 { return }
-    for node in g.nodes { if node.callee==focus {
+    g:=current_graph(a); if g==nil { return }
+    // Fit all can shrink large maps below the file text visibility threshold.
+    if len(a.package_cards)>0 && g.zoom<0.6 {
+        for node in g.nodes {
+            if node.id not_in a.package_cards || focus!="" && node.callee!=focus { continue }
+            g.zoom=0.8
+            g.pan=(e.Vec2{40,84}-e.Vec2{a.canvas.width,a.canvas.height}/2)/g.zoom-node.position
+            return
+        }
+    }
+    if focus=="" || g.zoom>=0.45 { return }
+    for &node in g.nodes { if node.callee==focus {
         // Keep the starting neighborhood readable; Fit all remains available
         // for the complete graph, and pan/zoom reveals further neighbors.
         g.zoom=0.7
-        g.pan={-a.canvas.width*0.25/g.zoom-node.position[0]-e.RELATION_NODE_WIDTH/2,-node.position[1]-56}
+        size:=relationship_card_size(&node,a.package_cards)
+        g.pan={-a.canvas.width*0.25/g.zoom-node.position[0]-size.x/2,-node.position[1]-size.y/2}
         return
     } }
 }
@@ -136,7 +147,8 @@ relationship_view_key :: proc(a:^Editor) -> string {
     if a.relation_overview {
         key=fmt.tprintf("overview:v4:%s:dependencies=%v:tests=%v:inactive=%v:depth=%d:filters=%v",a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),filters)
     } else {
-        key=fmt.tprintf("relationships:v4:%v:%s:%v:%v:%v:%d:filters=%v",a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),filters)
+        version:=5 if package_relationship_view(a) else 4
+        key=fmt.tprintf("relationships:v%d:%v:%s:%v:%v:%v:%d:filters=%v",version,a.relation_kind,a.relation_focus,a.include_dependencies,a.include_tests,a.show_inactive,max(1,a.relation_depth),filters)
     }
     return retain_bookmark(a.view_key,key)
 }
