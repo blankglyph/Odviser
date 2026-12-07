@@ -44,7 +44,7 @@ watch_root :: proc(g:^Source_Guard,path:string) {
     append(&g.roots,r)
 }
 
-guard_directory :: proc(g:^Source_Guard,path:string) {
+guard_directory :: proc(g:^Source_Guard,path:string,project_root:=false) {
     if g!=nil && !g.incomplete && !guard_covers(g,path) { g.incomplete=true }
 }
 

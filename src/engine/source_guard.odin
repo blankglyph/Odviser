@@ -19,7 +19,7 @@ begin_source_guard :: proc(g:^Source_Guard,root:string,config:^Config,scope:^Sou
 
 when ODIN_OS!=.Windows && ODIN_OS!=.Linux {
     Source_Guard :: struct { incomplete:bool }
-    guard_directory :: proc(g:^Source_Guard,path:string) { if g!=nil { g.incomplete=true } }
+    guard_directory :: proc(g:^Source_Guard,path:string,project_root:=false) { if g!=nil { g.incomplete=true } }
     guard_changed :: proc(g:^Source_Guard) -> bool { return false }
     destroy_source_guard :: proc(g:^Source_Guard) {}
 }

@@ -170,11 +170,18 @@ when ODIN_TEST {
         v:=&a.cleanup_review
         service_memory_preload(a)
         if !testing.expect(t,v.pending!=nil) { return }
-        thread.join(v.pending.worker)
         if installed {
-            service_memory_preload(a)
-            if !testing.expect(t,v.ready && len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Released) { return }
+            // A handoff can start another verification. Poll as the editor does,
+            // without consuming the first visit's required content check.
+            start:=time.tick_now()
+            for !v.ready && time.tick_since(start)<5*time.Second {
+                service_memory_preload(a)
+                if !v.ready { time.sleep(time.Millisecond) }
+            }
+            if !testing.expect(t,v.ready,"Timed out waiting for Memory preload installation") { return }
+            if !testing.expect(t,v.check_on_use && len(v.overview.allocations)==1 && v.overview.allocations[0].fate==.Released) { return }
         } else {
+            thread.join(v.pending.worker)
             if !testing.expect(t,!v.ready && len(v.pending.overview.allocations)==1 && v.pending.overview.allocations[0].fate==.Released) { return }
         }
         stat,_:=os.stat(path,context.temp_allocator)
