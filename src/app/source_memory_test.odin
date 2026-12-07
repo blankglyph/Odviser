@@ -14,7 +14,7 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
     src:="package fixture\r\nwork :: proc() {\r\n\tp := new(int); q := new(int)\r\n\tdelete(p); delete(q)\r\n}\r\nother :: proc() {\r\n\tq := new(int); delete(q)\r\n}\r\n"
     entry,_:=memory_test_body(t,src,"work")
     other,_:=memory_test_body(t,src,"other")
-    a:=new(Editor); a.view_mode=.Source; a.memory_view.enabled=true
+    a:=new(Editor); a.view_mode=.Source
     a.catalog=new(e.Catalog); append(&a.catalog.entries,entry,other)
     append(&a.catalog.files,entry.file); a.definition_links_enabled=true
     a.graph_workspace={0,0,760,115}
@@ -31,8 +31,12 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
     defer { source_history_clear(&a.source_history); delete(a.source_history.entries) }
     frame :: proc(a:^Editor) {
         ui.begin(&a.ui)
-        source_memory_prepare(a)
-        memory_drawer(a,{0,120,760,230})
+        if panel(&a.ui,"Memory toolbar",{0,382,760,40}) {
+            row(&a.ui); memory_toggle(a); ui.end_window(&a.ui)
+        }
+        if source_memory_active(a) { source_memory_prepare(a) }
+        a.bottom_height=230+ui.SPLITTER_WIDTH
+        bottom_panel(a,760,374)
         source_view_ui(a)
         ui.end(&a.ui)
     }
@@ -52,7 +56,19 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
         }
         return {-1,-1}
     }
+    click_label :: proc(t:^testing.T,a:^Editor,label:string) {
+        for cmd in a.ui.commands {
+            if text,ok:=cmd.variant.(ui.Command_Text); ok && text.str==label {
+                click(a,text.pos+{2,2})
+                return
+            }
+        }
+        testing.expectf(t,false,"Missing control %s",label)
+    }
     frame(a); frame(a)
+    testing.expect(t,!source_link_smoke_text(a,"Memory lifetimes"))
+    click_label(t,a,"Memory")
+    testing.expect(t,source_link_smoke_text(a,"Memory lifetimes") && source_memory_active(a))
     v:=&a.memory_view
     testing.expect(t,len(v.trace.steps)==0,"Whole-file viewing waits for a procedure selection")
     second_arg:=strings.index(src,"delete(q)")+len("delete(")
@@ -71,7 +87,17 @@ source_memory_links_exact_tokens_and_timeline_cells :: proc(t:^testing.T) {
            ui.contains(rect.rect,{p_release.x,p_release.y+SOURCE_VIEW_LINE_HEIGHT-5}) { has_end_color=true }
     }
     testing.expect(t,has_end_color,"The released reference receives the lifetime end color")
-    cursor:=v.cursor
+    cursor,track:=v.cursor,v.track
+    for label,i in ([3]string{"Source","Diagnostics","Output"}) {
+        click_label(t,a,label)
+        testing.expect(t,a.source_tab==i && source_memory_active(a) && !source_link_smoke_text(a,"Storage"))
+    }
+    click_label(t,a,"Memory lifetimes")
+    testing.expect(t,source_link_smoke_text(a,"Storage") && v.cursor==cursor && v.track==track)
+    click_label(t,a,"Memory")
+    testing.expect(t,!source_link_smoke_text(a,"Memory lifetimes") && source_link_smoke_text(a,"Process output"))
+    click_label(t,a,"Memory")
+    testing.expect(t,source_link_smoke_text(a,"Storage") && v.cursor==cursor)
     ui.input_key_down(c,.CTRL)
     click(a,token(a,second_arg))
     ui.input_key_up(c,.CTRL)

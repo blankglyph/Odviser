@@ -9,7 +9,7 @@ import gfx "../desktop"
 import ui "../ui"
 
 Memory_View :: struct {
-    enabled, collapsed, labels, valid, initialized, projected:bool,
+    enabled, lifetimes_selected, labels, valid, initialized, projected:bool,
     arena:mem.Dynamic_Arena,
     trace:e.Memory_Trace,
     graph, last_node, socket_node, socket:e.Id,
@@ -39,7 +39,7 @@ memory_toggle :: proc(a:^Editor) {
     v:=&a.memory_view
     opt:=ui.Options{.ALIGN_CENTER}; if v.enabled { opt+={.SELECTED} }
     if .SUBMIT in ui.button(&a.ui,"Memory",.NONE,opt) {
-        v.enabled=!v.enabled; v.collapsed=false
+        v.enabled=!v.enabled; v.lifetimes_selected=v.enabled
         if v.enabled && a.view_mode==.Source { a.source_side_tab=.Inspector }
     }
 }
@@ -196,7 +196,7 @@ memory_prepare :: proc(a:^Editor,g:^e.Graph) {
     }
 }
 memory_follow_socket :: proc(a:^Editor,g:^e.Graph,n:^e.Node,port:^e.Socket,output:bool) {
-    v:=&a.memory_view; v.enabled=true; v.collapsed=false
+    v:=&a.memory_view; v.enabled=true; v.lifetimes_selected=true
     memory_ensure(a,g)
     if !v.valid {
         v.socket_node=n.id; v.socket=port.id; v.output=output; v.pending_socket=true
@@ -241,7 +241,7 @@ memory_follow_socket :: proc(a:^Editor,g:^e.Graph,n:^e.Node,port:^e.Socket,outpu
     if v.track>0 { if x:=v.trace.tracks[v.track].instance; x!=nil { v.expanded[x.allocator]=true } }
 }
 memory_follow :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
-    v:=&a.memory_view; v.enabled=true; v.collapsed=false
+    v:=&a.memory_view; v.enabled=true; v.lifetimes_selected=true
     if v.socket!=0 && v.socket_node==n.id {
         if s:=e.socket_by_id(n,v.socket,v.output); s!=nil { memory_follow_socket(a,g,n,s,v.output); return }
     }
@@ -349,7 +349,6 @@ memory_inspector :: proc(a:^Editor,g:^e.Graph) {
         if button(ctx,"First step") { memory_jump(a,track.first,v.track) }
         if ui.action_button(ctx,"End of lifetime",track.last>=0) { memory_jump(a,track.last,v.track) }
     } else { row(ctx); ui.text(ctx,"Choose a storage row to inspect its references.") }
-    row(ctx); if button(ctx,v.collapsed ? "Show lifetime lanes" : "Collapse lifetime lanes") { v.collapsed=!v.collapsed; if v.collapsed { v.labels=true } }
     if g==nil { return }
     row(ctx); _=ui.checkbox(ctx,"Events on nodes",&v.labels)
     row(ctx); ui.label(ctx,t.generated ? "GENERATED SOURCE" : "SOURCE")

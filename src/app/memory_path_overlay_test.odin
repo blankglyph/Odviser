@@ -13,7 +13,7 @@ memory_path_badges_join_consecutive_steps :: proc(t:^testing.T) {
 }
 
 // A graph tab opened from a path marks the path's nodes in that procedure,
-// and its memory drawer lists the path's own storage first.
+// and its Memory lifetimes tab lists the path's own storage first.
 @test
 memory_path_marks_graph_nodes_and_leads_the_drawer :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
@@ -42,9 +42,10 @@ memory_path_marks_graph_nodes_and_leads_the_drawer :: proc(t:^testing.T) {
     for s in path.steps { if a.catalog.entries[s.site.entry].name=="two_callers" { in_procedure+=1 } }
     testing.expect(t,marked>=2 && marked<=in_procedure && current_node)
 
-    // The drawer leads with the leaked value, though freed is declared first.
-    a.memory_view.enabled=true; memory_prepare(a,g)
-    ui.begin(&a.ui); memory_drawer(a,{0,700,1400,420}); ui.end(&a.ui)
+    // The timeline leads with the leaked value, though freed is declared first.
+    a.memory_view.enabled=true; a.memory_view.lifetimes_selected=true; memory_prepare(a,g)
+    a.bottom_height=420
+    ui.begin(&a.ui); bottom_panel(a,1400,1144); ui.end(&a.ui)
     y :: proc(a:^Editor,label:string) -> i32 {
         for c in a.ui.commands { if text,found:=c.variant.(ui.Command_Text); found && text.str==label { return text.pos[1] } }
         return -1

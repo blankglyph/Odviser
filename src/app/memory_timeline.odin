@@ -3,7 +3,6 @@ package main
 import "core:fmt"
 import "core:slice"
 import e "../engine"
-import gfx "../desktop"
 import ui "../ui"
 
 MEMORY_STEP_MIN_WIDTH :: 112
@@ -184,12 +183,11 @@ memory_lane :: proc(a:^Editor,id:int,label_width:i32,grid:Memory_Timeline,indent
 }
 
 memory_lane_on_path :: proc(track:^e.Memory_Track) -> bool { return track.instance!=nil && track.instance.focused }
-memory_drawer :: proc(a:^Editor,rect:gfx.Rectangle) {
+memory_timeline_panel :: proc(a:^Editor,bounds:ui.Rect) {
     ctx:=&a.ui; v:=&a.memory_view; t:=&v.trace
     cnt:=ui.get_container(ctx,"Memory lifetimes")
     steps:=len(t.steps)
     padding:=2*ctx.style.padding
-    bounds:=widget_rect(rect)
     label_width:=clamp((bounds.w-padding)/4,0,200)
     content_width:=label_width+i32(steps)*MEMORY_STEP_MIN_WIDTH if steps>0 else 0
     cnt.content_size.x=content_width
@@ -203,8 +201,9 @@ memory_drawer :: proc(a:^Editor,rect:gfx.Rectangle) {
         cnt.scroll.x=clamp(cnt.scroll.x,max(0,left-slack),left)
         v.last_drawn_cursor=v.cursor
     }
-    if !panel(ctx,"Memory lifetimes",rect,true) { return }
-    defer { ui.end_window(ctx); cnt.content_size.x=content_width }
+    ui.layout_set_next(ctx,bounds,false)
+    ui.begin_panel(ctx,"Memory lifetimes")
+    defer { ui.end_panel(ctx); cnt.content_size.x=content_width }
 
     layout:=ui.get_layout(ctx)
     layout.body.x=cnt.body.x+ctx.style.padding
@@ -217,21 +216,17 @@ memory_drawer :: proc(a:^Editor,rect:gfx.Rectangle) {
 
     // Anchor the step controls, legend and column headings above the scrolling lanes.
     x:=layout.body.x; y:=cnt.body.y+ctx.style.padding
-    bar:=ui.Rect{x,y,width,26}
-    ui.draw_rect(ctx,bar,ctx.style.colors[.CHROME])
-    ui.draw_box(ctx,bar,ctx.style.colors[.BORDER])
     if steps==0 {
-        ui.layout_set_next(ctx,bar,false); ui.heading(ctx,"Memory lifetimes")
-        layout.next_row=bar.h+ctx.style.spacing
-        layout.extent.y=layout.next_row
         if t.message!="" { row(ctx,30); ui.text(ctx,t.message) }
         return
     }
+    bar:=ui.Rect{x,y,width,26}
+    ui.draw_rect(ctx,bar,ctx.style.colors[.CHROME])
+    ui.draw_box(ctx,bar,ctx.style.colors[.BORDER])
     count:=fmt.tprintf("Step %d / %d",v.cursor+1,steps)
     count_width:=ctx.text_width(ctx.style.font,count)+14
     nav_x:=max(bar.x,bar.x+bar.w-count_width-60)
     heading:=ui.Rect{bar.x+1,bar.y+1,max(0,nav_x-bar.x-2),bar.h-2}
-    ui.layout_set_next(ctx,heading,false); ui.heading(ctx,"Memory lifetimes")
     ui.layout_set_next(ctx,{nav_x,bar.y+1,28,24},false)
     if ui.action_button(ctx,"<",v.cursor>0) { memory_jump(a,v.cursor-1,0) }
     ui.draw_control_text(ctx,count,{nav_x+29,bar.y,count_width,bar.h},.TEXT,{.ALIGN_CENTER})
@@ -239,21 +234,16 @@ memory_drawer :: proc(a:^Editor,rect:gfx.Rectangle) {
     if ui.action_button(ctx,">",v.cursor+1<steps) { memory_jump(a,v.cursor+1,0) }
 
     y+=bar.h+3
-    if cnt.body.h>=113 {
-        step:=&t.steps[v.cursor]
-        summary:=step.label
-        if step.iteration_title!="" { summary=fmt.tprintf("%s  ·  %s",summary,step.iteration_title) }
-        if v.track>0 && v.track<len(t.tracks) {
-            status:=memory_status(t,v.track,v.cursor)
-            if slice.contains(step.prior_hazards[:],v.track) { status="Possible use after release on a later iteration" }
-            else if slice.contains(step.hazards[:],v.track) { status="Use after release" }
-            summary=fmt.tprintf("%s   |   %s: %s",summary,t.tracks[v.track].name,status)
-        }
-        detail:=ui.Rect{x,y,width,22}
-        ui.draw_rect(ctx,detail,ctx.style.colors[.PANEL_BG])
-        ui.draw_control_text(ctx,fit_text(summary,f32(width-12),16),detail,.TEXT)
-        y+=detail.h
+    step:=&t.steps[v.cursor]
+    summary:=step.label
+    if step.iteration_title!="" { summary=fmt.tprintf("%s  ·  %s",summary,step.iteration_title) }
+    if v.track>0 && v.track<len(t.tracks) {
+        status:=memory_status(t,v.track,v.cursor)
+        if slice.contains(step.prior_hazards[:],v.track) { status="Possible use after release on a later iteration" }
+        else if slice.contains(step.hazards[:],v.track) { status="Use after release" }
+        summary=fmt.tprintf("%s   |   %s: %s",summary,t.tracks[v.track].name,status)
     }
+    ui.draw_control_text(ctx,fit_text(summary,f32(heading.w-12),16),heading,.TEXT)
     legend:=ui.Rect{x,y,width,21}
     legend_height:=memory_legend(ctx,legend,false)
     if y+legend_height+28+MEMORY_LANE_HEIGHT<=cnt.body.y+cnt.body.h || cnt.body.h>=175 {

@@ -155,7 +155,7 @@ when ODIN_TEST {
         await_reindexed_memory(t,a)
         a.cleanup_review.page=.Map; a.cleanup_review.show_limits=true
         text_set(&a.cleanup_review.filter,"only-a")
-        a.memory_view.enabled=true; a.memory_view.collapsed=true; a.source_memory.catalog=a.catalog
+        a.memory_view.enabled=true; a.memory_view.lifetimes_selected=true; a.source_memory.catalog=a.catalog
         a.source_find.open=true; text_set(&a.source_find.query,"abc"); text_set(&a.path_search,"def")
         a.selected=7; a.selection[7]=true; a.call_query.origin.entry_key="previous"
         append(&a.navigation,Nav_Location{view_key="old-view"})
@@ -173,7 +173,7 @@ when ODIN_TEST {
         testing.expect(t,a.left_width==direct.left_width && a.right_width==direct.right_width && a.bottom_height==direct.bottom_height)
         testing.expect(t,!a.graph_sidebar_open && a.graph_sidebar_width==direct.graph_sidebar_width)
         testing.expect(t,a.memory_details_share==direct.memory_details_share && a.cleanup_review.page==.Overview)
-        testing.expect(t,!a.memory_view.enabled && !a.memory_view.collapsed && a.source_memory.catalog==nil)
+        testing.expect(t,!a.memory_view.enabled && !a.memory_view.lifetimes_selected && a.source_memory.catalog==nil)
         testing.expect(t,a.view_mode==direct.view_mode && a.preferred_view_mode==direct.preferred_view_mode)
         testing.expect(t,a.definition_links_enabled && a.group_by_file && a.relation_depth==1 && a.relationship_filters==nil && a.source_side_tab==.Outline)
         testing.expect(t,len(a.tabs.items)==0 && len(a.navigation)==0 && len(a.source_history.entries)==0 && a.selected==0 && len(a.selection)==0)

@@ -20,7 +20,7 @@ memory_drawer_follows_socket_selected_during_indexing :: proc(t:^testing.T) {
             a.catalog.syntax_pending=true
             memory_follow_socket(a,&a.view,&node,&port,true)
             v:=&a.memory_view
-            testing.expect(t,v.pending_socket && !v.valid && len(v.trace.steps)==0)
+            testing.expect(t,v.enabled && v.lifetimes_selected && v.pending_socket && !v.valid && len(v.trace.steps)==0)
             a.catalog.syntax_pending=false
             await_memory_review(a)
             memory_prepare(a,&a.view)

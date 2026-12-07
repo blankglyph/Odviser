@@ -853,15 +853,36 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
 }
 bottom_panel :: proc(a:^Editor,w,h:f32) {
     area:=gfx.Rectangle{a.left_width,h-a.bottom_height-24+ui.SPLITTER_WIDTH,w-a.left_width-a.right_width,max(0,a.bottom_height-ui.SPLITTER_WIDTH)}
-    if (memory_available(a) || source_memory_available(a)) && a.memory_view.enabled && !a.memory_view.collapsed {
-        memory_drawer(a,area); return
-    }
     ctx:=&a.ui; if !panel(ctx,"Source and diagnostics",area) { return }; defer ui.end_window(ctx)
-    ui.layout_row(ctx,[]i32{120,120,120,-1},24)
     labels:=[]string{"Odin source","Validation and compiler messages","Process output"}
     if a.source_tab<0 || a.source_tab>=len(labels) { a.source_tab=0 }
-    for label,index in ([3]string{"Source","Diagnostics","Output"}) {
-        if ui.tab_button(ctx,label,a.source_tab==index) { a.source_tab=index; a.source_scroll=0 }
+    memory:=a.memory_view.enabled && (source_memory_available(a) || memory_available(a))
+    // The temporary Memory tab leaves the saved source pane intact.
+    tabs:=[]string{"Source","Diagnostics","Output","Memory lifetimes"}
+    if !memory { tabs=tabs[:3] }
+    active:=3 if memory && a.memory_view.lifetimes_selected else a.source_tab
+    widths:=[5]i32{120,120,120,0,-1}
+    body:=ui.get_layout(ctx).body
+    if memory {
+        widths[3]=ctx.text_width(ctx.style.font,tabs[3])+20
+        if body.w<360+widths[3]+3*ctx.style.spacing {
+            for i in 0..<3 { widths[i]=ctx.text_width(ctx.style.font,tabs[i])+16 }
+        }
+    } else { widths[3]= -1 }
+    ui.layout_row(ctx,widths[:len(tabs)+1],24)
+    for label,index in tabs {
+        layout:=ui.get_layout(ctx)
+        if memory && layout.x+widths[index]>body.w { ui.layout_row(ctx,widths[index:],24) }
+        if ui.tab_button(ctx,label,active==index) {
+            active=index
+            if memory { a.memory_view.lifetimes_selected=index==3 }
+            if index!=3 { a.source_tab=index; a.source_scroll=0 }
+        }
+    }
+    if active==3 {
+        row(ctx,-1)
+        memory_timeline_panel(a,ui.layout_next(ctx))
+        return
     }
     if site,_:=selected_call_site(a); a.source_tab==0 && site!=nil {
         relative,_:=e.relative_path(a.root,site.source.file,context.temp_allocator)
