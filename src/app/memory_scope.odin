@@ -103,21 +103,92 @@ memory_scope_label :: proc(a:^Editor,choice:e.Memory_Scope)->string {
     return ""
 }
 
-memory_scope_controls :: proc(a:^Editor)->bool {
+Memory_Scope_Action :: enum { Scope, Uncertain, Runtime, Review }
+
+memory_scope_toolbar :: proc(a:^Editor,overview_actions:bool) {
+    ctx:=&a.ui; v:=&a.cleanup_review; s:=&v.scope
+    r:=&s.projection.reach
+    runtime,review:=v.tracking.panel,v.reviews.panel && !v.tracking.panel
+    labels:[Memory_Scope_Action]string
+    labels[.Scope]=fmt.tprintf("Scope · %s",memory_scope_label(a,r.scope))
+    if count:=len(r.uncertain); count>0 { labels[.Uncertain]=fmt.tprintf("Uncertain reach (%d)",count) }
+    if overview_actions {
+        labels[.Runtime]="Return to static overview" if runtime else "Runtime observations"
+        labels[.Review]="Return to list" if review else "Review and export"
+    }
+
+    height :: 26
+    inset :: 4
+    spacing:=ctx.style.spacing
+    available:=max(1,ui.get_layout(ctx).body.w-2*inset)
+    width :: proc(ctx:^ui.Context,label:string) -> i32 { return ctx.text_width(ctx.style.font,label)+4*ctx.style.padding }
+    widths:[Memory_Scope_Action]i32
+    total:= -spacing
+    for label,action in labels {
+        if label=="" { continue }
+        widths[action]=width(ctx,label)
+        total+=widths[action]+spacing
+    }
+    if overview_actions && total>available {
+        total-=widths[.Runtime]+widths[.Review]
+        labels[.Runtime]="Runtime"; labels[.Review]="Review"
+        widths[.Runtime]=width(ctx,labels[.Runtime]); widths[.Review]=width(ctx,labels[.Review])
+        total+=widths[.Runtime]+widths[.Review]
+    }
+    order:=[4]Memory_Scope_Action{.Scope,.Uncertain,.Runtime,.Review}
+    if overview_actions && total>available { order={.Scope,.Runtime,.Review,.Uncertain} }
+
+    // The band fills the panel. The buttons occupy only their measured widths.
+    cells:[Memory_Scope_Action]ui.Rect
+    x,y:i32
+    for action in order {
+        w:=min(widths[action],available)
+        if w<=0 { continue }
+        if x>0 && x+w>available { x=0; y+=height+spacing }
+        cells[action]={x,y,w,height}
+        x+=w+spacing
+    }
+    row(ctx,y+height+2*inset)
+    bar:=ui.layout_next(ctx)
+    ui.draw_rect(ctx,bar,ctx.style.colors[.CHROME])
+    ui.draw_rect(ctx,{bar.x,bar.y+bar.h-1,bar.w,1},ctx.style.colors[.BORDER])
+
+    for action in order {
+        cell:=cells[action]
+        if cell.w<=0 { continue }
+        cell.x+=bar.x+inset; cell.y+=bar.y+inset
+        label:=fit_text(labels[action],f32(max(0,cell.w-2*ctx.style.padding)),ui_font_size(ctx.style.font))
+        active:=false
+        switch action {
+        case .Scope: active=s.choosing
+        case .Uncertain: active=s.show_uncertain
+        case .Runtime: active=runtime
+        case .Review: active=review
+        }
+        ui.layout_set_next(ctx,cell,false)
+        ui_id(ctx,action)
+        clicked:=ui.action_button(ctx,label,true,active)
+        ui.pop_id(ctx)
+        if !clicked { continue }
+        switch action {
+        case .Scope:
+            s.choosing=!s.choosing; s.show_uncertain=false; s.search={}
+            s.mode=r.scope.kind if r.scope.kind!=.Project else .Entry
+        case .Uncertain:
+            s.show_uncertain=!s.show_uncertain; s.choosing=false
+        case .Runtime:
+            v.tracking.panel=!runtime; v.reviews.panel=false; s.choosing=false; s.show_uncertain=false
+        case .Review:
+            v.reviews.panel=!review; v.tracking.panel=false; s.choosing=false; s.show_uncertain=false
+        }
+    }
+}
+
+memory_scope_controls :: proc(a:^Editor,actions:=false)->bool {
     ctx:=&a.ui; v:=&a.cleanup_review; s:=&v.scope
     memory_scope_prepare(a)
     r:=&s.projection.reach
-    uncertain:=len(r.uncertain)
-    narrow:=ui.get_layout(ctx).body.w<460
-    if uncertain>0 && !narrow { ui.layout_row(ctx,[]i32{-216,208},26) } else { row(ctx,26) }
-    if button(ctx,fmt.tprintf("Scope · %s",memory_scope_label(a,r.scope))) {
-        s.choosing=!s.choosing; s.show_uncertain=false; s.search={}
-        s.mode=r.scope.kind if r.scope.kind!=.Project else .Entry
-    }
-    if narrow && uncertain>0 { row(ctx,26) }
-    if uncertain>0 && button(ctx,fmt.tprintf("Uncertain reach (%d)",uncertain)) {
-        s.show_uncertain=!s.show_uncertain; s.choosing=false
-    }
+    memory_scope_toolbar(a,actions)
     if s.show_uncertain {
         row(ctx,38); ui.text(ctx,"Reachability may be incomplete. These indirect calls have unresolved targets or effects. Known project targets are included.")
         row(ctx,-1); ui.begin_panel(ctx,"Scope indirect calls"); defer ui.end_panel(ctx)
@@ -135,11 +206,11 @@ memory_scope_controls :: proc(a:^Editor)->bool {
         if s.projection.incomplete { row(ctx,22); ui.text(ctx,"Partial scope · the value search reached its limit.") }
         return false
     }
-    columns(ctx,2 if narrow else 4,27)
+    columns(ctx,2 if ui.get_layout(ctx).body.w<460 else 4,27)
     if button(ctx,"Whole project") { memory_scope_apply(a,{}); return true }
-    labels:=[3]string{"Entry procedure","Package","Call subtree"}
+    kinds:=[3]string{"Entry procedure","Package","Call subtree"}
     for kind,i in ([3]e.Memory_Scope_Kind{.Entry,.Package,.Subtree}) {
-        if ui.tab_button(ctx,labels[i],s.mode==kind) { s.mode=kind; s.search={} }
+        if ui.tab_button(ctx,kinds[i],s.mode==kind) { s.mode=kind; s.search={} }
     }
     row(ctx,25)
     changed:=.CHANGE in ui.textbox_raw(ctx,s.search.bytes[:],&s.search.length,ui.get_id(ctx,"Scope search"),ui.layout_next(ctx),"Search by procedure, package, call or file",leading_icon=.SEARCH)

@@ -9,10 +9,6 @@ tracking_kind :: proc(kind:string)->string { return "Bad free" if kind=="bad_fre
 tracking_overview :: proc(a:^Editor)->bool {
     v:=&a.cleanup_review; state:=&v.tracking; ctx:=&a.ui
     tracking_restore(a)
-    row(ctx)
-    if button(ctx,"Return to static overview" if state.panel else "Runtime observations") {
-        state.panel=!state.panel; v.reviews.panel=false
-    }
     if !state.panel { return false }
     row(ctx); _=ui.textbox_raw(ctx,state.input.bytes[:],&state.input.length,ui.get_id(ctx,"Tracking input"),ui.layout_next(ctx),"Tracking snapshot JSON path")
     row(ctx); if button(ctx,"Import snapshot") { _=tracking_import(a,text_get(&state.input)) }

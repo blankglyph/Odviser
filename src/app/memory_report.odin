@@ -322,7 +322,6 @@ memory_export :: proc(a:^Editor,scope:Memory_Report_Scope,format:Memory_Report_F
 }
 memory_report_controls :: proc(a:^Editor)->bool {
     ctx:=&a.ui; v:=&a.cleanup_review; r:=&v.reviews
-    row(ctx); if button(ctx,"Return to list" if r.panel else "Review and export") { r.panel=!r.panel }
     if !r.panel { return false }
     memory_reviews_load(a)
     if r.load_error!="" { row(ctx); ui.text(ctx,r.load_error) }

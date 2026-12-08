@@ -167,6 +167,8 @@ For a pointer to a dynamic array, `delete(array^)` passes the descriptor by valu
 
 ### Compare a prediction with a run or record a review
 
+A toolbar below the **Map** and **Overview** tabs holds **Scope** and **Uncertain reach** when applicable. **Overview** also includes **Runtime observations** and **Review and export**. The buttons start at the left and wrap as the window narrows. The Overview actions use shorter labels when space is limited, and the section tabs can become a dropdown.
+
 Choose **Runtime observations** to import a snapshot from one tracker at one checkpoint. Select an observation for its source match, pointer and static comparison. Two outstanding blocks can match the same graph node. A block can also be outstanding before its eventual release. A site with no matching record has unknown execution coverage. [Capture instructions and format](tracking-snapshot.md)
 
 Select a finding, choose **Review finding**, enter a reason, then choose **Mark intentional**. The row keeps its hazard label. Use **Intentional only** or **Review and export → Saved intentional findings** to revisit the decision. A changed finding may require a new review.

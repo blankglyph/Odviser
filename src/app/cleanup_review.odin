@@ -44,6 +44,7 @@ Cleanup_Review_View :: struct {
     tracking:Tracking_View,
     field_alternatives:map[int]e.Memory_Field_Alternatives,
     show_limits,item_scroll:bool,
+    list_top:i32, // where the Overview rows started last frame, from the panel's top
     section_counts:[Overview_Section]int,
     cached_subject:e.Memory_Reset_Subject,
     cached_allocator:int,
@@ -676,7 +677,7 @@ memory_overview_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if !panel(ctx,"Memory overview",rect) { return }; defer ui.end_window(ctx)
     memory_page_tabs(a)
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }
-    if memory_scope_controls(a) { return }
+    if memory_scope_controls(a,actions=true) { return }
     scope:=a.catalog.analysis_settings.exclusions
     if scope.tests || len(scope.paths)>0 {
         row(ctx,20)
@@ -686,21 +687,27 @@ memory_overview_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
         }
         ui.caption(ctx,label)
     }
-    counts:=&v.section_counts
-    names:=[Overview_Section]string{.Warnings="Warnings",.Allocators="Allocators",.Owners="Owners",.Procedures="Procedures",.Notes="Notes",.Borrows="Borrows",.Types="Types"}
-    labels:[len(Overview_Section)]string
-    for section in Overview_Section {
-        labels[int(section)]=fmt.tprintf("%s (%d)",names[section],counts[section])
-    }
-    choice:=bordered_tab_strip(ctx,"Overview sections",labels[:],int(v.overview_section),29)
-    if choice>=0 {
-        v.tracking.panel=false
-        memory_switch_list(v,Overview_Section(choice))
+    labels:=memory_section_labels(v)
+    // In a narrow panel the tabs alone would fill the space the rows need.
+    if bordered_tab_rows(ctx,labels,ui.get_layout(ctx).body.w)>2 {
+        _=memory_filter_choice(a,v.overview_section,.Section,int(v.overview_section))
+    } else if choice:=bordered_tab_strip(ctx,"Overview sections",labels,int(v.overview_section),29); choice>=0 {
+        memory_open_section(v,Overview_Section(choice))
     }
     if tracking_overview(a) { return }
     if memory_report_controls(a) { return }
     memory_list_limits(a)
-    memory_filter_panel(a,counts[v.overview_section])
+    memory_filter_panel(a,v.section_counts[v.overview_section])
+}
+memory_section_labels :: proc(v:^Cleanup_Review_View) -> []string {
+    names:=[Overview_Section]string{.Warnings="Warnings",.Allocators="Allocators",.Owners="Owners",.Procedures="Procedures",.Notes="Notes",.Borrows="Borrows",.Types="Types"}
+    labels:=make([]string,len(Overview_Section),context.temp_allocator)
+    for name,section in names { labels[int(section)]=fmt.tprintf("%s (%d)",name,v.section_counts[section]) }
+    return labels
+}
+memory_open_section :: proc(v:^Cleanup_Review_View,section:Overview_Section) {
+    v.tracking.panel=false
+    memory_switch_list(v,section)
 }
 // One group of sites in the details list. resets, when given, holds the
 // reset index of each site so the inspector can open it on the Resets page.
@@ -1140,11 +1147,21 @@ memory_detail_sites :: proc(a:^Editor) {
 // the console under a graph, so those pages start at half the tab's height.
 // The map is read above the divider and keeps most of the height.
 MEMORY_DETAILS_SHARE :: [Memory_Page]f32{.Overview=0.5,.Resets=0.5,.Map=0.3,.Handoffs=0.5,.Invalidation=0.5}
+MEMORY_LIST_MIN_HEIGHT :: 142 // three rows
 memory_details_height :: proc(a:^Editor,h:f32) -> f32 {
     page:=a.cleanup_review.page
     share:=a.memory_details_share[page]
-    if share<=0 { defaults:=MEMORY_DETAILS_SHARE; share=defaults[page] }
-    return clamp(memory_tab_height(h)*share,BOTTOM_PANEL_MIN,max(BOTTOM_PANEL_MIN,h-BOTTOM_PANEL_TOP_RESERVE))
+    height:=memory_tab_height(h)*share
+    if share<=0 {
+        defaults:=MEMORY_DETAILS_SHARE
+        height=memory_tab_height(h)*defaults[page]
+        // In a small window, half the tab can end above the first finding.
+        // A divider the user placed stays where they put it.
+        if top:=a.cleanup_review.list_top; page==.Overview && top>0 {
+            height=min(height,memory_tab_height(h)-f32(top+MEMORY_LIST_MIN_HEIGHT+a.ui.style.padding))
+        }
+    }
+    return clamp(height,BOTTOM_PANEL_MIN,max(BOTTOM_PANEL_MIN,h-BOTTOM_PANEL_TOP_RESERVE))
 }
 memory_tab_height :: proc(h:f32) -> f32 { return max(1,h-24-f32(44+EDITOR_TAB_BAR_HEIGHT)) }
 // Where the bottom divider sits for the active tab.

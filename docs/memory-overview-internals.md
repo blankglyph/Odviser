@@ -620,7 +620,7 @@ The **Map** page (the default page) is a three-column Sankey-like diagram: alloc
 
 ### 8.1 Layout and pages
 
-`cleanup_review_ui` ([cleanup_review.odin:1150](../src/app/cleanup_review.odin#L1150)) splits the tab into an upper panel, a lower details panel and the right-hand inspector. The split share per page is `MEMORY_DETAILS_SHARE` (Map 0.3, others 0.5), overridable by dragging (`a.memory_details_share`).
+`cleanup_review_ui` ([cleanup_review.odin:1150](../src/app/cleanup_review.odin#L1150)) splits the tab into an upper panel, a lower details panel and the right-hand inspector. The split share per page is `MEMORY_DETAILS_SHARE` (Map 0.3, others 0.5), overridable by dragging (`a.memory_details_share`). In a small window, the default split on Overview gives the details less height so about three rows stay visible, down to the details panel's minimum height. A dragged divider is not adjusted.
 
 `Memory_Page` ([L132](../src/app/cleanup_review.odin#L132)) and its panels (tab strip drawn by `memory_page_tabs`, [L445](../src/app/cleanup_review.odin#L445)):
 
@@ -636,7 +636,7 @@ This document covers Map and Overview, the pages built from `Memory_Overview`.
 
 ### 8.2 Section tabs and their counts
 
-`memory_overview_panel` ([L671](../src/app/cleanup_review.odin#L671)) draws the section tab strip: `Warnings (n) · Allocators (n) · Owners (n) · Procedures (n) · Notes (n) · Borrows (n) · Types (n)` (`Overview_Section`, [L133](../src/app/cleanup_review.odin#L133)). The counts are computed once per publish by `memory_section_counts` ([memory_scope.odin:40](../src/app/memory_scope.odin#L40)):
+`memory_overview_panel` ([L671](../src/app/cleanup_review.odin#L671)) draws the section tab strip: `Warnings (n) · Allocators (n) · Owners (n) · Procedures (n) · Notes (n) · Borrows (n) · Types (n)` (`Overview_Section`, [L133](../src/app/cleanup_review.odin#L133)). When the tabs would need more than two rows, a dropdown with the same labels replaces them. The counts are computed once per publish by `memory_section_counts` ([memory_scope.odin:40](../src/app/memory_scope.odin#L40)):
 
 | Section | Count (whole project) |
 | --- | --- |

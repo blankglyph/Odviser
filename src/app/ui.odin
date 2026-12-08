@@ -112,6 +112,18 @@ panel :: proc(ctx:^ui.Context,name:string,r:gfx.Rectangle,scroll:=false,backgrou
 row :: proc(ctx:^ui.Context,height:i32=24) { ui.layout_row(ctx,[]i32{-1},height) }
 columns :: proc(ctx:^ui.Context,count:i32,height:i32=24) { widths:[8]i32; width:=(ui.get_layout(ctx).body.w-(count-1)*ctx.style.spacing)/count; for i in 0..<count { widths[i]=width }; ui.layout_row(ctx,widths[:count],height) }
 
+bordered_tab_width :: proc(ctx:^ui.Context,label:string) -> i32 { return max(68,ctx.text_width(ctx.style.font,label)+28) }
+// How many rows bordered_tab_strip needs for these labels.
+bordered_tab_rows :: proc(ctx:^ui.Context,labels:[]string,available:i32) -> int {
+    rows:=0; x:i32
+    for label,i in labels {
+        width:=bordered_tab_width(ctx,label)
+        if i==0 || x+width>available { rows+=1; x=0 }
+        x+=min(width,available)+ctx.style.spacing
+    }
+    return rows
+}
+
 // Lay tabs out at their label widths and wrap them within the panel.
 // Return the activated tab index, with -1 indicating no activation.
 bordered_tab_strip :: proc(ctx:^ui.Context,group:string,labels:[]string,active:int,height:i32=26) -> int {
@@ -122,7 +134,7 @@ bordered_tab_strip :: proc(ctx:^ui.Context,group:string,labels:[]string,active:i
     x:i32
     activated:=-1
     for label,i in labels {
-        width:=max(68,ctx.text_width(ctx.style.font,label)+28)
+        width:=bordered_tab_width(ctx,label)
         if i==0 || x+width>strip.x+strip.w {
             row(ctx,height)
             strip=ui.layout_next(ctx)

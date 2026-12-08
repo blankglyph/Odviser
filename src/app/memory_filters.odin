@@ -500,7 +500,7 @@ memory_list_limits :: proc(a:^Editor) {
     if o.limited { row(&a.ui); ui.text(&a.ui,"The memory analysis reached its search limit.") }
 }
 
-Memory_Filter_Choice :: enum { Grouping, Hazards, Evidence, Reset_Results }
+Memory_Filter_Choice :: enum { Grouping, Hazards, Evidence, Reset_Results, Section }
 Memory_Filter_Menu :: struct {
     anchor:ui.Rect,
     anchor_id:ui.Id,
@@ -530,6 +530,7 @@ memory_filter_labels :: proc(a:^Editor,section:Overview_Section,choice:Memory_Fi
         }
         return labels
     }
+    if choice==.Section { return memory_section_labels(&a.cleanup_review) }
     if choice==.Hazards { return memory_hazard_names[:] }
     if choice==.Evidence { return slice.enumerated_array(&memory_trace_names) }
     labels:=slice.enumerated_array(&memory_group_names)
@@ -541,7 +542,7 @@ memory_filter_labels :: proc(a:^Editor,section:Overview_Section,choice:Memory_Fi
     return labels[:int(Memory_Group.Backing)] if section==.Warnings || section==.Notes else labels[:int(Memory_Group.Kind)]
 }
 
-measure_memory_filter_segments :: proc(ctx:^ui.Context,labels:[]string) -> (widths:[max(len(Memory_Group),len(Memory_Level),len(Cleanup_Section))]i32,total,longest:i32) {
+measure_memory_filter_segments :: proc(ctx:^ui.Context,labels:[]string) -> (widths:[max(len(Memory_Group),len(Memory_Level),len(Cleanup_Section),len(Overview_Section))]i32,total,longest:i32) {
     for name,i in labels {
         text_width:=max(ctx.text_width(ctx.style.font,name),ctx.text_width(ctx.style.emphasis_font,name))
         widths[i]=text_width+2*ui.SEGMENT_LABEL_INSET
@@ -558,7 +559,7 @@ memory_filter_choice :: proc(a:^Editor,section:Overview_Section,choice:Memory_Fi
     case .Grouping: caption="Group by"
     case .Hazards: caption="Hazards"
     case .Evidence: caption="Evidence"
-    case .Reset_Results:
+    case .Reset_Results,.Section:
     }
     labels:=memory_filter_labels(a,section,choice)
     widths,size,longest:=measure_memory_filter_segments(ctx,labels)
@@ -577,7 +578,7 @@ memory_filter_choice :: proc(a:^Editor,section:Overview_Section,choice:Memory_Fi
     }
     available:=max(0,area.w-caption_width)
     control:=ui.Rect{area.x+caption_width,area.y,min(target,available),area.h}
-    id:=ui.get_id(ctx,caption if caption!="" else "Reset results filter")
+    id:=ui.get_id(ctx,caption if caption!="" else "Overview section" if choice==.Section else "Reset results filter")
     if available>=target {
         extra:=target-size
         count:=i32(len(labels))
@@ -655,6 +656,7 @@ memory_filter_choice_menu :: proc(a:^Editor,w,h:i32) {
     case .Hazards: selected=int(f.level)
     case .Evidence: selected=int(f.trace)
     case .Reset_Results: selected=int(v.section)
+    case .Section: selected=int(v.overview_section)
     }
     if !fresh && (gfx.key_pressed(.RETURN) || gfx.key_pressed(.KP_ENTER) || gfx.key_pressed(.SPACE)) { chosen=m.item }
     for label,i in labels {
@@ -668,12 +670,13 @@ memory_filter_choice_menu :: proc(a:^Editor,w,h:i32) {
     }
     ui.end_window(ctx)
     if chosen>=0 {
-        if chosen!=selected && m.choice!=.Reset_Results { a.persistence.workspace_dirty=true }
+        if chosen!=selected && m.choice!=.Reset_Results && m.choice!=.Section { a.persistence.workspace_dirty=true }
         switch m.choice {
         case .Grouping: f.group=borrow_group_modes[chosen] if m.section==.Borrows else Memory_Group(chosen)
         case .Hazards: f.level=Memory_Level(chosen)
         case .Evidence: f.trace=Memory_Trace_Filter(chosen)
         case .Reset_Results: set_cleanup_section(v,Cleanup_Section(chosen))
+        case .Section: memory_open_section(v,Overview_Section(chosen))
         }
         close_popup(a)
     }
@@ -748,6 +751,9 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
         list.reveal=false
     }
     if list.restore_scroll { container.scroll.y=list.scroll; list.restore_scroll=false }
+    // Measured before the notice below, so filtering does not move the divider.
+    layout:=ui.get_layout(ctx)
+    v.list_top=layout.body.y+layout.next_row-ctx.root.rect.y
     if list.selected_hidden && findings && v.item>=0 && v.item<len(v.overview.warnings) {
         // Keep the selection visible without adding it to counts or filtered exports.
         row(ctx,20); ui.caption(ctx,"Selected finding outside filters")
