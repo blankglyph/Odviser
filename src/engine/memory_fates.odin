@@ -89,6 +89,7 @@ memory_origins :: proc(s:^Cleanup_Search,seeds:[]int,facts:map[int]int,roles:[]u
 }
 
 memory_release_origins :: proc(s:^Cleanup_Search,effects:[]Memory_Release_Effect,facts:map[int]int,roles:[]u8) -> (Cleanup_Origins,Cleanup_Origins) {
+    bench_begin:=bench_now(); defer bench_end(.release_origins,bench_begin)
     idx:=s.index
     coverage:=make(map[[2]int]Cleanup_Predicate)
     definite,possible:[dynamic]int
@@ -176,6 +177,7 @@ memory_frames_at_call :: proc(frames:[]int,graph:^Cleanup_Origins,call:int) -> [
     next:[dynamic]int
     for frame in frames {
         parents:=graph.parents[frame]
+        when MEMORY_BENCH { bench_parent_edges+=len(parents) }
         for parent in parents {
             if parent.call!=call { continue }
             if parent.entry==0 { return MEMORY_OPEN_FRAME[:] }
@@ -204,14 +206,22 @@ memory_terminal_fate :: proc(frames:Memory_Trace_Frames,kind:Memory_Allocator_Ki
 
 memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,entry,group:int,kind:Memory_Allocator_Kind,individual:bool,
                               graphs:Memory_Trace_Graphs,initial:Memory_Trace_Frames,show_allocator_call:bool,retain:=mem.Allocator{},require_allocator:=false) -> []Memory_Outcome {
+    trace_clock:=bench_now(); defer bench_end(.trace_tasks,trace_clock)
+    when MEMORY_BENCH {
+        base_edges:=bench_parent_edges
+        defer bench_add(.parent_edges,bench_parent_edges-base_edges)
+    }
+    inspected,comparisons:=0,0
+    defer { bench_add(.trace_states,inspected); bench_add(.frame_comparisons,comparisons) }
     State :: struct { entry,call,parent,discard:int, frames:Memory_Trace_Frames, selection:Cleanup_Predicate }
     queue:=[dynamic]State{}; append(&queue,State{entry,0,-1,0,initial,GUARD_TRUE})
     seen:=make(map[[3]int][dynamic]Memory_Trace_Frames)
     emitted:=make(map[Memory_Outcome]bool)
     result:[dynamic]Memory_Outcome
     for head:=0;head<len(queue);head+=1 {
-        if head>=CLEANUP_FLOW_LIMIT { s.limited=true; append(&result,Memory_Outcome{allocator=group,fate=.Unresolved,limited=true}); break }
+        if head>=CLEANUP_FLOW_LIMIT { bench_add(.trace_limits,1); s.limited=true; append(&result,Memory_Outcome{allocator=group,fate=.Unresolved,limited=true}); break }
         state:=queue[head]; frames:=state.frames
+        when MEMORY_BENCH { inspected+=1 }
         if len(frames[.Allocator])==0 || len(frames[.Owner])==0 { continue }
         allocator_open:=slice.contains(frames[.Allocator],0)
         owner_open:=slice.contains(frames[.Owner],0)
@@ -243,6 +253,7 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
         }
         key:=[3]int{state.entry,int(state.selection),state.discard}; visited:=seen[key]; repeated:=false
         for prior in visited {
+        when MEMORY_BENCH { comparisons+=1 }
             equal:=true
             for trace in Memory_Fate_Trace { if !slice.equal(prior[trace],frames[trace]) { equal=false; break } }
             if equal { repeated=true; break }
@@ -279,6 +290,7 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
 // A call can return several values, or allocate temporary memory internally.
 // Name an assignment only when that particular result carries the allocation.
 memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:[]Memory_Outcome) {
+    bench_begin:=bench_now(); defer bench_end(.named_results,bench_begin)
     idx:=s.index
     results:[dynamic]int
     for x in outcomes {

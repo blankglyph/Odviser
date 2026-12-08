@@ -24,7 +24,7 @@ cleanup_decision :: proc(c:^Cleanup_Conditions,variable:int,low,high:Cleanup_Pre
     if low<0 || low==0 && high<0 { return -cleanup_decision(c,variable,-low,-high) }
     node:=Cleanup_Decision{variable,low,high}
     if result,ok:=c.intern[node]; ok { return result }
-    if len(c.nodes)>=100_000 { c.limited=true; return GUARD_UNKNOWN }
+    if len(c.nodes)>=100_000 { bench_add(.condition_node_rejections,1); c.limited=true; return GUARD_UNKNOWN }
     result:=Cleanup_Predicate(len(c.nodes)+2)
     size:=1
     for child in ([2]Cleanup_Predicate{low,high}) { if abs(child)>1 { size+=int(c.sizes[int(abs(child))-2]) } }
@@ -45,10 +45,10 @@ cleanup_and :: proc(c:^Cleanup_Conditions,a,b:Cleanup_Predicate) -> Cleanup_Pred
     key:=[2]Cleanup_Predicate{min(a,b),max(a,b)}
     if result,ok:=c.conjunctions[key]; ok { return result }
     if c.work!=nil {
-        if c.work^>=c.work_limit { c.limited=true; return GUARD_UNKNOWN }
+        if c.work^>=c.work_limit { bench_add(.condition_work_rejections,1); c.limited=true; return GUARD_UNKNOWN }
         c.work^+=1
     }
-    if len(c.conjunctions)>=500_000 { c.limited=true; return GUARD_UNKNOWN }
+    if len(c.conjunctions)>=500_000 { bench_add(.conjunction_rejections,1); c.limited=true; return GUARD_UNKNOWN }
     l:=cleanup_decision_at(c,a); r:=cleanup_decision_at(c,b)
     // Newer tests wrap the existing path. Using this order lets successive
     // switch arms and nested branches share the whole earlier path.

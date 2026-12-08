@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import gfx "../desktop"
+import e "../engine"
 
 Profile_Stage :: enum { Prepare, Header, Explorer, Inspector, Source, Input, Canvas, Render, Present }
 Ui_Profile :: struct {
@@ -14,6 +15,7 @@ Ui_Profile :: struct {
     selected,active:bool,
     memory:bool,
     last_frame:f64,
+    bench_first,bench_ready:i64,
     loading_frames:[dynamic]f64,
     clock:f64,
     frame:[9]f64,
@@ -58,11 +60,13 @@ profile_mark :: proc(a:^Editor,stage:Profile_Stage) {
 }
 profile_end :: proc(a:^Editor) -> bool {
     p:=&a.profile; if !p.active { return false }
+    when e.MEMORY_BENCH { if p.bench_first==0 { p.bench_first=e.bench_now() } }
     if p.memory && p.last_frame!=0 {
         now:=gfx.seconds()
         append(&p.loading_frames,(now-p.last_frame)*1000)
         p.last_frame=now
         if !a.cleanup_review.ready { return false }
+        when e.MEMORY_BENCH { p.bench_ready=e.bench_now() }
         p.last_frame=0
     }
     if p.warmup>0 { p.warmup-=1; return false }
@@ -78,6 +82,7 @@ profile_end :: proc(a:^Editor) -> bool {
         memory:=Profile_Memory{cache_hit=a.cleanup_review.cache_hit,ready_ms=ready_ms,frame_p95_ms=frames[int(f64(len(frames))*.95)],frame_max_ms=frames[len(frames)-1],
             loading_frames=len(frames),allocations=len(a.cleanup_review.overview.allocations),findings=len(a.cleanup_review.overview.warnings)}
         when ODIN_OS==.Windows { memory.process_peak_working_set_bytes=profile_peak_working_set() }
+        when e.MEMORY_BENCH { e.bench_emit(a.catalog,&a.cleanup_review.index,&a.cleanup_review.overview,memory.cache_hit,p.bench_first,p.bench_ready,&a.cleanup_review.index_arena) }
         report.memory=memory
         fmt.println("Memory overview:",report.memory.?)
         delete(p.loading_frames); p.loading_frames=nil

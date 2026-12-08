@@ -535,6 +535,7 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
         mem.dynamic_arena_init(&w.output,runtime.heap_allocator(),runtime.heap_allocator())
     }
     threads:[dynamic]^thread.Thread
+    batch_clock:=bench_now()
     for &w in workers[1:] {
         t:=thread.create(proc(t:^thread.Thread) { memory_order_worker((^Memory_Order_Worker)(t.data)) })
         if t==nil { break }
@@ -542,6 +543,8 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
     }
     memory_order_worker(&workers[0])
     for t in threads { thread.join(t); thread.destroy(t) }
+    bench_end(.order_batch,batch_clock)
+    when MEMORY_BENCH { bench_add(.order_slots_ns,int(bench_now()-batch_clock)*(1+len(threads))) }
     for r,i in job.results {
         if r.limited {
             o.order_limited+=1; o.allocations[job.allocations[i]].order_limited=true
@@ -572,6 +575,7 @@ memory_order_worker :: proc(w:^Memory_Order_Worker) {
     for !cleanup_stopping(idx) {
         i:=sync.atomic_add(&job.next,1)
         if i>=len(job.allocations) { break }
+        task_clock:=bench_now()
         ai:=job.allocations[i]; allocation:=idx.allocations[ai]
         mem.dynamic_arena_reset(&scratch)
         search:=Memory_Order_Search{graph=job.graph,warnings=&job.results[i].warnings}
@@ -599,5 +603,6 @@ memory_order_worker :: proc(w:^Memory_Order_Worker) {
             }
         }
         job.results[i].limited=q.limited || q.conditions.limited
+        bench_add(.order_work,result.work); bench_end(.order_tasks,task_clock)
     }
 }

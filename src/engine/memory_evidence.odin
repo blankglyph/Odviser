@@ -1124,8 +1124,11 @@ memory_collect_allocator_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview
         for !cleanup_stopping(b.lookup.index) {
             i:=sync.atomic_add(&b.next,1)
             if i>=len(b.jobs) { break }
+            task_clock:=bench_now()
             path:=memory_evidence(&b.lookup,b.jobs[i])
             b.results[i]=path.lifetime
+            bench_end(.lifetime_tasks,task_clock); bench_add(.lifetime_work,path.work)
+            when MEMORY_BENCH { if path.stop==.Search_Limit { bench_add(.lifetime_limits,1) } }
             delete(path.steps)
         }
     }

@@ -119,6 +119,7 @@ request_all_syntax :: proc(j:^Job) {
 }
 
 full_syntax_worker :: proc(t:^thread.Thread) {
+    bench_begin:=bench_now(); defer bench_end(.deferred_syntax,bench_begin)
     j:=(^Job)(t.data); context.allocator=mem.dynamic_arena_allocator(&j.arena)
     j.syntax.files=make([dynamic]Catalog_Syntax_File,len(j.syntax_inputs))
     valid:=make([]bool,len(j.syntax_inputs))

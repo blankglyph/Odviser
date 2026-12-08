@@ -113,7 +113,9 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
     }
     if sync.atomic_load(&job.stop) { return }
     e.memory_progress_begin(&job.progress,.Preparing_Map)
+    map_clock:=e.bench_now()
     job.map_model=build_memory_map(&job.index,&job.overview)
+    e.bench_end(.map_build,map_clock)
     // Check the source snapshot after the expensive work, on both hits and
     // misses. A read-only project still needs validation without a cache.
     if sync.atomic_load(&job.stop) { return }

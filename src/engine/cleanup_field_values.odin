@@ -466,6 +466,7 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
     batch:=Cleanup_Edge_Batch{links=make([dynamic]Cleanup_Buffered_Link,b.scratch),rows=make([dynamic]^Cleanup_Adjacency,b.scratch)}
     idx.batch=&batch
     defer { idx.batch=nil }
+    versions_clock:=bench_now()
     for key in ordered {
         if cleanup_stopping(idx) { return }
         field:=storage[key.slot]
@@ -473,7 +474,10 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
         cleanup_link_field(&pass,field,temp)
     }
     cleanup_flush_edges(idx)
+    bench_end(.field_versions,versions_clock)
+    bt_field_origins:=bench_now()
     cleanup_field_origins(idx,b.scratch)
+    bench_end(.field_origins,bt_field_origins)
 }
 
 Cleanup_Field_Pass :: struct {

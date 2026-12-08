@@ -191,7 +191,9 @@ cleanup_collect_origins :: proc(f:^Cleanup_Flow_State,q:^Cleanup_Origin_Query) {
 // Positive edge calls enter a callee, negative ones return from it. In the
 // backward edge map the signs are swapped, so the same search runs backward.
 cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=Cleanup_Flow_Options{},work_limit:=CLEANUP_FLOW_LIMIT) -> Cleanup_Reached {
+    bench_begin:=bench_now(); defer bench_end(.flow_tasks,bench_begin)
     idx:=s.index
+    when MEMORY_BENCH { bench_seeds(seeds,options,work_limit) }
     reached:Cleanup_Reached
     if options.origins==nil { reached=make(Cleanup_Reached) }
     // The result outlives this search. Work queues and call/return pairs
@@ -201,7 +203,7 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
     defer mem.dynamic_arena_destroy(&scratch)
     context.allocator=mem.dynamic_arena_allocator(&scratch)
     if q:=options.origins; q!=nil && q.store_frames!=nil && work_limit==CLEANUP_FLOW_LIMIT {
-        if cleanup_query_store_frames(q,idx,seeds) { return reached }
+        if cleanup_query_store_frames(q,idx,seeds) { bench_add(.summary_hits,1); return reached }
     }
     // The visited set and work queue are the largest structures of a search.
     // Keep them on the heap so growing them releases the previous buffers.
@@ -220,6 +222,8 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
     for seed in seeds {
         if options.relevant==nil || options.relevant[cleanup_fact_value(seed)] { cleanup_propagate(&f,initial,seed) }
     }
+    edge_count,visited:=0,0
+    defer { bench_add(.flow_states,visited); bench_add(.flow_edges,edge_count) }
     for head:=0;head<len(f.work);head+=1 {
         if head%1024==0 && cleanup_stopping(idx) {
             if options.origins!=nil { options.origins.result={} }
@@ -234,7 +238,8 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
             f.open=make([]u16,len(f.first_state))
             for state in f.work { if state[0]==0 { f.open[cleanup_fact_value(state[1])]|=1<<uint(state[1]%CLEANUP_LAYERS) } }
         }
-        if head>=min(work_limit,CLEANUP_FLOW_LIMIT) { s.limited=true; break }
+        if head>=min(work_limit,CLEANUP_FLOW_LIMIT) { bench_add(.flow_limits,1); s.limited=true; break }
+        when MEMORY_BENCH { visited+=1 }
         entry,fact:=f.work[head][0],f.work[head][1]
         value,layer:=fact/CLEANUP_LAYERS,fact%CLEANUP_LAYERS
         allocator:=layer==0 || layer>=CLEANUP_VALUE_LAYERS
@@ -247,6 +252,7 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
             for target in allocated { cleanup_propagate(&f,entry,cleanup_fact(target,1)) }
         }
         links:=cleanup_edges(edges,value)
+        when MEMORY_BENCH { edge_count+=len(links) }
         for arc in links {
             edge:=cleanup_expand(arc)
             if options.relevant!=nil && !options.relevant[edge.to] { continue }

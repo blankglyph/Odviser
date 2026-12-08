@@ -65,6 +65,7 @@ memory_run_searches :: proc(inputs:^Memory_Search_Inputs,tasks:[]Memory_Search_T
     workers[0].first_state=first_state
     threads:[dynamic]^thread.Thread
     defer delete(threads)
+    batch_clock:=bench_now()
     for &w in workers[1:] {
         t:=thread.create(proc(t:^thread.Thread) { memory_search_worker((^Memory_Search_Worker)(t.data)) })
         if t==nil { break }
@@ -72,6 +73,8 @@ memory_run_searches :: proc(inputs:^Memory_Search_Inputs,tasks:[]Memory_Search_T
     }
     memory_search_worker(&workers[0])
     for t in threads { thread.join(t); thread.destroy(t) }
+    bench_end(.search_batch,batch_clock)
+    when MEMORY_BENCH { bench_add(.search_slots_ns,int(bench_now()-batch_clock)*(1+len(threads))) }
     for w in workers { if w.owns_first_state { delete(w.first_state,runtime.heap_allocator()) } }
     return job.results
 }
@@ -88,6 +91,7 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
         if w.first_state==nil {
             w.first_state=make([]int,idx.next+1,runtime.heap_allocator()); w.owns_first_state=true
         }
+        task_clock:=bench_now()
         task:=job.tasks[i]; r:=&job.results[i]
         search:=Cleanup_Search{index=idx,first_state=w.first_state}
         switch task.query {
@@ -107,6 +111,7 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
             r.origins=query.result
         }
         r.limited=search.limited
+        bench_end(.search_tasks,task_clock)
         if task.advance { memory_progress_advance(job.progress) }
     }
 }

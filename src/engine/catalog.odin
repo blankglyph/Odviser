@@ -421,6 +421,7 @@ discover_catalog_packages :: proc(s:^Index_State) -> (wave:[dynamic]Catalog_Pack
     return
 }
 parse_catalog_source :: proc(fullpath,src:string) -> (file:^ast.File,ok:bool) {
+    bench_begin:=bench_now(); defer bench_end(.syntax_tasks,bench_begin)
     file=new(ast.File); file.fullpath=strings.clone(fullpath); file.src=src
     p:=parser.default_parser()
     // Syntax failures stay visible in the catalog; parsing never writes source.
@@ -436,6 +437,7 @@ parse_catalog_file :: proc(task:^Catalog_Parsed_File,cache:^Index_Cache,store:^S
         block,found:=cache.files[task.fullpath]
         if found && block.hash==task.hash && block.size==task.size {
             if record:=load_index_record(cache,block); record!=nil {
+            bench_add(.cached_files,1)
                 if tree:=find_stored_syntax(store,task.fullpath,string(data),task.hash); tree!=nil {
                     task.file=tree.file; task.ok=tree.ok; task.read=true; task.syntax_ready=true
                     task.syntax=make([]Entry_Syntax,len(record.entries))
@@ -815,6 +817,7 @@ apply_catalog_syntax :: proc(c:^Catalog,syntax:^Catalog_Syntax) {
 // Standalone jobs return a deferred batch, synchronous callers get complete
 // syntax, and read-only CLI inspection needs only the catalog.
 build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_path:string,deferred:^Catalog_Syntax,inspect_only:=false,ignore_cache:=false) {
+    bench_begin:=bench_now(); defer bench_end(.catalog,bench_begin)
     resolved:=resolved_config(root,config^); config:=&resolved
     c^=Catalog{root=canonical_path(root),build_target=config.target,build_defines=config.defines[:]}; s:=Index_State{catalog=c,config=config,seen=make(map[string]bool),explicit_packages=make(map[string]bool),binding_paths=make(map[string]string),job=job}
     if job!=nil {
@@ -828,14 +831,20 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
     s.record_queries=write_cache
     if cache_path!="" && !ignore_cache {
         index_stage(job,.Load_Cache)
+        bt_index_load:=bench_now()
         s.cache=load_index_cache(cache_path,signature)
+        bench_end(.index_load,bt_index_load)
     }
     append(&c.directories,c.root)
     index_stage(job,.Discover)
+    bt_discovery:=bench_now()
     wave:=discover_catalog_packages(&s)
+    bench_end(.discovery,bt_discovery)
     file_stage:=Index_Stage.Source_Files
     for len(wave)>0 {
+        bt_parse_waves:=bench_now()
         parse_catalog_wave(&s,wave[:],file_stage); if index_cancelled(&s) { return }
+        bench_end(.parse_waves,bt_parse_waves)
         index_stage(job,.Packages,len(wave))
         entry_capacity:=len(c.entries)
         for &pkg in wave {
@@ -915,7 +924,9 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
     }
     if changed && write_cache {
         index_stage(job,.Save)
+        bt_index_save:=bench_now()
         err:=save_index_cache(&s,cache_path,signature)
+        bench_end(.index_save,bt_index_save)
         if job!=nil { job.cache_error=err }
     }
     if c.syntax_store!=nil { return }

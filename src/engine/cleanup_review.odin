@@ -2867,6 +2867,8 @@ cleanup_stopping :: proc(idx:^Cleanup_Index)->bool {
     return idx.stop!=nil && sync.atomic_load(idx.stop)
 }
 build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil,progress:^Memory_Progress=nil) -> Cleanup_Index {
+    index_clock:=bench_now(); defer bench_end(.index,index_clock)
+    phase_clock:=index_clock
     memory_progress_begin(progress,.Indexing)
     idx:=Cleanup_Index{names=make(map[string]int),forward={allocator=context.allocator},backward={allocator=context.allocator},call_sites=make(map[int]Cleanup_Site)}
     idx.call_bindings=make(map[int]map[int]Cleanup_Saved_Binding)
@@ -3090,7 +3092,9 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
         }
         if v.members!="" || v.element_type!="" || v.channel_element!="" { b.global_records[slot]=v }
     }
+    bench_lap(.declarations,&phase_clock)
     memory_progress_begin(progress,.Procedures,len(b.procs))
+    bench_add(.procedures,len(b.procs))
     for &e,i in c.entries {
         info,ok:=b.procs[i]; if !ok { continue }
         if cleanup_stopping(&idx) { return idx }
@@ -3164,6 +3168,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
         cleanup_statement(&r,e.body)
     }
     if cleanup_stopping(&idx) { return idx }
+    bench_lap(.procedures,&phase_clock)
     memory_progress_begin(progress,.Linking)
     field_by_node:=make(map[int]int,b.scratch)
     for field,i in idx.fields { if field.write { field_by_node[field.node]=i } }
@@ -3198,6 +3203,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
     idx.boolean_args=b.boolean_args
     memory_type_release_index(&idx,work)
     handoff_build(&b)
+    bench_lap(.linking,&phase_clock)
     return idx
 }
 
@@ -3293,6 +3299,7 @@ cleanup_filter_resets :: proc(idx:^Cleanup_Index,scratch:mem.Allocator) {
 // A safety bound on (node, object) pairs in the object search.
 CLEANUP_POINTS_LIMIT :: 6_000_000
 cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
+    bench_begin:=bench_now()
     idx:=b.index
     has:=make(map[[2]int]bool,b.scratch); pts:=make(map[int][dynamic]int,b.scratch)
     queue:=make([dynamic][2]int,b.scratch)
@@ -3551,7 +3558,12 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
         if record.possible_external || idx.points_limited || len(idx.call_targets[record.call])==0 { open_calls[record.call]=true }
     }
     for item in b.ownership.opaque { if open_calls[item[0]] { cleanup_link(idx,item[1],item[2]) } }
+    bench_end(.points_to,bench_begin)
+    bench_add(.point_items,head); bench_add(.point_pending,len(queue)-head)
+    bench_add(.slots,len(storage)); bench_add(.field_accesses,len(idx.fields))
+    bt_field_emit:=bench_now()
     cleanup_link_field_values(b,storage,pts)
+    bench_end(.field_emit,bt_field_emit)
     cleanup_classify_calls(b,pts)
     cleanup_callable_guards(b,pts)
     for record in idx.indirect {

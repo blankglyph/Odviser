@@ -1,0 +1,115 @@
+package engine
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:hash/xxhash"
+import "core:mem"
+import "core:sync"
+import "core:time"
+// One benchmark process owns one project/open. No profiling storage, clocks
+// or query tracking in a normal build. Times are inclusive unless split by lap.
+MEMORY_BENCH :: #config(ODVISER_MEMORY_BENCH, false)
+Bench_Time :: enum {
+    catalog, discovery, parse_waves, syntax_tasks, deferred_syntax, index_load, index_save,
+    index, declarations, procedures, linking, points_to, field_versions, field_emit, field_origins,
+    overview, preparation, allocator_search, allocator_merge, allocator_followup,
+    release_resolution, release_effects, release_origins, store_escape_origins, outcomes,
+    named_results, owner_setup, owner_releases, owner_release_origins, store_prepare,
+    store_common, store_batch, store_queries, owner_matching, local_hazards,
+    order, order_batch, async_lifetime, borrows, summaries, allocator_lifetimes,
+    map_build, verification, memory_key, memory_load, memory_save, encode, decode,
+    flow_tasks, trace_tasks, search_tasks, search_batch, order_tasks, lifetime_tasks,
+}
+Bench_Count :: enum {
+    cached_files, procedures, point_items, point_pending, slots, field_accesses,
+    flow_states, flow_edges, flow_limits, duplicate_seed_queries, summary_hits,
+    trace_states, trace_limits, frame_comparisons, parent_edges, owner_stores,
+    owner_group_checks, owner_candidates, owner_release_pairs, local_use_pairs, local_release_pairs,
+    search_slots_ns, order_slots_ns, order_work, lifetime_work, lifetime_limits,
+    condition_node_rejections, conjunction_rejections, condition_work_rejections,
+    store_summary_ready, memory_loads, memory_saves,
+}
+when MEMORY_BENCH {
+    bench_origin: time.Tick
+    bench_times, bench_calls: [Bench_Time]i64
+    bench_counts: [Bench_Count]i64
+    bench_recent: [65536]u64
+    @(thread_local)
+    bench_parent_edges: int
+
+    bench_start :: proc() { bench_origin = time.tick_now() }
+
+    // Fingerprint repeated seed vectors within the same search class. This
+    // bounded direct-mapped sample is never used to reuse semantic answers.
+    bench_seeds :: proc(seeds: []int, opts: Cleanup_Flow_Options, limit: int) {
+        flags := [7]int{int(opts.backward), int(opts.origins != nil), int(opts.definite_receivers),
+                        int(opts.window != nil), opts.path, opts.site_entry, limit}
+        key := xxhash.XXH64(mem.slice_to_bytes(seeds), xxhash.XXH64(mem.ptr_to_bytes(&flags), 1))
+        if key != 0 && sync.atomic_exchange(&bench_recent[key % len(bench_recent)], key) == key {
+            bench_add(.duplicate_seed_queries, 1)
+        }
+    }
+
+    bench_emit :: proc(c: ^Catalog, idx: ^Cleanup_Index, o: ^Memory_Overview, hit: bool, first_ns, ready_ns: i64, arena:^mem.Dynamic_Arena) {
+        report: struct {
+            retained_rss_bytes, arena_blocks, arena_large_allocations: int,
+            times_ns, calls, counts: map[string]i64,
+            first_usable_ns, complete_ns: i64,
+            cache_hit: bool,
+            files, declarations, errors, values, edges, fields, allocations, outcomes, releases, reads, stores, resets, owners, groups, warnings, conditions, conjunctions: int,
+            limits: struct {
+                overview, points, conditions, allocator, reset: bool,
+                order, async, ownership, borrow, outcomes, summarized_loops, summarized_containers: int,
+            },
+        }
+        report.retained_rss_bytes=bench_resident()
+        report.arena_blocks=len(arena.used_blocks)+len(arena.unused_blocks)+int(arena.current_block!=nil)
+        report.arena_large_allocations=len(arena.out_band_allocations)
+        report.first_usable_ns=first_ns; report.complete_ns=ready_ns; report.cache_hit=hit
+        for k in Bench_Time {
+            label:=fmt.aprintf("%v",k)
+            report.times_ns[label]=sync.atomic_load(&bench_times[k])
+            report.calls[label]=sync.atomic_load(&bench_calls[k])
+        }
+        for k in Bench_Count { report.counts[fmt.aprintf("%v",k)]=sync.atomic_load(&bench_counts[k]) }
+        report.files=len(c.sources); report.declarations=len(c.entries)
+        for d in c.diagnostics { if !d.warning { report.errors+=1 } }
+        report.values=idx.next
+        for page in idx.forward.pages { if page!=nil { for &row in page^ { report.edges+=row.count } } }
+        report.fields=len(idx.fields); report.allocations=len(idx.allocations)
+        report.releases=len(idx.releases); report.stores=len(idx.stores); report.reads=len(idx.reads)
+        report.resets=len(idx.resets); report.owners=len(o.owners); report.groups=len(o.allocators)
+        report.warnings=len(o.warnings); report.conditions=len(idx.conditions.nodes)
+        report.conjunctions=len(idx.conditions.conjunctions)
+        l:=&report.limits
+        l.overview=o.limited; l.points=idx.points_limited; l.conditions=idx.conditions.limited
+        l.allocator=idx.allocator_limited; l.reset=idx.reset_flow_limited
+        l.order=o.order_limited; l.async=o.async_limited
+        l.summarized_loops=o.summarized_loops; l.summarized_containers=len(idx.summarized_containers)
+        for row in idx.ownership { if row.limited { l.ownership+=1 } }
+        for row in o.borrows { if row.limited { l.borrow+=1 } }
+        for &a in o.allocations {
+            report.outcomes+=len(a.outcomes)
+            for &x in a.outcomes { if x.limited || x.lifetime.state==.Incomplete { l.outcomes+=1 } }
+        }
+        data,err:=json.marshal(report)
+        if err==nil { fmt.println("ODVISER_BENCH",string(data)) }
+    }
+}
+
+bench_now :: #force_inline proc() -> i64 {
+    when MEMORY_BENCH { return i64(time.tick_since(bench_origin)) }
+    else { return 0 }
+}
+bench_add :: #force_inline proc(k: Bench_Count, n: int) {
+    when MEMORY_BENCH { sync.atomic_add(&bench_counts[k], i64(n)) }
+}
+bench_end :: #force_inline proc(k: Bench_Time, start: i64) {
+    when MEMORY_BENCH {
+        sync.atomic_add(&bench_times[k], bench_now()-start)
+        sync.atomic_add(&bench_calls[k], i64(1))
+    }
+}
+bench_lap :: #force_inline proc(k: Bench_Time, start: ^i64) {
+    when MEMORY_BENCH { bench_end(k,start^); start^=bench_now() }
+}

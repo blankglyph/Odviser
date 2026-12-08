@@ -391,6 +391,7 @@ save_index_cache_in_arena :: proc(s:^Index_State,path:string,signature:u64) -> s
 count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Source,job:^Job=nil,
                              verify_content:=false,imported_directories:[]string=nil,stop:^bool=nil,guard:^Source_Guard=nil,
                              unreadable:^string=nil) -> int {
+    bench_begin:=bench_now(); defer bench_end(.verification,bench_begin)
     resolved:=resolved_config(root,config^); config:=&resolved
     known:=make(map[string]Catalog_Source,len(sources))
     c:=Catalog{root=canonical_path(root)}

@@ -1,0 +1,81 @@
+"""Deterministic, source-only benchmark snapshots."""
+import hashlib
+import os
+from pathlib import Path
+
+SIZES = (10000, 50000, 100000, 250000, 500000, 1000000)
+SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases")
+
+
+def generate(root, shape, lines):
+    if lines < 1000 or lines % 1000 or shape not in ("scale", *SHAPES):
+        raise ValueError("expected a known shape and a positive multiple of 1000 lines")
+    for file in range(lines // 1000):
+        rows = ["package corpus"]
+        for i in range(file * 27, file * 27 + 27):
+            block = [f"step_{i} :: proc(n: int) -> int {{", "    p := new(int)",
+                     "    defer free(p)", "    p^ = n"]
+            if shape in ("deep", "connected", "recursive"):
+                block[0] = f"step_{i} :: proc(n: int, prev: ^int = nil) -> int {{"
+                block.append("    if prev != nil { p^ += prev^ }")
+            if shape == "deep" and i % 135:
+                block.append(f"    p^ += step_{i-1}(n, p)")
+            elif shape == "recursive":
+                block.append(f"    if n > 0 {{ p^ += step_{i}(n-1, p) }}")
+            elif shape == "shared":
+                block[0] = f"step_{i} :: proc(n: int, a := context.allocator) -> int {{"
+                block[1:3] = ["    p := new(int, a)", "    defer free(p, a)"]
+                if i % 27 == 0:
+                    block.extend(f"    p^ += step_{j}(n, a)" for j in range(i+1, i+27))
+            elif shape == "connected":
+                block.extend(f"    p^ += step_{j}(n, p)" for j in range(min(24, i)))
+            elif shape == "records":
+                members = ", ".join(f"v{k}" for k in range(64))
+                block.insert(0, f"Record_{i} :: struct {{ {members}: ^int }}")
+                block.append(f"    r: Record_{i}")
+                for k in range(0, 56, 4):
+                    block.extend([f"    r.v{k} = p", f"    r.v{k}^ += 1"])
+            elif shape == "aliases":
+                block.insert(0, f"alias_{i} :: proc(x: ^int) -> ^int {{ return x }}")
+                block.extend(["    a0 := p", *(f"    a{k} := alias_{i}(a{k-1})" for k in range(1, 25)),
+                              "    a24^ += 1"])
+            while len(block) < 35:
+                block.append(f"    p^ = (p^ * 31) ~ {i + len(block)}")
+            rows.extend([*block, "    return p^", "}"])
+        assert len(rows) == 1000
+        (root / f"part_{file:04}.odin").write_bytes(("\n".join(rows)+"\n").encode())
+
+
+def snapshot(source, dest):
+    for folder, dirs, files in os.walk(source, onerror=raise_error):
+        folder = Path(folder)
+        dirs[:] = sorted(d for d in dirs if d not in (".git", ".odviser", "build")
+                         and not linked(folder / d))
+        for name in sorted(files):
+            path = folder / name
+            if name.endswith(".odin") and not linked(path):
+                target = dest / path.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(path.read_bytes())
+
+
+def raise_error(error):
+    raise error
+
+
+def linked(path):
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def fingerprint(root):
+    h = hashlib.sha256()
+    files = lines = size = 0
+    for path in sorted(root.rglob("*.odin"), key=lambda p: p.relative_to(root).as_posix()):
+        data = path.read_bytes()
+        files += 1
+        lines += len(data.splitlines())
+        size += len(data)
+        h.update(path.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(data).digest())
+    if not files:
+        raise ValueError(f"No Odin sources in {root}")
+    return dict(sha256=h.hexdigest(), files=files, lines=lines, bytes=size)

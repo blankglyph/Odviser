@@ -597,6 +597,7 @@ cli :: proc(args:[]string) -> bool {
 }
 main :: proc() {
     if cli(os.args) { return }
+    when e.MEMORY_BENCH { e.bench_start() }
     a:=new(Editor); initialize_editor_workspace(a); defer free(a,runtime.default_context().allocator)
     mem.dynamic_arena_init(&a.session_arena); mem.dynamic_arena_init(&a.view_arena); mem.dynamic_arena_init(&a.generated_arena)
     defer mem.dynamic_arena_destroy(&a.session_arena); defer mem.dynamic_arena_destroy(&a.view_arena); defer mem.dynamic_arena_destroy(&a.generated_arena)

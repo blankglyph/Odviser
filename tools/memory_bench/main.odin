@@ -1,0 +1,41 @@
+package main
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import e "../../src/engine"
+
+// One invocation per sample. Only the disposable workspace receives cache writes.
+main :: proc() {
+    when e.MEMORY_BENCH {
+        if len(os.args)!=3 { fmt.eprintln("Expected source and isolated workspace"); os.exit(2) }
+        e.bench_start()
+        arena: mem.Dynamic_Arena
+        mem.dynamic_arena_init(&arena)
+        defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        root:=e.absolute_path(os.args[1])
+        work:=e.absolute_path(os.args[2])
+        if e.same_path(root,work) || e.path_is_within(root,work) { os.exit(2) }
+        c:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT},cache_path=e.index_cache_path(work))
+        first:=e.bench_now()
+        key:=e.memory_cache_key(&c,false)
+        path:=e.memory_cache_path(work,false)
+        idx:e.Cleanup_Index
+        overview:e.Memory_Overview
+        hit:=e.load_memory_cache(path,key,&idx,&overview)
+        if !hit {
+            idx=e.build_cleanup_index(&c)
+            overview=e.memory_overview(&idx,&c)
+        }
+        if e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
+                                   imported_directories=c.imported_directories[:])!=0 {
+            fmt.eprintln("Sources changed during analysis"); os.exit(3)
+        }
+        ready:=e.bench_now()
+        if !hit { _=e.save_memory_cache(path,key,&idx,&overview) }
+        e.bench_emit(&c,&idx,&overview,hit,first,ready,&arena)
+    } else {
+        fmt.eprintln("Build with -define:ODVISER_MEMORY_BENCH=true"); os.exit(2)
+    }
+}

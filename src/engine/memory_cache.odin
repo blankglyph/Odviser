@@ -23,6 +23,7 @@ memory_cache_path :: proc(root:string,include_tests:bool) -> string {
 }
 
 memory_cache_key :: proc(c:^Catalog,include_tests:bool) -> u64 {
+    bench_begin:=bench_now(); defer bench_end(.memory_key,bench_begin)
     key:=index_order_append(c.analysis_configuration,c.root)
     key=index_order_append(key,ODIN_VERSION_HASH)
     key=index_order_append(key,c.build_target)
@@ -321,23 +322,29 @@ memory_wire_snapshot :: proc(w:^Memory_Wire,idx:^Cleanup_Index,o:^Memory_Overvie
 }
 
 save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overview,stop:^bool=nil,owner:=Project_Root{}) -> bool {
+    bench_begin:=bench_now(); defer bench_end(.memory_save,bench_begin)
     if path=="" { return false }
     heap:=runtime.heap_allocator()
     scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
     w:=Memory_Wire{stop=stop}; memory_wire_init(&w,&scratch)
     w.writer.body=make([dynamic]u8,size_of(Memory_Cache_Header),heap); defer delete(w.writer.body)
+    bt_encode:=bench_now()
     memory_wire_snapshot(&w,idx,o)
+    bench_end(.encode,bt_encode)
     if memory_wire_stopped(&w) || len(w.writer.body)>MEMORY_CACHE_MAX_FILE { return false }
     bytes:=w.writer.body[:]; body:=bytes[size_of(Memory_Cache_Header):]
     header:=Memory_Cache_Header{MEMORY_CACHE_MAGIC,MEMORY_CACHE_REVISION,key,u64(len(body)),xxhash.XXH64(body)}
     copy(bytes,mem.ptr_to_bytes(&header))
     if ensure_cache_ignore(filepath.dir(path),owner)!="" { return false }
-    return write_metadata_file(path,bytes,owner=owner)==""
+    saved:=write_metadata_file(path,bytes,owner=owner)==""
+    if saved { bench_add(.memory_saves,1) }
+    return saved
 }
 
 // Both results are published together. The caller owns the destination arena
 // and can discard any partial decode before falling back to fresh analysis.
 load_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overview,stop:^bool=nil) -> bool {
+    bench_begin:=bench_now(); defer bench_end(.memory_load,bench_begin)
     if path=="" || validate_plain_path(path)!="" { return false }
     file,open_err:=os.open(path); if open_err!=nil { return false }; defer os.close(file)
     header:Memory_Cache_Header
@@ -354,8 +361,11 @@ load_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     w:=Memory_Wire{reading=true,stop=stop,reader={data=data,ok=true},budget=max(32*mem.Megabyte,len(data)*16)}
     memory_wire_init(&w,&scratch)
     loaded:Cleanup_Index; overview:Memory_Overview
+    bt_decode:=bench_now()
     memory_wire_snapshot(&w,&loaded,&overview)
+    bench_end(.decode,bt_decode)
     if memory_wire_stopped(&w) || w.reader.at!=len(data) || len(loaded.allocations)!=len(overview.allocations) { return false }
     idx^=loaded; o^=overview
+    bench_add(.memory_loads,1)
     return true
 }
