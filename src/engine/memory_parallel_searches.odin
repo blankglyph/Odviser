@@ -3,6 +3,7 @@ package engine
 import "base:runtime"
 import "core:mem"
 import "core:os"
+import "core:slice"
 import "core:sync"
 import "core:thread"
 
@@ -35,6 +36,7 @@ Memory_Search_Inputs :: struct {
     to_site,strict_relevant,to_result,observed:[]bool,
     store_roles:[]u8,
     common:^Cleanup_Common_Origins,
+    store_plan:^Cleanup_Store_Plan,
 }
 
 @(private="file")
@@ -106,9 +108,27 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
         case .Store:
             query:=Cleanup_Origin_Query{facts=inputs.store_facts,allocator=context.allocator}
             opts:=Cleanup_Flow_Options{backward=true,roles=inputs.store_roles,origins=&query}
-            if cleanup_common_applies(inputs.common,task.seeds) { opts.covered=inputs.common.covered }
-            _=cleanup_flow(&search,idx.backward,task.seeds,opts)
-            r.origins=query.result
+            applies:=cleanup_common_applies(inputs.common,task.seeds)
+            if applies { opts.covered=inputs.common.covered }
+            if plan:=inputs.store_plan; plan!=nil && plan.ready {
+                when MEMORY_BENCH { bench_seeds(task.seeds,opts,CLEANUP_FLOW_LIMIT) }
+                result,limited,visited:=cleanup_store_origins(idx,plan,task.seeds,applies)
+                r.origins=result; search.limited=limited
+                when #config(ODVISER_VERIFY_STORE_PLAN,false) {
+                    // The ordinary matched walk remains the fallback and the
+                    // differential oracle. Never time this as an optimized run.
+                    reference:=Cleanup_Search{index=idx,first_state=w.first_state}
+                    _=cleanup_flow(&reference,idx.backward,task.seeds,opts)
+                    if cleanup_stopping(idx) { return }
+                    assert(reference.limited==limited && query.visited==visited)
+                    assert(len(result.frames)==len(query.result.frames) && len(result.parents)==len(query.result.parents))
+                    for k,v in query.result.frames { assert(k in result.frames && slice.equal(result.frames[k][:],v[:])) }
+                    for k,v in query.result.parents { assert(k in result.parents && slice.equal(result.parents[k],v)) }
+                }
+            } else {
+                _=cleanup_flow(&search,idx.backward,task.seeds,opts)
+                r.origins=query.result
+            }
         }
         r.limited=search.limited
         bench_end(.search_tasks,task_clock)

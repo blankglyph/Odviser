@@ -15,7 +15,7 @@ Bench_Time :: enum {
     overview, preparation, allocator_search, allocator_merge, allocator_followup,
     release_resolution, release_effects, release_origins, store_escape_origins, outcomes,
     named_results, owner_setup, owner_releases, owner_release_origins, store_prepare,
-    store_common, store_batch, store_queries, owner_matching, local_hazards,
+    store_common, store_plan, store_batch, store_queries, owner_matching, local_hazards,
     order, order_batch, async_lifetime, borrows, summaries, allocator_lifetimes,
     map_build, verification, memory_key, memory_load, memory_save, encode, decode,
     flow_tasks, trace_tasks, search_tasks, search_batch, order_tasks, lifetime_tasks,
@@ -24,10 +24,10 @@ Bench_Count :: enum {
     cached_files, procedures, point_items, point_pending, slots, field_accesses,
     flow_states, flow_edges, flow_limits, duplicate_seed_queries, summary_hits,
     trace_states, trace_limits, frame_comparisons, parent_edges, owner_stores,
-    owner_group_checks, owner_candidates, owner_release_pairs, local_use_pairs, local_release_pairs,
+    owner_terminal, owner_origin_reused, owner_group_checks, owner_candidates, owner_release_pairs, local_use_pairs, local_release_pairs,
     search_slots_ns, order_slots_ns, order_work, lifetime_work, lifetime_limits,
     condition_node_rejections, conjunction_rejections, condition_work_rejections,
-    store_summary_ready, memory_loads, memory_saves,
+    store_summary_ready, store_plan_declined, store_plan_rows, store_plan_edges, store_plan_states, store_reused, memory_loads, memory_saves,
 }
 when MEMORY_BENCH {
     bench_origin: time.Tick

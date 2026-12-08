@@ -171,12 +171,16 @@ cleanup_collect_origins :: proc(f:^Cleanup_Flow_State,q:^Cleanup_Origin_Query) {
         append(&frames,frame); out.frames[alloc]=frames
         if frame!=0 { append(&pending,frame) }
     }
-    for head:=0;head<len(pending);head+=1 {
-        frame:=pending[head]
+    cleanup_origin_parents(out,&pending,f.callers,q.allocator)
+}
+
+cleanup_origin_parents :: proc(out:^Cleanup_Origins,pending:^[dynamic]int,parents:map[int][dynamic]Cleanup_Caller,allocator:mem.Allocator) {
+    for head:=0;head<len(pending^);head+=1 {
+        frame:=pending^[head]
         if _,seen:=out.parents[frame]; seen { continue }
-        callers:=f.callers[frame]
-        out.parents[frame]=slice.clone(callers[:],q.allocator)
-        for caller in callers { if caller.entry!=0 { append(&pending,caller.entry) } }
+        callers:=parents[frame]
+        out.parents[frame]=slice.clone(callers[:],allocator)
+        for caller in callers { if caller.entry!=0 { append(pending,caller.entry) } }
     }
 }
 // Matched call and return reachability, after Reps, Horwitz and Sagiv. A

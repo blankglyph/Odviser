@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 SIZES = (10000, 50000, 100000, 250000, 500000, 1000000)
-SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases")
+SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores")
 
 
 def generate(root, shape, lines):
@@ -12,6 +12,24 @@ def generate(root, shape, lines):
         raise ValueError("expected a known shape and a positive multiple of 1000 lines")
     for file in range(lines // 1000):
         rows = ["package corpus"]
+        if shape == "stores":
+            # Each file has one shared source of allocations and many distinct
+            # persistent destinations. Mix definite and conditional releases.
+            rows.extend([f"pool_{file}: ^int",
+                         f"source_{file} :: proc() -> ^int {{ return pool_{file} }}"])
+            for i in range(99):
+                suffix = f"{file}_{i}"
+                rows.extend([f"held_{suffix}: ^int",
+                             f"put_{suffix} :: proc(drop: bool) {{",
+                             "    p := new(int)",
+                             f"    pool_{file} = p",
+                             f"    q := source_{file}()",
+                             f"    held_{suffix} = q",
+                             "    if drop { free(q) }" if i % 2 else "    free(q)",
+                             "}", "", ""])
+            rows.extend([""] * (1000 - len(rows)))
+            (root / f"part_{file:04}.odin").write_bytes(("\n".join(rows)+"\n").encode())
+            continue
         for i in range(file * 27, file * 27 + 27):
             block = [f"step_{i} :: proc(n: int) -> int {{", "    p := new(int)",
                      "    defer free(p)", "    p^ = n"]

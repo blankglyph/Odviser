@@ -238,6 +238,21 @@ memory_stored_release_status :: proc(has_context,missing,released,possible:bool)
     return .No_Release if has_context else .Arena
 }
 
+// Owner matching consumes a set of fates, not the individual caller rows.
+// When the first trace state is already terminal, no caller transition or
+// guard binding is necessary. Keep all other cases on the full solver.
+memory_owner_fates :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,entry,group:int,
+                           graphs:Memory_Trace_Graphs,frames:Memory_Trace_Frames)->(result:bit_set[Memory_Fate]) {
+    if len(frames[.Allocator])==0 || len(frames[.Owner])==0 { return }
+    fate,terminal:=memory_terminal_fate(frames,.Context,true)
+    if terminal && (slice.contains(frames[.Allocator],0) || slice.contains(frames[.Owner],0)) {
+        bench_add(.owner_terminal,1)
+        return {fate}
+    }
+    for x in memory_trace_outcomes(s,callers,entry,group,.Context,true,graphs,frames,false) { result+={x.fate} }
+    return
+}
+
 memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Cleanup_Origins,effects:[]Memory_Release_Effect,
                                groups:[]Memory_Release_Group,callers:map[int][dynamic]int,
                                inputs:^Memory_Search_Inputs,outputs:[]mem.Dynamic_Arena) {
@@ -261,24 +276,45 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
     options:=Cleanup_Flow_Options{backward=true,roles=from_store_allocations,origins=&query}
     releases:=make([]Cleanup_Origins,len(idx.releases))
     exact_releases:=make([]Cleanup_Origins,len(idx.releases))
-    by_allocation:=make(map[int][dynamic]int)
+    Release_Path :: struct { site:int, exact,possible:[]int }
+    by_allocation:=make([][dynamic]Release_Path,len(idx.allocations))
+    by_evidence:=make(map[int]int)
+    // Store lists contain each index once, in scan order. Invert them
+    // without changing allocator order or coalescing allocator identities.
+    groups_by_store:=make([][dynamic]int,len(idx.stores))
+    for &g,gi in groups {
+        if g.mode==.Bulk_Only { continue }
+        for si in g.allocator.stores { append(&groups_by_store[si],gi) }
+    }
+    released_by:=make([]int,len(idx.releases))
+    possible_by:=make([]int,len(idx.releases))
     context.allocator=temp
     for release,i in idx.releases {
         if release.evidence==0 { continue }
         if effects[i]!=.Effective && effects[i]!=.Possible { continue }
         if from_store_allocations[release.evidence] & (1<<1)==0 { continue }
-        mem.dynamic_arena_reset(&work)
-        seed:=cleanup_fact(release.evidence,1)
-        _=cleanup_flow(s,idx.backward,[]int{seed},options)
-        if len(query.result.frames)==0 { continue }
-        releases[i]=query.result; exact_releases[i]=query.result
-        if len(idx.uncertain_receiver)>0 {
-            exact:=options; exact.definite_receivers=true
-            _=cleanup_flow(s,idx.backward,[]int{seed},exact)
-            exact_releases[i]=query.result
+        if cleanup_stopping(idx) { return }
+        // Only the evidence value varies between origin queries. Keep the
+        // two receiver policies separate and apply each site's effects later.
+        if prior,ok:=by_evidence[release.evidence]; ok {
+            releases[i]=releases[prior]; exact_releases[i]=exact_releases[prior]
+            bench_add(.owner_origin_reused,1)
+        } else {
+            by_evidence[release.evidence]=i
+            mem.dynamic_arena_reset(&work)
+            seed:=cleanup_fact(release.evidence,1)
+            _=cleanup_flow(s,idx.backward,[]int{seed},options)
+            if len(query.result.frames)==0 { continue }
+            releases[i]=query.result; exact_releases[i]=query.result
+            if len(idx.uncertain_receiver)>0 {
+                exact:=options; exact.definite_receivers=true
+                _=cleanup_flow(s,idx.backward,[]int{seed},exact)
+                exact_releases[i]=query.result
+            }
         }
-        for alloc in releases[i].frames {
-            list:=by_allocation[alloc]; list.allocator=persistent; append(&list,i); by_allocation[alloc]=list
+        for alloc,frames in releases[i].frames {
+            list:=&by_allocation[alloc]; list.allocator=persistent
+            append(list,Release_Path{i,memory_frames(&exact_releases[i],alloc),frames[:]})
         }
     }
     bench_end(.owner_release_origins,origin_clock)
@@ -334,14 +370,13 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             if use_prepared {
                 result:=prepared[next_prepared]; next_prepared+=1
                 query.result=result.origins; s.limited=s.limited || result.limited
-                if cleanup_common_applies(&common,payload[:]) { cleanup_merge_origins(&query.result,&common.origins) }
             } else { _=cleanup_flow(s,idx.backward,payload[:],options) }
             if !attempted { store_work=min(store_work+query.visited,CLEANUP_STORE_TRIGGER_WORK) }
             bench_lap(.store_queries,&query_clock)
-            bench_add(.owner_stores,1); bench_add(.owner_group_checks,len(groups))
+            bench_add(.owner_stores,1); bench_add(.owner_group_checks,len(groups_by_store[si]))
             missing_store:=false
-            for &g in groups {
-                if g.mode==.Bulk_Only || !slice.contains(g.allocator.stores[:],si) { continue }
+            for gi in groups_by_store[si] {
+                g:=&groups[gi]
                 is_context:=g.allocator.kind==.Context || g.allocator.kind==.External
                 bench_add(.owner_candidates,len(query.result.frames))
                 for alloc in query.result.frames {
@@ -353,32 +388,30 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
                     if len(frames[.Allocator])==0 { continue }
                     sites:=by_allocation[alloc]
                     bench_add(.owner_release_pairs,len(sites))
-                    for ri in sites {
+                    for path in sites {
+                        ri:=path.site
                         effect,found:=g.effects[ri]
                         if !found || effect!=.Effective && effect!=.Possible { continue }
                         frames[.Release]=nil
                         if ri in idx.ownership_targets && g.index>=0 { effect=o.allocators[g.index].effects[ri] }
                         if effect==.Effective {
-                            graphs[.Release]=&exact_releases[ri]; frames[.Release]=memory_frames(&exact_releases[ri],alloc)
+                            graphs[.Release]=&exact_releases[ri]; frames[.Release]=path.exact
                         }
-                        graphs[.Possible]=&releases[ri]; frames[.Possible]=memory_frames(&releases[ri],alloc)
-                        for x in memory_trace_outcomes(s,callers,a.site.entry,g.index,.Context,true,graphs,frames,false) {
-                            #partial switch x.fate {
-                            case .Released:
-                                memory_append_unique(&owner.releases,ri)
-                                if is_context { context_effects+={.Effective} }
-                            case .Possibly_Released:
-                                memory_append_unique(&owner.possible_releases,ri)
-                                if is_context { context_effects+={.Possible} }
-                            }
+                        graphs[.Possible]=&releases[ri]; frames[.Possible]=path.possible
+                        fates:=memory_owner_fates(s,callers,a.site.entry,g.index,graphs,frames)
+                        if .Released in fates {
+                            if released_by[ri]!=oi+1 { append(&owner.releases,ri); released_by[ri]=oi+1 }
+                            if is_context { context_effects+={.Effective} }
+                        }
+                        if .Possibly_Released in fates {
+                            if possible_by[ri]!=oi+1 { append(&owner.possible_releases,ri); possible_by[ri]=oi+1 }
+                            if is_context { context_effects+={.Possible} }
                         }
                     }
                     if missing_store || !is_context { continue }
                     graphs[.Release]=&g.released; frames[.Release]=memory_frames(&g.released,alloc)
                     graphs[.Possible]=&g.possible; frames[.Possible]=memory_frames(&g.possible,alloc)
-                    for x in memory_trace_outcomes(s,callers,a.site.entry,g.index,.Context,true,graphs,frames,false) {
-                        if x.fate==.Stored { missing_store=true; break }
-                    }
+                    missing_store=.Stored in memory_owner_fates(s,callers,a.site.entry,g.index,graphs,frames)
                 }
             }
             bench_end(.owner_matching,query_clock)
@@ -395,16 +428,40 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
 memory_prepare_store_searches :: proc(s:^Cleanup_Search,inputs:^Memory_Search_Inputs,owners:[]Memory_Owner,first:int,
                                       outputs:[]mem.Dynamic_Arena,out:mem.Allocator) -> []Memory_Search_Result {
     context.allocator=out
+    // In this batch all queries have identical roles, origin facts, common
+    // coverage, direction and budget. Only the complete payload seed vector
+    // varies, and memory_value_seeds derives it solely from the value ID.
     tasks:[dynamic]Memory_Search_Task
+    by_value:map[int]int
+    order,all_seeds:[dynamic]int
     for &owner,i in owners {
         if i>0 { slice.sort(owner.stores[:]) }
         for si in owner.stores[first if i==0 else 0:] {
+            value:=s.index.stores[si].value
+            if prior,ok:=by_value[value]; ok { append(&order,prior); continue }
+            by_value[value]=len(tasks); append(&order,len(tasks))
             seeds:[dynamic]int
-            memory_value_seeds(&seeds,s.index.stores[si].value)
+            memory_value_seeds(&seeds,value)
+            append(&all_seeds,..seeds[:])
             append(&tasks,Memory_Search_Task{query=.Store,seeds=seeds[:],owner=si})
         }
     }
-    return memory_run_searches(inputs,tasks[:],outputs,s.first_state,nil)
+    bench_add(.store_reused,len(order)-len(tasks))
+    clock:=bench_now()
+    plan:=cleanup_compile_stores(s.index,all_seeds[:],inputs.store_roles,inputs.store_facts,inputs.common.covered)
+    defer cleanup_destroy_store_plan(&plan)
+    bench_end(.store_plan,clock)
+    batch:=inputs^; batch.store_plan=&plan
+    results:=memory_run_searches(&batch,tasks[:],outputs,s.first_state,nil)
+    // Merge once before sharing. The union's lists must survive each
+    // owner's per-store scratch reset, and remain immutable during matching.
+    for task,i in tasks {
+        if cleanup_stopping(s.index) { return nil }
+        if cleanup_common_applies(inputs.common,task.seeds) { cleanup_merge_origins(&results[i].origins,&inputs.common.origins) }
+    }
+    ordered:=make([]Memory_Search_Result,len(order))
+    for source,i in order { ordered[i]=results[source] }
+    return ordered
 }
 
 memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER_WORK_LIMIT,progress:^Memory_Progress=nil) -> Memory_Overview {
@@ -835,6 +892,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     memory_progress_begin(progress,.Hazards)
     // Owners: persistent fields and globals that hold allocated memory.
     by_slot:=make(map[int]int)
+    seen_store:=make([]bool,len(idx.stores))
     for a,ai in o.allocators {
         for si in a.stores {
             store:=idx.stores[si]
@@ -846,7 +904,9 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
                 append(&o.owners,Memory_Owner{slot=slot,label=label,stores=make([dynamic]int,out),releases=make([dynamic]int,out),possible_releases=make([dynamic]int,out),unreleased_stores=make([dynamic]int,out),allocators=make([dynamic]int,out)})
                 oi=len(o.owners)-1; by_slot[slot]=oi
             }
-            memory_append_unique(&o.owners[oi].stores,si); memory_append_unique(&o.owners[oi].allocators,ai)
+            owner:=&o.owners[oi]
+            if !seen_store[si] { append(&owner.stores,si); seen_store[si]=true }
+            if len(owner.allocators)==0 || owner.allocators[len(owner.allocators)-1]!=ai { append(&owner.allocators,ai) }
         }
     }
     // Owners still show historical stores and their cleanup even after the
