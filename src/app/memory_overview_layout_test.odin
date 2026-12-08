@@ -2,6 +2,7 @@ package main
 
 import "core:mem"
 import "core:testing"
+import e "../engine"
 import ui "../ui"
 
 // The Overview page at a window size, with the default side panels.
@@ -10,12 +11,12 @@ overview_layout_draw :: proc(a:^Editor,w,h:f32) {
     a.graph_workspace={a.left_width,0,w-a.left_width-a.right_width,h}
     // The default split uses the header height measured by the first frame.
     for _ in 0..<2 {
-        if a.popup==.MemoryFilterChoice { ui.capture_root(&a.ui,ui.get_container(&a.ui,popup_title(a.popup))) }
+        if a.popup!=.None { ui.capture_root(&a.ui,ui.get_container(&a.ui,popup_title(a.popup))) }
         ui.begin(&a.ui); cleanup_review_ui(a,w,h); popup_ui(a,w,h); ui.end(&a.ui)
     }
 }
 overview_layout_small :: proc(a:^Editor) {
-    if a.popup==.MemoryFilterChoice { ui.capture_root(&a.ui,ui.get_container(&a.ui,popup_title(a.popup))) }
+    if a.popup!=.None { ui.capture_root(&a.ui,ui.get_container(&a.ui,popup_title(a.popup))) }
     cleanup_review_ui(a,900,640); popup_ui(a,900,640)
 }
 overview_layout_label :: proc(a:^Editor,label:string) -> (pos:ui.Vec2,found:bool) {
@@ -69,15 +70,22 @@ memory_overview_actions_share_the_scope_row :: proc(t:^testing.T) {
             testing.expectf(t,ok && pos.y==scope.y && pos.x>scope.x,"%s is not beside Scope at %v",label,size)
         }
     }
-    // Each control replaces the other's panel, and an open scope picker.
+    // Runtime and Review replace each other.
     path_test_click(t,a,overview_layout_small,"Runtime",true)
     testing.expect(t,v.tracking.panel && !v.reviews.panel)
     path_test_click(t,a,overview_layout_small,"Review",true)
     testing.expect(t,!v.tracking.panel && v.reviews.panel)
     path_test_click(t,a,overview_layout_small,"Scope · Whole project",true)
-    testing.expect(t,v.scope.choosing)
+    testing.expect_value(t,a.popup,Popup.MemoryScope)
+    ctx:=&a.ui; dialog:=ui.get_container(ctx,popup_title(.MemoryScope)).rect
+    x,y:=dialog.x+dialog.w-ctx.style.title_height/2,dialog.y+ctx.style.title_height/2
+    ui.input_mouse_down(ctx,x,y,.LEFT); ui.input_mouse_up(ctx,x,y,.LEFT)
+    ui.begin(ctx); overview_layout_small(a); ui.end(ctx)
+    testing.expect(t,a.popup==.None && !v.tracking.panel && v.reviews.panel)
+    testing.expect_value(t,v.scope.projection.reach.scope.kind,e.Memory_Scope_Kind.Project)
+
     path_test_click(t,a,overview_layout_small,"Runtime",true)
-    testing.expect(t,v.tracking.panel && !v.reviews.panel && !v.scope.choosing)
+    testing.expect(t,v.tracking.panel && !v.reviews.panel)
     path_test_click(t,a,overview_layout_small,"Runtime",true)
     testing.expect(t,!v.tracking.panel && !v.reviews.panel)
 }

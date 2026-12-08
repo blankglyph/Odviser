@@ -456,12 +456,12 @@ memory_page_tabs :: proc(a:^Editor) {
     if v.page==.Map { memory_map_pick(a,v.map_pick) }
     if v.page==.Resets && v.reset<0 && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
 }
-memory_site_place :: proc(a:^Editor,site:e.Cleanup_Site) -> string {
+memory_site_place :: proc(a:^Editor,site:e.Cleanup_Site,mark_outside_scope:=true) -> string {
     context.allocator=context.temp_allocator
     item:=&a.catalog.entries[site.entry]
     place:=fmt.tprintf("%s.%s   ·   %s:%d",item.package_name,item.name,filepath.base(site.source.file),site.source.line)
     v:=&a.cleanup_review
-    if (v.page==.Overview || v.page==.Map) && !v.scope.choosing && !e.memory_scope_site(&v.scope.projection.reach,&v.index,site) {
+    if mark_outside_scope && (v.page==.Overview || v.page==.Map) && !e.memory_scope_site(&v.scope.projection.reach,&v.index,site) {
         place=fmt.tprintf("Outside scope · %s",place)
     }
     visit:=e.memory_iteration_title(&a.cleanup_review.index,site)

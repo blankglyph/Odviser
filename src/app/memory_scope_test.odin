@@ -98,39 +98,58 @@ memory_scope_projection :: proc(t:^testing.T) {
     scope_test_check(t,a,7,4,2,1)
 }
 
+scope_test_draw :: proc(a:^Editor) {
+    if a.popup==.MemoryScope { ui.capture_root(&a.ui,ui.get_container(&a.ui,popup_title(a.popup))) }
+    if a.cleanup_review.page==.Map { map_test_panel(a) }
+    else { path_test_overview(a) }
+    popup_ui(a,1400,800)
+}
+
+scope_test_dialog :: proc(a:^Editor) {
+    ui.capture_root(&a.ui,ui.get_container(&a.ui,popup_title(.MemoryScope)))
+    popup_ui(a,1400,800)
+}
+
 @test
 memory_scope_picker :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     a:=path_test_editor("tests/fixtures/memory_scope"); defer path_test_close(a)
     v:=&a.cleanup_review; v.page=.Map
-    path_test_click(t,a,map_test_panel,"Scope · Whole project",true)
-    path_test_click(t,a,map_test_panel,"roots.app",true)
+    path_test_click(t,a,scope_test_draw,"Scope · Whole project",true)
+    testing.expect_value(t,a.popup,Popup.MemoryScope)
+    testing.expect(t,map_test_text(a,"Memory scope") && map_test_text(a,"How to read the counts"),"Map stays visible behind the scope dialog")
+    path_test_click(t,a,scope_test_draw,"Overview",true)
+    testing.expect(t,a.popup==.MemoryScope && v.page==.Map,"The dialog captures clicks on the background tabs")
+    path_test_click(t,a,scope_test_dialog,"roots.app",true)
+    testing.expect_value(t,a.popup,Popup.None)
     testing.expect_value(t,v.map_model.total,1)
     path_test_click(t,a,map_test_panel,"Released",true)
     path_test_click(t,a,map_test_details,"shared.create   ·   store.odin")
     testing.expect(t,v.path_choice.valid)
     path_test_click(t,a,map_test_panel,"Overview",true)
-    path_test_click(t,a,path_test_overview,"Scope · Entry · roots.app",true)
-    path_test_click(t,a,path_test_overview,"roots.benchmark",true)
+    path_test_click(t,a,scope_test_draw,"Scope · Entry · roots.app",true)
+    path_test_click(t,a,scope_test_dialog,"roots.benchmark",true)
+    testing.expect_value(t,a.popup,Popup.None)
     testing.expect(t,!v.path_choice.valid && v.map_pick.kind==.None && v.item== -1)
     path_test_click(t,a,path_test_overview,"Warnings (1)",true)
     report:=build_memory_report(a,.Filtered)
     testing.expect_value(t,len(report.rows),1)
     testing.expect(t,strings.contains(report.analysis_scope,"benchmark"))
-    path_test_click(t,a,path_test_overview,"Scope · Entry")
-    path_test_click(t,a,path_test_overview,"Package",true)
-    path_test_click(t,a,path_test_overview,"shared · shared",true)
+    path_test_click(t,a,scope_test_draw,"Scope · Entry")
+    path_test_click(t,a,scope_test_dialog,"Package",true)
+    path_test_click(t,a,scope_test_dialog,"shared · shared",true)
     testing.expect_value(t,v.map_model.total,4)
-    path_test_click(t,a,path_test_overview,"Scope · Package")
-    path_test_click(t,a,path_test_overview,"Call subtree",true)
-    path_test_click(t,a,path_test_overview,"Search by procedure, package, call or file",true)
+    path_test_click(t,a,scope_test_draw,"Scope · Package")
+    path_test_click(t,a,scope_test_dialog,"Call subtree",true)
+    path_test_click(t,a,scope_test_dialog,"Search by procedure, package, call or file",true)
     ui.input_text(&a.ui,"consume(document)")
-    ui.begin(&a.ui); path_test_overview(a); ui.end(&a.ui)
-    path_test_click(t,a,path_test_overview,"shared.consume(document)",true)
+    ui.begin(&a.ui); scope_test_dialog(a); ui.end(&a.ui)
+    path_test_click(t,a,scope_test_dialog,"shared.consume(document)",true)
     testing.expect_value(t,v.map_model.total,1)
-    path_test_click(t,a,path_test_overview,"Scope · Subtree")
-    path_test_click(t,a,path_test_overview,"Whole project",true)
+    path_test_click(t,a,scope_test_draw,"Scope · Subtree")
+    path_test_click(t,a,scope_test_dialog,"Whole project",true)
+    testing.expect_value(t,a.popup,Popup.None)
     testing.expect_value(t,v.map_model.total,7)
     path_test_click(t,a,path_test_overview,"Uncertain reach (1)",true)
     ui.begin(&a.ui); path_test_overview(a); ui.end(&a.ui)

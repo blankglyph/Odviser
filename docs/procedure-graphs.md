@@ -70,7 +70,7 @@ The [parcel depot fixture](../tests/fixtures/memory_handoff) demonstrates these 
 
 ### Choose a memory scope
 
-Open **Scope** on **Map** or **Overview**. Both views share the selection. Search by name or source location, then choose a result.
+Click **Scope** on **Map** or **Overview** to open the **Memory scope** dialog. Search by name or source location. Choosing a result closes the dialog and applies the scope to both views.
 
 - **Whole project** restores all indexed results.
 - **Entry procedure** includes the selected procedure and the calls reachable from it.

@@ -976,6 +976,7 @@ popup_title :: proc(popup:Popup) -> string {
     case .MainMenu: return "Application menu"
     case .KeyboardHelp: return "Keyboard shortcuts"
     case .PathTarget: return "Find call path"
+    case .MemoryScope: return "Memory scope"
     case .ExplorerMenu: return "Explorer actions"
     case .EditorTabMenu: return "Editor tab actions"
     case .NodeMenu: return "Node actions"
@@ -990,7 +991,10 @@ popup_rect :: proc(w,h:f32) -> ui.Rect {
 }
 close_popup :: proc(a:^Editor) {
     if a.popup==.MainMenu { ui.get_container(&a.ui,"Recent locations").open=false }
-    if a.popup==.ExplorerMenu || a.popup==.EditorTabMenu || a.popup==.NodeMenu || a.popup==.MemoryFilterChoice || a.popup==.MainMenu { ui.get_container(&a.ui,popup_title(a.popup)).open=false }
+    #partial switch a.popup {
+    case .ExplorerMenu,.EditorTabMenu,.NodeMenu,.MemoryFilterChoice,.MainMenu,.MemoryScope:
+        ui.get_container(&a.ui,popup_title(a.popup)).open=false
+    }
     focus:=ui.Id(0)
     if a.popup==.MemoryFilterChoice && a.cleanup_review.filter_menu.seen==a.ui.frame {
         focus=a.cleanup_review.filter_menu.anchor_id
@@ -1019,11 +1023,13 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
     ui.pop_clip_rect(ctx)
     // The title bar stays outside the scrolling body, keeping its X visible.
     cnt:=ui.get_container(ctx,title); cnt.rect=rect; cnt.open=true
-    if !ui.begin_window(ctx,title,rect,{.NO_RESIZE}) { return }; defer ui.end_window(ctx)
+    options:=ui.Options{.NO_RESIZE,.NO_SCROLL} if a.popup==.MemoryScope else ui.Options{.NO_RESIZE}
+    if !ui.begin_window(ctx,title,rect,options) { return }; defer ui.end_window(ctx)
     if !cnt.open { close_popup(a); return }
     #partial switch a.popup {
     case .KeyboardHelp: keyboard_help_ui(ctx)
     case .PathTarget: call_path_target_picker(a)
+    case .MemoryScope: memory_scope_picker_ui(a)
     case .Add:
         field(ctx,"Search nodes and procedures",&a.query); g:=current_graph(a); if g==nil || g.read_only { row(ctx,80); ui.text(ctx,"Open an authored procedure to add nodes."); return }
         families:=[4]string{"Integer Math","Float Math","Boolean Logic","String Operators"}

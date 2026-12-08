@@ -7,7 +7,7 @@ import e "../engine"
 import ui "../ui"
 
 Memory_Scope_View :: struct {
-    ready,choosing,show_uncertain:bool,
+    ready,show_uncertain:bool,
     mode:e.Memory_Scope_Kind,
     search:Text_Buffer,
     graph:e.Memory_Scope_Graph,
@@ -55,7 +55,8 @@ memory_section_counts :: proc(v:^Cleanup_Review_View) {
 memory_scope_apply :: proc(a:^Editor,choice:e.Memory_Scope) {
     memory_scope_prepare(a)
     v:=&a.cleanup_review; s:=&v.scope
-    s.choosing=false; s.show_uncertain=false
+    s.show_uncertain=false
+    if a.popup==.MemoryScope { close_popup(a) }
     if s.projection.reach.scope==choice { return }
     // Restore the unfiltered data before releasing the previous projection.
     // Stable source IDs remain valid. Visible outcome ordinals can change.
@@ -160,7 +161,7 @@ memory_scope_toolbar :: proc(a:^Editor,overview_actions:bool) {
         label:=fit_text(labels[action],f32(max(0,cell.w-2*ctx.style.padding)),ui_font_size(ctx.style.font))
         active:=false
         switch action {
-        case .Scope: active=s.choosing
+        case .Scope: active=a.popup==.MemoryScope
         case .Uncertain: active=s.show_uncertain
         case .Runtime: active=runtime
         case .Review: active=review
@@ -172,14 +173,14 @@ memory_scope_toolbar :: proc(a:^Editor,overview_actions:bool) {
         if !clicked { continue }
         switch action {
         case .Scope:
-            s.choosing=!s.choosing; s.show_uncertain=false; s.search={}
+            a.popup=.MemoryScope; s.show_uncertain=false; s.search={}
             s.mode=r.scope.kind if r.scope.kind!=.Project else .Entry
         case .Uncertain:
-            s.show_uncertain=!s.show_uncertain; s.choosing=false
+            s.show_uncertain=!s.show_uncertain
         case .Runtime:
-            v.tracking.panel=!runtime; v.reviews.panel=false; s.choosing=false; s.show_uncertain=false
+            v.tracking.panel=!runtime; v.reviews.panel=false; s.show_uncertain=false
         case .Review:
-            v.reviews.panel=!review; v.tracking.panel=false; s.choosing=false; s.show_uncertain=false
+            v.reviews.panel=!review; v.tracking.panel=false; s.show_uncertain=false
         }
     }
 }
@@ -202,12 +203,16 @@ memory_scope_controls :: proc(a:^Editor,actions:=false)->bool {
         }
         return true
     }
-    if !s.choosing {
-        if s.projection.incomplete { row(ctx,22); ui.text(ctx,"Partial scope · the value search reached its limit.") }
-        return false
-    }
+    if s.projection.incomplete { row(ctx,22); ui.text(ctx,"Partial scope · the value search reached its limit.") }
+    return false
+}
+
+memory_scope_picker_ui :: proc(a:^Editor) {
+    ctx:=&a.ui; v:=&a.cleanup_review; s:=&v.scope
+    if !v.ready || !s.ready || v.catalog!=a.catalog { close_popup(a); return }
+    r:=&s.projection.reach
     columns(ctx,2 if ui.get_layout(ctx).body.w<460 else 4,27)
-    if button(ctx,"Whole project") { memory_scope_apply(a,{}); return true }
+    if button(ctx,"Whole project") { memory_scope_apply(a,{}); return }
     kinds:=[3]string{"Entry procedure","Package","Call subtree"}
     for kind,i in ([3]e.Memory_Scope_Kind{.Entry,.Package,.Subtree}) {
         if ui.tab_button(ctx,kinds[i],s.mode==kind) { s.mode=kind; s.search={} }
@@ -234,14 +239,14 @@ memory_scope_controls :: proc(a:^Editor,actions:=false)->bool {
                 }
                 site:=v.index.call_sites[call]
                 title:=memory_first_line(site.text)
-                detail:=fmt.tprintf("%s:%d",memory_site_place(a,site),site.source.column)
+                detail:=fmt.tprintf("%s:%d",memory_site_place(a,site,mark_outside_scope=false),site.source.column)
                 if query!="" {
                     if !e.fuzzy_match(query,fmt.tprintf("%s %s",title,detail)) { continue }
                     hits+=1; row(ctx,40); rect=ui.layout_next(ctx)
                     if ui.intersection(ui.clip(ctx),rect).h<=0 { continue }
                 }
                 if memory_overview_row_at(ctx,rect,title,detail,call,r.scope.kind==.Subtree && r.scope.call==call) {
-                    memory_scope_apply(a,{kind=.Subtree,call=call}); return true
+                    memory_scope_apply(a,{kind=.Subtree,call=call}); return
                 }
             }
             continue
@@ -257,8 +262,7 @@ memory_scope_controls :: proc(a:^Editor,actions:=false)->bool {
         }
         if query!="" && !e.fuzzy_match(query,fmt.tprintf("%s %s",title,detail)) { continue }
         hits+=1
-        if memory_overview_row(a,title,detail,entry,r.scope==choice) { memory_scope_apply(a,choice); return true }
+        if memory_overview_row(a,title,detail,entry,r.scope==choice) { memory_scope_apply(a,choice); return }
     }
     if hits==0 { row(ctx); ui.text(ctx,"No matching scope.") }
-    return true
 }

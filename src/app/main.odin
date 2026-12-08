@@ -17,7 +17,7 @@ import gfx "../desktop"
 import ui "../ui"
 
 Text_Buffer :: struct { bytes:[2048]u8, length:int }
-Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu }
+Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu, MemoryScope }
 Node_Input_Edit :: struct { graph,node,socket:e.Id, text:Text_Buffer, checkpointed:bool, error:string }
 Node_Name_Edit :: struct { graph,node:e.Id, checkpointed:bool }
 Connection :: struct { a,ao,b,bi:e.Id }
