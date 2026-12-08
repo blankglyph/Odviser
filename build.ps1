@@ -73,7 +73,12 @@ try {
             & odin test "src/$testPackage" "-out:build/$testPackage-tests.exe"
             if ($LASTEXITCODE -ne 0) { throw "$testPackage tests failed" }
         }
-        Write-Host 'All test suites passed.'
+        Write-Host 'Checking static foreign contracts and running Memory semantic tests...'
+        & odin check tests/fixtures/memory_semantic_foreign -no-entry-point
+        if ($LASTEXITCODE -ne 0) { throw 'Foreign fixture check failed' }
+        & odin test tools/memory_semantics '-out:build/memory-semantics.exe'
+        if ($LASTEXITCODE -ne 0) { throw 'Memory semantic tests failed' }
+        Write-Host 'All test suites passed. Review any XFAIL lines for known Memory discrepancies.'
     }
     if ($Package) {
         Write-Host 'Assembling the Windows x64 ZIP...'

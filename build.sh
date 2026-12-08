@@ -79,7 +79,10 @@ if [ "$task_test" = true ]; then
     odin test src/ui -out:build/ui-tests
     printf '%s\n' 'Running desktop tests...'
     odin test src/desktop -out:build/desktop-tests
-    printf '%s\n' 'All test suites passed.'
+    printf '%s\n' 'Checking static foreign contracts and running Memory semantic tests...'
+    odin check tests/fixtures/memory_semantic_foreign -no-entry-point
+    odin test tools/memory_semantics -out:build/memory-semantics
+    printf '%s\n' 'All test suites passed. Review any XFAIL lines for known Memory discrepancies.'
 fi
 if [ "$task_package" = true ]; then
     printf '%s\n' 'Assembling the Linux x64 archive...'

@@ -1,6 +1,6 @@
 # Memory overview verification
 
-Run the Windows build and the acceptance, app, UI, and desktop tests with `./build.ps1 -Test`. On Linux or macOS, use `sh build.sh test`. The [memory baseline](memory-baseline.md) adds source-reviewed comparisons against the bundled fixture.
+Run the Windows build and the acceptance, app, UI, desktop and semantic tests with `./build.ps1 -Test`. On Linux or macOS, use `sh build.sh test`. The [independent semantic suite](memory-semantic-tests.md) explains the runtime controls, strict mode and known discrepancies printed as XFAIL. The [memory baseline](memory-baseline.md) adds source-reviewed comparisons against the bundled fixture.
 
 | Area | Repository coverage |
 | --- | --- |
