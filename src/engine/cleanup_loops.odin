@@ -393,7 +393,7 @@ loop_drop_sites :: proc(idx:^Cleanup_Index) -> map[int]int {
         safe:=!escaped[before] && !escaped[rep.before]
         for value in ([2]int{before,rep.before}) {
             edges:=cleanup_edges(idx.forward,value)
-            for arc in edges { edge:=cleanup_expand(arc); if edge.to not_in idx.loop_headers && edge.to not_in idx.loop_choices { safe=false; break } }
+            for arc in edges { edge:=cleanup_expand(arc); if edge.to not_in idx.loop_headers && (edge.to not_in idx.loop_choices || edge.to in idx.selections) { safe=false; break } }
             uses:=released[value]
             for release in uses {
                 if release.entry==rep.site.entry && cleanup_compatible(idx,rep.site.path,release.path) { safe=false; break }
@@ -404,7 +404,7 @@ loop_drop_sites :: proc(idx:^Cleanup_Index) -> map[int]int {
         if phi && it.summary && header[1]==rep.after {
             escape:=escaped[rep.after]
             edges:=cleanup_edges(idx.forward,rep.after)
-            for arc in edges { edge:=cleanup_expand(arc); if edge.to not_in idx.loop_choices && edge.to not_in idx.loop_headers { escape=true } }
+            for arc in edges { edge:=cleanup_expand(arc); if edge.to not_in idx.loop_headers && (edge.to not_in idx.loop_choices || edge.to in idx.selections) { escape=true } }
             // A release of the freshly assigned value inside the loop balances
             // each visit. A post-loop release only balances the last visit.
             releases:=released[rep.after]

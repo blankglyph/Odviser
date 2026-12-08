@@ -315,8 +315,20 @@ memory_project_scope :: proc(idx:^Cleanup_Index,full:^Memory_Overview,lookup:^Me
         } else if !memory_scope_related(&p,idx,w.site) { continue }
         append(&o.warnings,item)
     }
+    memory_count_partial_rows(idx,o,&p)
     memory_scope_types(&p,idx)
     return
+}
+
+// Count once per projection. The UI checks these totals every frame.
+memory_count_partial_rows :: proc(idx:^Cleanup_Index,o:^Memory_Overview,p:^Memory_Projection=nil) {
+    o.ownership_limited=0; o.borrow_limited=0
+    for row in idx.ownership {
+        if row.limited && (p==nil || memory_scope_related(p,idx,row.site)) { o.ownership_limited+=1 }
+    }
+    for row,i in o.borrows {
+        if row.limited && (p==nil || p.visible_borrows[i]) { o.borrow_limited+=1 }
+    }
 }
 
 memory_scope_types :: proc(p:^Memory_Projection,idx:^Cleanup_Index) {

@@ -264,8 +264,8 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
         ownership_work_budget=e.OWNERSHIP_WORK_LIMIT,borrow_work_budget=e.BORROW_WORK_LIMIT,points_budget=e.CLEANUP_POINTS_LIMIT,flow_budget=e.CLEANUP_FLOW_LIMIT,
         async_context_limit=e.MEMORY_ASYNC_CONTEXTS,async_call_depth=e.MEMORY_ASYNC_DEPTH,async_member_limit=e.MEMORY_ASYNC_MEMBERS,
         borrow_path_limit=e.BORROW_PATH_LIMIT,value_layers=e.CLEANUP_VALUE_LAYERS}
-    for claim in idx.ownership { if claim.limited && e.memory_scope_related(&v.scope.projection,idx,claim.site) { b.limits.ownership_observations+=1 } }
-    for borrow,i in o.borrows { if borrow.limited && (v.scope.projection.reach.scope.kind==.Project || v.scope.projection.visible_borrows[i]) { b.limits.borrow_queries+=1 } }
+    b.limits.ownership_observations=o.ownership_limited
+    b.limits.borrow_queries=o.borrow_limited
     b.review_error=v.reviews.load_error
     for section in Overview_Section {
         if scope!=.Overview && section!=v.overview_section { continue }

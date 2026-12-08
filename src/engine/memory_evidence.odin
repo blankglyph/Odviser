@@ -2,6 +2,7 @@ package engine
 
 import "base:runtime"
 import "core:mem"
+import "core:slice"
 import "core:sync"
 import "core:thread"
 import ast "core:odin/ast"
@@ -53,7 +54,7 @@ Memory_Evidence :: struct {
     release_reasons:bit_set[Memory_Release_Reason],
     branch,release_condition:Memory_Branch_Witness,
 }
-Memory_Release_Reason :: enum { Conditional, Allocator, Allocation_Order, Object_Identity, Tracker_Record, Resize_Route }
+Memory_Release_Reason :: enum { Conditional, Allocator, Allocation_Order, Object_Identity, Tracker_Record, Resize_Route, Address }
 Memory_Branch_Witness :: struct { site:Cleanup_Site, taken:bool } // source is empty without a supported fork
 memory_outcome_selection :: proc(s:Memory_Evidence_Selection)->bool { return s.kind==.Outcome || s.kind==.Other_Branch }
 Memory_Evidence_Observation :: struct { kind:enum { Read, Store, Release, Allocation, Binding, Removal }, index:int }
@@ -113,6 +114,7 @@ memory_evidence_index :: proc(idx:^Cleanup_Index,o:^Memory_Overview) -> Memory_E
     for record in idx.indirect { e.modes[record.call]=record.mode }
     for call,entries in idx.call_targets { for entry in entries { e.targets[{call,entry}]=true } }
     for value,entry in idx.results { list:=e.results[entry]; append(&list,value); e.results[entry]=list }
+    for _,&values in e.results { slice.sort(values[:]) }
     for p,exit in idx.exits {
         condition,ok:=idx.type_memory.conditions[p]
         if exit!= -1 || !ok { continue }
@@ -509,8 +511,15 @@ evidence_outcome :: proc(q:^Evidence_Search,x:Memory_Outcome,receiver_frame:int,
                 if !receiver || x.fate!=.Unreleased && x.fate!=.Temp && x.fate!=.Arena && !other_branch { continue }
                 site=idx.evidence[ob.index-1].site; kind=.Assignment
             case .Release:
-                if layer!=1 || x.fate!=.Released && x.fate!=.Possibly_Released || x.allocator<0 { continue }
+                if layer!=1 || x.allocator<0 { continue }
                 r:=idx.releases[ob.index]; if r.through!=0 { continue } // seek the actual operation inside the callee
+                if r.displacement==.Interior && x.fate==.Unreleased {
+                    // The call executed, even though its address cannot retire
+                    // the base. Keep that source available on the drop path.
+                    site=r.site; kind=.Release_Attempt; stop=.No_Release_Observed
+                    break
+                }
+                if x.fate!=.Released && x.fate!=.Possibly_Released { continue }
                 effect,known:=q.e.overview.allocators[x.allocator].effects[ob.index]
                 if !known || effect==.Mismatch || effect==.Rejected { continue }
                 if effect==.Possible && x.fate==.Released { continue }
@@ -541,7 +550,7 @@ evidence_outcome :: proc(q:^Evidence_Search,x:Memory_Outcome,receiver_frame:int,
                 if stored.step.site.source.file=="" { stored=hit }
                 continue // a later release can retire the stored value
             }
-            if kind!=.Use && kind!=.Assignment && kind!=.Container_Remove { return hit }
+            if kind!=.Use && kind!=.Assignment && kind!=.Container_Remove && stop!=.No_Release_Observed { return hit }
             if site.order>last_order { last=hit; last_order=site.order }
         }
         if x.boundary==0 && (other_branch || x.fate==.Handed_Off) && value in idx.results && n.edge.kind==.Return {
@@ -626,6 +635,7 @@ evidence_reset :: proc(q:^Evidence_Search,at,frame:int,a:Cleanup_Allocation) -> 
 evidence_release_reasons :: proc(q:^Evidence_Search,hit:Evidence_Hit,origin:Cleanup_Predicate) -> (branch:Memory_Branch_Witness,opposite:Cleanup_Predicate) {
     if hit.release==0 { return }
     idx:=q.e.index; r:=q.result
+    if idx.releases[hit.release-1].displacement==.Unknown { r.release_reasons+={.Address} }
     if hit.step.kind==.Release_Attempt { evidence_allocator_reason(q,hit.release-1) }
     witness:=evidence_site_guard(q,q.nodes[hit.node].guard,hit.step.site,q.nodes[hit.node].frame)
     release_test:=evidence_guard(q,hit.step.site.guard,q.nodes[hit.node].frame)
@@ -634,6 +644,19 @@ evidence_release_reasons :: proc(q:^Evidence_Search,hit:Evidence_Hit,origin:Clea
     for at:=hit.node;at>=0 && evidence_charge(q);at=q.nodes[at].parent {
         n:=q.nodes[at]
         if idx.uncertain_receiver[cleanup_fact_value(n.fact)] { r.release_reasons+={.Object_Identity} }
+        // A ternary is an edge predicate, outside the statement path tree.
+        // The edge guard is the selected arm, including negated conditions.
+        if n.edge.kind==.Condition && n.parent>=0 && evidence_has_site(n.edge) && idx.selections[cleanup_fact_value(n.fact)]==.Expression {
+            if choice,ok:=idx.loop_choices[cleanup_fact_value(n.fact)]; ok && choice.value[0]!=choice.value[1] {
+                arm:=evidence_link_site(n.edge)
+                test:=evidence_guard(q,arm.guard,n.frame)
+                other:=cleanup_and(&q.conditions,origin,-test)
+                if abs(test)>1 && other!=GUARD_FALSE && other!=GUARD_UNKNOWN && cleanup_and(&q.conditions,witness,-test)==GUARD_FALSE {
+                    branch={arm,choice.value[0]==cleanup_fact_value(q.nodes[n.parent].fact)}
+                    opposite=other
+                }
+            }
+        }
         first_order:=max(int)
         for p:=site.path;p>0 && evidence_charge(q);p=idx.paths[p].parent {
             arm:=idx.paths[p]

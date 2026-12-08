@@ -208,8 +208,8 @@ cleanup_library_expression :: proc(b:^Cleanup_Builder,e:^Catalog_Entry,api:strin
             }
             return {}
         }
-        if qualified!="new" && qualified!="make" && qualified!="new_clone" { return {} }
-        if qualified!="make" {
+        if !cleanup_make_builtin(qualified) {
+            if qualified!="new" && qualified!="new_clone" { return {} }
             arg:=cleanup_argument_index(n.args,"allocator",1)
             if arg<0 { return {.Fresh,-1,false,nil} }
             return cleanup_library_allocator(b,e,memory_argument(n.args[arg]),bindings)

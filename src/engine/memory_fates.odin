@@ -29,13 +29,17 @@ cleanup_released_results :: proc(b:^Cleanup_Builder) {
         entry:=targets[0]; result:=b.procs[entry].result
         origins:=make(map[int]Cleanup_Predicate,b.scratch)
         work:=make([dynamic]Container_Source,b.scratch); append(&work,{result,GUARD_TRUE})
-        complete:=true; has_formal,has_fresh:=false,false
+        complete:=true; has_formal,has_fresh,shifted:=false,false,false
         for head:=0; head<len(work); head+=1 {
             node:=work[head]
             from,formal:=idx.release_params[node.value]
             a,fresh:=created[node.value]
             if formal && from[0]==entry || fresh && a.site.entry==entry {
                 has_formal=has_formal || formal; has_fresh=has_fresh || fresh
+                if offset:=b.call_offsets[{call,node.value}]; formal && offset!=.Base {
+                    node.guard=cleanup_address_guard(idx,offset,node.guard)
+                    shifted=true
+                }
                 previous,known:=origins[node.value]
                 origins[node.value]=cleanup_or(&idx.conditions,previous,node.guard) if known else node.guard
                 continue
@@ -47,11 +51,21 @@ cleanup_released_results :: proc(b:^Cleanup_Builder) {
                 if edge.call!=0 || edge.kind!=.Flow { complete=false; break }
                 guard:=node.guard
                 if edge.evidence!=0 { guard=cleanup_and(&idx.conditions,guard,idx.evidence[edge.evidence-1].site.guard) }
+                if offset:=b.return_offsets[edge.evidence]; offset!=.Base {
+                    guard=cleanup_address_guard(idx,offset,guard)
+                    shifted=true
+                }
                 if guard!=GUARD_FALSE { append(&work,{edge.to,guard}) }
             }
             if !complete { break }
         }
-        if !complete || !has_formal || !has_fresh { continue }
+        // A guarded formal can also be the only non-nil return. A false
+        // substitution must leave an explicit empty set of release origins.
+        if !complete || !has_formal && !shifted { continue }
+        if !shifted && !has_fresh && len(origins)==1 {
+            for _,guard in origins { if guard==GUARD_TRUE { complete=false } }
+            if !complete { continue }
+        }
         covered:=GUARD_FALSE
         for value,guard in origins {
             if _,formal:=idx.release_params[value]; formal && operands[{call,value}]==0 { complete=false; break }
@@ -72,6 +86,11 @@ cleanup_released_results :: proc(b:^Cleanup_Builder) {
             } else { append(&sources,{operands[{call,value}],selected,GUARD_TRUE}) }
         }
         idx.return_sources[call]=sources[:]
+    }
+    for &release in idx.releases {
+        if sources,known:=idx.return_sources[release.evidence]; known && len(sources)==0 {
+            release.guard=GUARD_FALSE
+        }
     }
 }
 memory_frames :: proc(graph:^Cleanup_Origins,key:int) -> []int {
@@ -135,6 +154,10 @@ memory_release_origins :: proc(s:^Cleanup_Search,effects:[]Memory_Release_Effect
             if choice,ok:=idx.loop_choices[item.value]; ok {
                 if len(work)>CLEANUP_FLOW_LIMIT { s.limited=true; split_limited=true; break }
                 for value,j in choice.value {
+                    // Only layer-one values can be release seeds. A branch
+                    // outside the forward allocation closure cannot cover
+                    // an allocation. Avoid spending condition nodes on it.
+                    if value==0 || roles[value] & (1<<1)==0 { continue }
                     append(&work,Work{value,cleanup_and(&idx.conditions,item.guard,choice.guard[j])})
                 }
                 continue

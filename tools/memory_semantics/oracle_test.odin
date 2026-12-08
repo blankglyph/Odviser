@@ -65,13 +65,6 @@ Case :: struct {
 Discrepancy :: struct { issue, fates, warnings: string }
 known_discrepancy :: proc(owner: string) -> Discrepancy {
     switch owner {
-    case "conditional": return {"A1", "Released", ""}
-    case "choose": return {"A1", "Released Released", ""}
-    case "interior": return {"A2", "Released", ""}
-    case "literal": return {"A3", "Unreleased Unreleased", "Unreleased Unreleased"}
-    case "repeat_index": return {"A3", "Unreleased Unreleased", "Unreleased Unreleased"}
-    case "nonzero": return {"A4", "", ""}
-    case "nonzero_clean": return {"A4", "", ""}
     case "empty_slice": return {"A5", "Unreleased", "Unreleased"}
     case "empty_array": return {"A5", "Unreleased", "Unreleased"}
     case "empty_object": return {"A5", "Unreleased", "Unreleased"}

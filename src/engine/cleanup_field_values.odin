@@ -174,7 +174,16 @@ cleanup_record_lvalue :: proc(expr:^ast.Expr) -> bool {
 // Bound per-index materialization. Larger arrays and dynamic indexes retain
 // the container extraction model. A pointer element is a reference, not an
 // embedded record born with the array.
+cleanup_pointer_array :: proc(v:Cleanup_Value)->bool {
+    return v.fixed_length.known && (strings.has_prefix(v.element_type,"^") || v.element_type=="rawptr" || strings.has_prefix(v.element_type,"[^]"))
+}
+
 cleanup_fixed_array :: proc(r:^Cleanup_Reader,v:^Cleanup_Value) {
+    if cleanup_pointer_array(v^) {
+        // Value copies share the immutable snapshot until either copy writes a cell.
+        container_new(r,v^,v.fixed_length,v.fixed_length)
+        return
+    }
     if !v.fixed_length.known || v.fixed_length.value<=0 || v.fixed_length.value>32 ||
        v.type_scope==nil || strings.has_prefix(v.element_type,"^") { return }
     record:=cleanup_type_key(r.b,v.type_scope,v.element_type)
@@ -360,7 +369,6 @@ Cleanup_Field_Summary :: struct { input,output,receiver:int, written:bool, acces
 cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Field_Storage,points:map[int][dynamic]int) {
     idx:=b.index
     idx.receiver_edges=make(map[[2]int]Cleanup_Receiver_Edge)
-    idx.field_origin=make(map[int]int)
     targets:=idx.call_targets
     open_calls:=make(map[int]bool,b.scratch)
     for call in idx.indirect { if call.possible_external { open_calls[call.call]=true } }

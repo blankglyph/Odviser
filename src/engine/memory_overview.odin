@@ -93,6 +93,7 @@ Memory_Overview :: struct {
     limited:bool,
     summarized_loops:int,
     async_limited:int, // distinct launch records with partial lifetime evidence
+    borrow_limited,ownership_limited:int,
     order_limited:int, // allocation searches truncated while ordering synchronous effects
 }
 
@@ -1030,6 +1031,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for key,loop in idx.loops { if loop.summarized || idx.widened_loops[key] { sources[key.source]=true } }
     o.summarized_loops=len(sources)
     o.limited=o.limited || idx.conditions.limited
+    memory_count_partial_rows(idx,&o)
     bench_end(.summaries,phase_clock)
     return o
 }

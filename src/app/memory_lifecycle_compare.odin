@@ -23,6 +23,7 @@ memory_release_detail :: proc(a:^Editor,path:e.Memory_Evidence) -> string {
             append(&parts,fmt.tprintf("Conditional cleanup · %s.",condition) if condition!="" else "Only some supported paths reach this cleanup.")
         }
     }
+    if .Address in reasons { append(&parts,"The view may start inside the allocation. Only a base address can establish release.") }
     if .Tracker_Record in reasons { append(&parts,"Allocator-dependent cleanup · the tracker may have lost the allocation record before this free.") }
     else if .Resize_Route in reasons { append(&parts,"Allocator-dependent cleanup · the analyzer could not establish that this handle frees the storage returned by resize.") }
     else if .Allocation_Order in reasons { append(&parts,"Allocator-dependent cleanup · the effect of an individual free depends on allocation order.") }

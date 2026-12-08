@@ -580,7 +580,13 @@ handoff_build :: proc(b:^Cleanup_Builder) {
         targets:=idx.call_targets[record.call]
         if record.mode==.Thread && len(targets)==1 { workers[targets[0]]=idx.call_sites[record.call] }
     }
-    for id,site in idx.call_sites {
+    // A source may execute in several modeled iterations. Keep the first
+    // invocation in construction order, independent of the map seed.
+    calls:=make([dynamic]int,0,len(idx.call_sites))
+    for id in idx.call_sites { append(&calls,id) }
+    slice.sort(calls[:])
+    for id in calls {
+        site:=idx.call_sites[id]
         if async[id] { continue }
         targets:=idx.call_targets[id]
         if len(targets)!=1 { continue }

@@ -487,9 +487,14 @@ memory_container_count :: proc(v:^Cleanup_Review_View)->int {
     return v.scope.projection.summarized_containers
 }
 
+memory_has_limits :: proc(v:^Cleanup_Review_View)->bool {
+    o:=&v.overview
+    return o.limited || o.summarized_loops>0 || memory_container_count(v)>0 || o.async_limited>0 || o.order_limited>0 || o.borrow_limited>0 || o.ownership_limited>0
+}
+
 memory_list_limits :: proc(a:^Editor) {
     v:=&a.cleanup_review; o:=&v.overview
-    if !o.limited && o.summarized_loops==0 && memory_container_count(v)==0 && o.async_limited==0 && o.order_limited==0 { return }
+    if !memory_has_limits(v) { return }
     row(&a.ui)
     if button(&a.ui,"Partial analysis · hide limits" if v.show_limits else "Partial analysis · show limits") { v.show_limits=!v.show_limits; a.persistence.workspace_dirty=true }
     if !v.show_limits { return }
@@ -497,6 +502,9 @@ memory_list_limits :: proc(a:^Editor) {
     if n:=memory_container_count(v); n>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Approximate container membership in %d procedures.",n)) }
     if o.async_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial lifetime evidence for %d asynchronous handoffs.",o.async_limited)) }
     if o.order_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial call ordering for %d allocation instances.",o.order_limited)) }
+    if o.borrow_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial borrow evidence for %d queries.",o.borrow_limited)) }
+    if o.ownership_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial ownership evidence for %d observations.",o.ownership_limited)) }
+    if v.index.conditions.limited { row(&a.ui); ui.text(&a.ui,"Condition analysis reached its limit. Some paths remain uncertain.") }
     if o.limited { row(&a.ui); ui.text(&a.ui,"The memory analysis reached its search limit.") }
 }
 

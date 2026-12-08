@@ -65,6 +65,7 @@ borrow_array_address :: proc(r:^Cleanup_Reader,expr:^ast.Expr,base:Cleanup_Value
 borrow_offset :: proc(r:^Cleanup_Reader,n:^ast.Node,base:Cleanup_Value,offset:Loop_Integer)->Cleanup_Value {
     out:=borrow_view(r,n,base)
     if offset.known && offset.value==0 { return out }
+    out.displacement=cleanup_displace(base.displacement,offset)
     out.extent=borrow_remaining(base.extent,offset)
     if !out.extent.known || out.extent.value==0 { r.b.index.backing_borrows[out.backing_borrow-1].uncertain_offset=true }
     out.alias_slot=0; out.alias_field=nil; out.alias_targets=nil; out.container_address=borrow_array_address(r,nil,base,offset); out.element_address=nil; out.ownership_address=nil
