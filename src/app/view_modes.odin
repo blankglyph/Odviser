@@ -12,9 +12,11 @@ procedure_root_view :: proc(a:^Editor) -> bool {
 
 visual_code_declaration_available :: proc(entry:^e.Catalog_Entry) -> bool { return entry!=nil && (entry.kind==.Procedure || entry.kind==.Type || entry.kind==.Import) }
 
-relationships_view_available :: proc(a:^Editor) -> bool {
-    return a.view_mode!=.Source || a.source_view_selection.kind!=.Container
+source_container_view :: proc(a:^Editor) -> bool {
+    return a.view_mode==.Source && (a.source_view_content.whole_file || a.source_view_selection.kind==.Container)
 }
+
+relationships_view_available :: proc(a:^Editor) -> bool { return !source_container_view(a) }
 
 visual_code_entry_identity :: proc(a:^Editor,key:string,source:e.Source_Location,kind:e.Catalog_Kind=.Procedure) -> ^e.Catalog_Entry {
     if a.catalog==nil || key=="" { return nil }
@@ -113,7 +115,7 @@ focus_visual_code_declaration :: proc(a:^Editor,entry:^e.Catalog_Entry) {
 // file containing procedures. Selecting ordinary nodes inside a procedure does
 // not change that procedure context.
 visual_code_view_available :: proc(a:^Editor) -> bool {
-    if a.visual_code_selection_unavailable { return false }
+    if a.visual_code_selection_unavailable || source_container_view(a) { return false }
     if a.view_mode!=.VisualCode {
         selection:=current_view_selection(a)
         if selection.kind==.Node {
@@ -222,8 +224,19 @@ apply_declaration_selection_mode :: proc(a:^Editor,entry:^e.Catalog_Entry,clear_
     return true
 }
 
+// A line, outline symbol or memory step is a position within a file.
+select_source_file_identity :: proc(a:^Editor,path:string) {
+    selection:=View_Selection{kind=.Container,container_kind=.File,path=path}
+    if a.source_view_selection!=selection { a.source_view_selection=own_view_selection(a,selection) }
+    a.explorer_selected_path=a.source_view_selection.path
+    a.explorer_selected_kind=.File
+    set_catalog_selected_entry(a,nil)
+    a.visual_code_selection_unavailable=true
+}
+
 select_catalog_container :: proc(a:^Editor,kind:Catalog_Tree_Kind,path:string,entry:^e.Catalog_Entry=nil) {
     a.catalog_click_key=""
+    entry:=entry if kind==.Directory else nil
     _=begin_catalog_selection(a,.Source,entry,true)
     selection:=View_Selection{kind=.Container,path=path,container_kind=kind}
     if entry!=nil { selection.entry_key=entry.key; selection.entry_source=entry.source }
@@ -275,8 +288,13 @@ switch_view_mode :: proc(a:^Editor,mode:View_Mode) {
         content:=view_selection_source(a,selection)
         remember_mode_view(a); store_view(a)
         set_source_view_content(a,content)
-        a.source_view_selection=selection
-        set_catalog_selected_entry(a,entry)
+        if content.whole_file {
+            select_source_file_identity(a,content.file)
+            selection=a.source_view_selection
+        } else {
+            a.source_view_selection=selection
+            set_catalog_selected_entry(a,entry)
+        }
         state:=&a.mode_views[int(View_Mode.Source)]
         if mode_view_matches_selection(a,state,selection,mode) && source_identity_matches(state.source_identity,content) {
             ui.get_container(&a.ui,"Source view").scroll=state.source_scroll

@@ -260,7 +260,6 @@ source_follow_definition :: proc(a:^Editor,d:Source_Definition) {
         a.status="The source has changed. Reindex to refresh definition links."; return
     }
     source_reveal_location(a,d.source)
-    a.source_outline.file_caption=true
     a.source_outline.selected=0
     for symbol,index in a.source_outline.symbols {
         if symbol.source.offset==d.source.offset && symbol.name==d.name { a.source_outline.selected=index+1; break }

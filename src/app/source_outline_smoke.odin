@@ -42,6 +42,8 @@ source_outline_smoke_target :: proc(a:^Editor,name:string) {
     if index<0 { return }
     line:=a.source_outline.symbols[index].source.line
     smoke_expect(a.source_view_target_line==line,"Outline highlights the original symbol line")
+    title,symbol:=editor_tab_caption(a)
+    smoke_expect(title==a.source_view_content.title && symbol==Catalog_Tree_Kind.File,"Outline jumps keep the file tab and icon")
     source_view_smoke_gutter(a,line)
     smoke_expect(a.source_view_content.whole_file && a.source_view_selection.kind==.Container && a.source_view_selection.container_kind==.File && a.entry_key=="","Outline clicks keep the whole file and its file selection")
 }

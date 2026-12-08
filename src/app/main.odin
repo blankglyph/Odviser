@@ -375,17 +375,11 @@ open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Ope
         a.status=err; return
     }
     location:=location; location.file=strings.clone(location.file)
-    if new_tab {
-        new_editor_tab(a)
-        a.source_view_selection=own_view_selection(a,View_Selection{kind=.Container,path=location.file,container_kind=.File})
-        a.explorer_selected_path=a.source_view_selection.path; a.explorer_selected_kind=.File
-    }
+    if new_tab { new_editor_tab(a) }
     source_buffer_release(&a.source_text_buffer); a.source_text_buffer=buffer
     a.source_text=string(data); a.source_location=location; a.source_scroll=max(0,location.line-1); a.source_tab=0
     if a.view_mode!=.Source { return }
-    if !new_tab && a.visual_code_selection_unavailable && selected_catalog_entry(a)==nil {
-        a.source_view_selection=own_view_selection(a,View_Selection{kind=.Container,path=location.file,container_kind=.File})
-    }
+    select_source_file_identity(a,location.file)
     set_source_view_content(a,source_content_for_location(location.file,a.source_text,location,true))
     a.source_view_start_line=max(0,location.line-1)
     if new_tab {

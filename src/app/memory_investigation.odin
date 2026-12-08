@@ -78,13 +78,7 @@ open_memory_source :: proc(a:^Editor,target:Source_Definition) -> bool {
     loc:=target.source
     content:=a.source_view_content
     if a.view_mode!=.Source || !content.whole_file || a.source_view_selection.kind!=.Container || !same_path(content.file,loc.file) {
-        select_catalog_container(a,.File,loc.file,target.entry)
-    } else if target.entry!=selected_catalog_entry(a) {
-        set_catalog_selected_entry(a,target.entry)
-        a.visual_code_selection_unavailable=!visual_code_declaration_available(target.entry)
-        selection:=View_Selection{kind=.Container,path=content.file,container_kind=.File}
-        if entry:=target.entry; entry!=nil { selection.entry_key=entry.key; selection.entry_source=entry.source }
-        a.source_view_selection=own_view_selection(a,selection)
+        select_catalog_container(a,.File,loc.file)
     }
     if !a.source_view_content.available { return false }
     indexed:=target.file

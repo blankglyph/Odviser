@@ -228,7 +228,8 @@ memory_lifecycle_band :: proc(a:^Editor,path:e.Memory_Evidence,panel_height:i32=
     }
     summary:=fmt.tprintf("%s · %s across %s",memory_endpoint_title(path),memory_count(last,"step","steps"),memory_count(procedures,"procedure","procedures"))
     if path.lifetime.state!=.None { summary=memory_lifetime_detail(a,path.lifetime) }
-    summary=fmt.tprintf("%s  ·  Click a step to inspect it. Double-click to open its procedure.",summary)
+    destination:="its source file" if a.memory_investigation_view==.Source else "Visual Code"
+    summary=fmt.tprintf("%s  ·  Click a step to inspect it. Double-click to open %s.",summary,destination)
     caption:=ui.layout_next(ctx)
     ui.draw_control_text(ctx,fit_text(summary,f32(caption.w-12),14),caption,.SECONDARY_TEXT)
     if chain>0 && button(ctx,"Fold call chain" if layout.hidden==0 else "Show call chain") {

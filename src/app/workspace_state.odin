@@ -5,6 +5,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import e "../engine"
 import ui "../ui"
@@ -141,7 +142,7 @@ capture_workspace_tab :: proc(a:^Editor,i:int,active_bookmark:^Nav_Location) -> 
         visual_code_unavailable=page.visual_code_selection_unavailable,
         source_file=page.source_view_content.file,source_whole_file=page.source_view_content.whole_file,
         source_location=page.source_location,source_target=page.source_view_target_line,outline_symbol=outline_symbol,
-        outline_symbol_kind=outline_kind,outline_file_caption=page.source_outline.file_caption,
+        outline_symbol_kind=outline_kind,outline_file_caption=page.source_view_content.whole_file,
         source_line=page.source_scroll,
         source_scroll=scroll,outline_scroll=outline,
     }
@@ -284,6 +285,12 @@ stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
             relationship_filters=saved.relationship_filters,definition_links_enabled=saved.definition_links,
             source_side_tab=saved.source_side,source_tab=saved.source_pane,
         }
+        // Older workspaces sometimes used the highlighted declaration for a file tab.
+        if saved.map_kind==.None && saved.mode==.Source && saved.source_whole_file && saved.source_file!="" {
+            saved.title=filepath.base(saved.source_file)
+            saved.selection={kind=.Container,container_kind=.File,path=saved.source_file}
+            saved.visual_code_unavailable=true
+        }
         tab.title=strings.clone(saved.title,heap)
         tab.source_scroll=saved.source_scroll; tab.outline_scroll=saved.outline_scroll
         tab.has_source_selection=saved.source_file!="" || saved.selection.path!="" || saved.selection.entry_key!=""
@@ -292,10 +299,6 @@ stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
         case .Overview: tab.map_kind=.Overview; tab.symbol=ui.Icon.BRAND
         case .Packages: tab.map_kind=.Packages; tab.symbol=Catalog_Tree_Kind.Directory
         case .MemoryOverview: tab.map_kind=.MemoryOverview; tab.symbol=ui.Icon.MEMORY
-        case:
-            if saved.mode==.Source && saved.source_whole_file {
-                if kind,ok:=saved.outline_symbol_kind.?; ok && !saved.outline_file_caption && saved.outline_symbol!="" { tab.symbol=kind }
-            }
         }
         append(&a.tabs.items,tab)
     }
@@ -354,6 +357,9 @@ workspace_tab_entry :: proc(a:^Editor,selection:View_Selection) -> ^e.Catalog_En
 restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
     pane:=a.source_tab
     selection:=saved.selection
+    if saved.mode==.Source && saved.source_whole_file {
+        selection={kind=.Container,container_kind=.File,path=saved.source_file}
+    }
     entry:=workspace_tab_entry(a,selection)
     if entry!=nil {
         // A restored Source tab outlives the worker that supplied this row.
@@ -415,7 +421,6 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
             if saved.outline_symbol!="" && a.source_view_target_line>0 {
                 a.source_outline.selected=source_outline_find(a.source_outline.symbols[:],saved.outline_symbol,a.source_view_target_line)+1
             }
-            a.source_outline.file_caption=saved.outline_file_caption
             a.source_view_reset_scroll=false
             a.source_outline.reset_scroll=false
         }
@@ -425,7 +430,7 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
             a.explorer_selected_kind=selection.container_kind
         }
     }
-    a.visual_code_selection_unavailable=saved.visual_code_unavailable || saved.mode!=.Source && !restored
+    a.visual_code_selection_unavailable=source_container_view(a) || saved.visual_code_unavailable || saved.mode!=.Source && !restored
     a.source_tab=pane
     a.source_scroll=saved.source_line
     a.navigation=saved.navigation

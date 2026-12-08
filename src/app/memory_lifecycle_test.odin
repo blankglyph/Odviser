@@ -67,9 +67,30 @@ memory_lifecycle_lays_out_procedures_and_opens_steps :: proc(t:^testing.T) {
     testing.expect_value(t,a.source_view_target_line,path.steps[5].site.source.line)
     testing.expect_value(t,a.source_view_reveal_offset,path.steps[5].site.source.offset+1)
     source_tab:=a.tabs.active
+    expect_file :: proc(t:^testing.T,a:^Editor) {
+        selection:=current_view_selection(a)
+        testing.expect(t,selection.kind==.Container && selection.container_kind==.File && selection.path==a.source_location.file)
+        testing.expect(t,selection.entry_key=="" && selected_catalog_entry(a)==nil)
+        testing.expect(t,!main_menu_enabled(a,.VisualCode) && !main_menu_enabled(a,.Relationships))
+        switch_view_mode(a,.VisualCode)
+        switch_view_mode(a,.Relationships)
+        testing.expect(t,a.view_mode==.Source && a.source_view_content.whole_file)
+    }
+    expect_file(t,a)
+    a.graph_workspace=a.canvas
+    for label in ([2]string{"Visual Code","Relationships"}) {
+        path_test_click(t,a,graph_header,label,true)
+        testing.expect(t,a.view_mode==.Source && a.source_location==path.steps[5].site.source)
+        for command in a.ui.commands {
+            if text,ok:=command.variant.(ui.Command_Text); ok && text.str==label {
+                testing.expect_value(t,text.color,a.ui.style.colors[.DISABLED_TEXT])
+            }
+        }
+    }
     for step in ([3]int{4,3,2}) {
         path_test_click(t,a,path_test_graph,"Previous step",true)
         testing.expect(t,a.tabs.active==source_tab && a.view_mode==.Source)
+        expect_file(t,a)
         testing.expect_value(t,a.source_location,path.steps[step].site.source)
     }
     for step in 3..=5 {

@@ -656,7 +656,8 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
     case 461,470:
         smoke_expect(a.source_view_target_line==4 && a.source_location.column>1,"A same-file parameter link has its own history position")
     case 465:
-        smoke_expect(a.source_view_target_line==2 && a.source_outline.selected>0 && a.source_outline.file_caption,
+        title,symbol:=editor_tab_caption(a)
+        smoke_expect(a.source_view_target_line==2 && a.source_outline.selected>0 && title==a.source_view_content.title && symbol==Catalog_Tree_Kind.File,
                      "Back restores the field highlight and its file workspace caption")
     case 474:
         smoke_expect(!a.show_inactive && !a.source_links.hovered && a.source_view_content.title=="browse_capture","A hidden Linux-only symbol stays inert in the open Windows-target source")

@@ -177,8 +177,7 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
 
     new_editor_tab(a)
     a.preferred_view_mode=.Source
-    // A full-file source jump can keep the procedure as its navigation context.
-    select_catalog_container(a,.File,file,main)
+    select_catalog_container(a,.File,file)
     source_follow_definition(a,source_entry_definition(main,a.catalog))
     a.definition_links_enabled=false
     a.source_side_tab=.Inspector
@@ -226,8 +225,8 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     b.index_job=nil
     if !testing.expect(t,len(b.tabs.items)==5 && b.tabs.active==4 && relation_view(b)) { return }
     file_tab:=b.tabs.items[2]
-    testing.expect(t,file_tab.workspace_tab!=nil && file_tab.workspace_tab.selection.entry_key==main.key,
-                   "The inactive file tab retains its owning declaration in the saved workspace")
+    testing.expect(t,file_tab.workspace_tab!=nil && file_tab.workspace_tab.selection.entry_key=="" &&
+                   same_path(file_tab.workspace_tab.selection.path,file),"The inactive tab retains only its file selection")
     symbol,is_file:=file_tab.symbol.(Catalog_Tree_Kind)
     testing.expect(t,is_file && symbol==.File,"A whole-file Source tab displays its file icon before activation")
     testing.expect(t,b.relation_focus==main.key && active_relationship_filters(b)=={} && !b.group_by_file && b.relation_depth==1)
@@ -260,7 +259,7 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     testing.expect(t,title=="main.odin" && active_is_file && active_icon==.File,
                    "Activating the Source tab keeps the same file icon")
     testing.expect(t,b.source_view_target_line==4 && !b.definition_links_enabled && b.source_side_tab==.Inspector)
-    testing.expect(t,b.source_outline.file_caption && b.source_outline.selected>0,
+    testing.expect(t,b.source_outline.selected>0 && selected_catalog_entry(b)==nil,
                    "The reopened definition jump keeps its outline selection and file caption")
     testing.expect(t,ui.get_container(&b.ui,"Source view").scroll=={120,22})
     switch_editor_tab(b,1)
@@ -353,7 +352,7 @@ window_placement_save_and_load :: proc(t:^testing.T) {
 }
 
 @test
-workspace_restores_saved_definition_tab_icon :: proc(t:^testing.T) {
+workspace_restores_legacy_highlight_as_file_tab :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
@@ -367,16 +366,17 @@ workspace_restores_saved_definition_tab_icon :: proc(t:^testing.T) {
     saved:=[2]Workspace_Tab_State{
         {title=entry.name,mode=.Source,source_file=source.file,source_whole_file=true,
             source_target=source.line,source_location=source,outline_symbol=entry.name,outline_symbol_kind=entry.kind,
-            selection={kind=.Container,container_kind=.File,path=source.file}},
+            selection={kind=.Container,container_kind=.File,path=source.file,entry_key=entry.key,entry_source=source}},
         {title="Memory overview",mode=.Source,map_kind=.MemoryOverview},
     }
     state:=Workspace_State{version=WORKSPACE_STATE_VERSION,active_tab=1,tabs=saved[:]}
     stage_editor_workspace(a,&state)
     if !testing.expect(t,restore_editor_workspace(a)) { return }
-    actual,is_declaration:=a.tabs.items[0].symbol.(e.Catalog_Kind)
-    testing.expect(t,is_declaration && actual==.Procedure,"The saved procedure icon appears before opening its tab")
+    testing.expect(t,a.tabs.items[0].symbol==Catalog_Tree_Kind.File && strings.has_suffix(a.tabs.items[0].title,".odin"))
     switch_editor_tab(a,0)
     title,symbol:=editor_tab_caption(a)
-    active,active_is_declaration:=symbol.(e.Catalog_Kind)
-    testing.expect(t,a.source_view_content.whole_file && title==entry.name && active_is_declaration && active==.Procedure)
+    testing.expect(t,a.source_view_content.whole_file && title==a.source_view_content.title && symbol==Catalog_Tree_Kind.File)
+    testing.expect(t,a.source_outline.selected>0 && a.source_view_target_line==source.line)
+    testing.expect(t,selected_catalog_entry(a)==nil && a.source_view_selection.entry_key=="")
+    testing.expect(t,!visual_code_view_available(a) && !relationships_view_available(a))
 }
