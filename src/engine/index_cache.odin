@@ -36,7 +36,7 @@ import ast "core:odin/ast"
 //
 // Bump INDEX_CACHE_VERSION whenever catalog.odin changes what it records for a
 // file, or how relations are derived from the symbol table.
-INDEX_CACHE_VERSION :: 7
+INDEX_CACHE_VERSION :: 8
 index_writer_mutex:sync.Mutex
 INDEX_CACHE_MAGIC :: u64(0x31305844_4956444f) // "ODVIDX01"
 

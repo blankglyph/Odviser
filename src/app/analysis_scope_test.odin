@@ -138,9 +138,11 @@ when ODIN_TEST {
         context.allocator=mem.dynamic_arena_allocator(&arena)
         dir:=memory_cache_test_workspace(t)
         source:=e.join_path(dir,"project"); archive:=e.join_path(source,".build-archive")
+        // Keep the shared prefix and dot directories, with an active basename.
+        live:=e.join_path(source,".build-archive-live")
         local:=e.join_path(dir,"Odviser")
-        for path in ([2]string{local,archive}) { testing.expect(t,os.make_directory_all(path)==nil) }
-        archived:=e.join_path(archive,"old.odin"); neighbor:=e.join_path(source,".build-archive-live.odin")
+        for path in ([3]string{local,archive,live}) { testing.expect(t,os.make_directory_all(path)==nil) }
+        archived:=e.join_path(archive,"old.odin"); neighbor:=e.join_path(live,"neighbor.odin")
         unit_test:=e.join_path(source,"main_test.odin"); entry:=e.join_path(source,"main.odin")
         write :: proc(t:^testing.T,path,body:string) { testing.expect(t,os.write_entire_file(path,body)==nil) }
         write(t,entry,"package fixture\nimport old \".build-archive\"\nkeep :: proc() { p:=new(int); free(p); old.leak() }")

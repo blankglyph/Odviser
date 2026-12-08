@@ -162,19 +162,44 @@ signature_params :: proc(file:^ast.File,list:^ast.Field_List) -> [dynamic]Parame
         for name in field.names { append(&result,Parameter{name=name_of(name),type_name=t}) }
     }; return result
 }
+// The compiler compares target names bytewise, but the parser also folds
+// Unicode lookalikes. Only the OS name before a subtarget colon matters.
+ascii_target_part :: proc(part:string) -> string {
+    for i in 0..<len(part) {
+        if part[i]==':' { break }
+        if part[i]>=0x80 { return "" }
+    }
+    return part
+}
+
+// Like Odin's is_excluded_target_filename, only a trailing OS or arch
+// can make the preceding part significant. Leave _test in place.
+filename_matches_target :: proc(path:string,target:parser.Build_Target) -> bool {
+    name:=filepath.stem(path)
+    if strings.has_prefix(name,".") { return false }
+    split:=strings.last_index_byte(name,'_')
+    if split<0 { return true }
+    last:=ascii_target_part(name[split+1:])
+    previous:=ascii_target_part(name[strings.last_index_byte(name[:split],'_')+1:split])
+    if last_os,_:=parser.get_build_os_from_string(last); last_os!=.Unknown {
+        arch:=parser.get_build_arch_from_string(previous)
+        return last_os==target.os && (arch==.Unknown || arch==target.arch)
+    }
+    if last_arch:=parser.get_build_arch_from_string(last); last_arch!=.Unknown {
+        previous_os,_:=parser.get_build_os_from_string(previous)
+        return last_arch==target.arch && (previous_os==.Unknown || previous_os==target.os)
+    }
+    return true
+}
 file_active :: proc(file:^ast.File,config:^Config) -> bool {
     target:=parser.Build_Target{os=ODIN_OS,arch=ODIN_ARCH}
-    if strings.has_prefix(config.target,"linux") { target.os=.Linux }; if strings.has_prefix(config.target,"windows") { target.os=.Windows }; if strings.has_prefix(config.target,"darwin") { target.os=.Darwin }
-    if strings.contains(config.target,"arm64") { target.arch=.arm64 }
-    name:=filepath.base(file.fullpath)
-    os_name:=strings.to_lower(fmt.aprintf("%v",target.os),context.temp_allocator)
-    for suffix in ([]string{"windows","linux","darwin","freebsd","openbsd","netbsd","js","wasi","orca","freestanding"}) {
-        if strings.contains(name,cat("_",suffix,".")) || strings.contains(name,cat("_",suffix,"_")) {
-            if suffix!=os_name { return false }
-        }
+    if config.target!="" {
+        os_name,_,rest:=strings.partition(config.target,"_")
+        arch_name,_,_:=strings.partition(rest,"_")
+        if build_os,_:=parser.get_build_os_from_string(ascii_target_part(os_name)); build_os!=.Unknown { target.os=build_os }
+        if arch:=parser.get_build_arch_from_string(ascii_target_part(arch_name)); arch!=.Unknown { target.arch=arch }
     }
-    if strings.contains(name,"_amd64.") && target.arch!=.amd64 || strings.contains(name,"_arm64.") && target.arch!=.arm64 { return false }
-    return parser.match_build_tags(parser.parse_file_tags(file^),target)
+    return filename_matches_target(file.fullpath,target) && parser.match_build_tags(parser.parse_file_tags(file^),target)
 }
 import_destination :: proc(config:^Config,package_path,path:string) -> string {
     if strings.contains(path,":") {
