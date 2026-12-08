@@ -186,4 +186,31 @@ memory_reset_timeline_resizes_and_scrolls_overflowing_text :: proc(t:^testing.T)
     ui.input_scroll(ctx,0,70)
     frame(a); frame(a)
     testing.expect(t,sites.scroll.y>0,"Vertical scrolling still moves both columns together")
+
+    // The same double-click fits as much as possible in a narrow viewport
+    // and fits the complete label when space allows.
+    fit :: proc(a:^Editor,divider:ui.Rect,draw:proc(a:^Editor)) {
+        ctx:=&a.ui
+        point:=ui.Vec2{divider.x+divider.w/2,divider.y+70}
+        ui.input_mouse_move(ctx,point.x,point.y)
+        ui.input_mouse_down(ctx,point.x,point.y,.LEFT,2)
+        ui.begin(ctx); draw(a); ui.end(ctx)
+        ui.input_mouse_up(ctx,point.x,point.y,.LEFT)
+        ui.begin(ctx); draw(a); ui.end(ctx)
+    }
+    narrow :: proc(a:^Editor) { cleanup_result_panel(a,{0,0,560,720}) }
+    _,divider,_=reset_timeline_columns(sites.body,ctx.style.padding,a.reset_label_width)
+    a.persistence.workspace_dirty=false
+    fit(a,divider,narrow)
+    testing.expect(t,a.persistence.workspace_dirty && v.finding== -1 && v.reset_horizontal_scroll.x==0)
+    labels,_,chart=reset_timeline_columns(sites.body,ctx.style.padding,a.reset_label_width)
+    testing.expect(t,labels.w<v.reset_timelines[.All].label_extent)
+    testing.expect_value(t,chart.w,min(180,(labels.w+chart.w)/3))
+
+    ui.begin(ctx); reset_test_panel(a); ui.end(ctx)
+    _,divider,_=reset_timeline_columns(sites.body,ctx.style.padding,a.reset_label_width)
+    fit(a,divider,reset_test_panel)
+    labels,_,chart=reset_timeline_columns(sites.body,ctx.style.padding,a.reset_label_width)
+    testing.expect_value(t,a.reset_label_width,v.reset_timelines[.All].label_extent)
+    testing.expect(t,labels.w==a.reset_label_width && chart.w>=180)
 }

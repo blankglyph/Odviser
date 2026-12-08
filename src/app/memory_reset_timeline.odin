@@ -177,13 +177,17 @@ measure_reset_timeline :: proc(ctx:^ui.Context,timeline:^Reset_Timeline) {
     }
 }
 
+clamp_reset_label_width :: proc(width,space:i32) -> i32 {
+    return clamp(width,min(140,space/3),space-min(180,space/3))
+}
+
 reset_timeline_columns :: proc(body:ui.Rect,padding,requested_width:i32) -> (labels,boundary,chart:ui.Rect) {
     available:=max(0,body.w-2*padding)
     gap:=min(ui.SPLITTER_WIDTH,available)
     space:=available-gap
     width:=requested_width
     if width==0 { width=clamp(available*32/100,200,420) }
-    width=clamp(width,min(140,space/3),space-min(180,space/3))
+    width=clamp_reset_label_width(width,space)
     labels={body.x+padding,body.y,width,body.h}
     boundary={labels.x+width,body.y,gap,body.h}
     chart={boundary.x+gap,body.y,space-width,body.h}
@@ -204,32 +208,42 @@ reset_timeline_viewport :: proc(ctx:^ui.Context,bounds:ui.Rect,height,width:i32,
     return
 }
 
-reset_timeline_resize :: proc(a:^Editor,labels,boundary,chart:ui.Rect) -> bool {
+reset_timeline_resize :: proc(a:^Editor,labels,boundary,chart:ui.Rect,label_extent:i32) -> bool {
     ctx:=&a.ui
-    id:=ui.get_id(ctx,"Reset timeline divider")
+    drag_id:=ui.get_id(ctx,"Reset timeline divider")
+    fit_id:=ui.get_id(ctx,"Fit reset timeline labels")
     if a.popup!=.None {
-        if ctx.active==id { ctx.active=0 }
+        if ctx.active==drag_id || ctx.active==fit_id { ctx.active=0 }
         return false
     }
-    hover:=ui.hot(ctx,boundary)
+    space:=labels.w+chart.w
     if ui.pressed_over(ctx,boundary) {
-        ctx.active=id
         ui.set_focus(ctx,0)
-        a.reset_label_grab=ctx.press_point.x-boundary.x
+        if ctx.left_clicks==2 {
+            // Own the rest of the gesture so release cannot drag the new divider.
+            ctx.active=fit_id
+            width:=clamp_reset_label_width(label_extent,space)
+            if width!=a.reset_label_width {
+                a.reset_label_width=width
+                a.persistence.workspace_dirty=true
+            }
+            a.cleanup_review.reset_horizontal_scroll.x=0
+        } else {
+            ctx.active=drag_id
+            a.reset_label_grab=ctx.press_point.x-boundary.x
+        }
     }
-    captured:=ctx.active==id
-    a.reset_timeline_resize_cursor=hover || captured
-    if !captured { return false }
-    if .LEFT in ctx.mouse_down_bits || .LEFT in ctx.mouse_released_bits {
+    captured:=ctx.active==drag_id || ctx.active==fit_id
+    a.reset_timeline_resize_cursor=ui.hot(ctx,boundary) || captured
+    if ctx.active==drag_id && (.LEFT in ctx.mouse_down_bits || .LEFT in ctx.mouse_released_bits) {
         mouse:=ctx.release_point.x if .LEFT in ctx.mouse_released_bits else ctx.mouse_pos.x
-        space:=labels.w+chart.w
-        width:=clamp(mouse-labels.x-a.reset_label_grab,min(140,space/3),space-min(180,space/3))
+        width:=clamp_reset_label_width(mouse-labels.x-a.reset_label_grab,space)
         if width!=labels.w {
             a.reset_label_width=width
             a.persistence.workspace_dirty=true
         }
     }
-    return true
+    return captured
 }
 
 reset_timeline_scroll :: proc(a:^Editor,bounds,labels,chart:ui.Rect,timeline:^Reset_Timeline,dragging:bool) {
@@ -272,7 +286,7 @@ cleanup_reset_timeline :: proc(a:^Editor,reset:e.Cleanup_Reset) {
         i32(len(timeline.rows)-timeline.headings)*RESET_ROW_HEIGHT+i32(len(timeline.rows))*ctx.style.spacing
     viewport,labels,boundary,chart:=reset_timeline_viewport(ctx,bounds,height,a.reset_label_width,timeline)
     previous_width:=a.reset_label_width
-    dragging:=reset_timeline_resize(a,labels,boundary,chart)
+    dragging:=reset_timeline_resize(a,labels,boundary,chart,timeline.label_extent)
     if a.reset_label_width!=previous_width {
         viewport,labels,boundary,chart=reset_timeline_viewport(ctx,bounds,height,a.reset_label_width,timeline)
     }
