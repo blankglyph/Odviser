@@ -19,7 +19,8 @@ memory_loop_instances_and_exits :: proc(t:^testing.T) {
         "exit_order"={.Released,.Released,.Released}, "return_order"={.Released,.Released,.Released},
         "merged_exit"={.Released,.Released},
         "conditional_count"={.Released},
-        "only_first"={.Released,.Possibly_Released,.Possibly_Released},
+        // The first argument allocation precedes the append that acquires backing.
+        "only_first"={.Possibly_Released,.Released,.Possibly_Released},
         "changing_bound"={.Released}, "fixed_array"={.Released,.Released},
         "late_stale"={.Possibly_Released}, "continue_stale"={.Released}, "retained_alias"={.Released,.Released},
         "unknown_count"={.Possibly_Released}, "unknown_last"={.Mixed,.Mixed,.Mixed},

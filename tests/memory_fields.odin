@@ -39,7 +39,8 @@ memory_overview_field_values_and_copies :: proc(t: ^testing.T) {
         `strings.clone("given to caller")` = .Handed_Off,
         `strings.clone("left temp",context.temp_allocator)` = .Temp,
         `strings.clone("right temp",context.temp_allocator)` = .Temp,
-        `make([dynamic]records.Line)` = .Released,
+        // The empty descriptor acquires storage on the first append.
+        `append(&result.lines,line)` = .Released,
         `strings.clone("appended value")` = .Released,
         `strings.clone("changed after append")` = .Unreleased,
     }

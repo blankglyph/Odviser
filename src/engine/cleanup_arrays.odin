@@ -150,6 +150,20 @@ cleanup_finish_descriptor_calls :: proc(b:^Cleanup_Builder) {
 // element on one arm must not imply a definite stale access on both arms.
 cleanup_join_backing :: proc(r:^Cleanup_Reader,v:^Cleanup_Value,left:^Cleanup_Reader,a:Cleanup_Value,right:^Cleanup_Reader,b:Cleanup_Value,guards:[2]Cleanup_Predicate) {
     if !a.dynamic_array && !b.dynamic_array && a.backing==0 && b.backing==0 { return }
+    // Empty dynamic descriptors can carry different allocators despite
+    // having identical (nil) backing pointers. Keep both guarded origins.
+    if a.empty && b.empty && a.dynamic_array && b.dynamic_array {
+        v.empty=true
+        v.growth_allocator=a.growth_allocator
+        if a.growth_allocator!=b.growth_allocator {
+            v.growth_allocator=cleanup_id(r.b.index)
+            for arm,i in ([2]^Cleanup_Reader{left,right}) {
+                source:=a if i==0 else b
+                arena:=source.growth_allocator if source.growth_allocator!=0 else arm.ambient
+                cleanup_link(r.b.index,arena,v.growth_allocator,path=arm.path,evidence=memory_guard_evidence(arm,source.binding,guards[i]))
+            }
+        }
+    }
     old:=[2]int{cleanup_backing_id(left,a),cleanup_backing_id(right,b)}
     merged:=old[0]
     if old[0]!=old[1] {

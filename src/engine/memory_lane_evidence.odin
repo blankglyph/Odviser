@@ -159,7 +159,7 @@ memory_lane_model :: proc(lookup:^Memory_Evidence_Index,c:^Catalog,entry:int,foc
     } }
     search:=Cleanup_Search{index=idx}
     reached:=cleanup_flow(&search,idx.backward,seeds[:],{backward=true})
-    m.limited=search.limited
+    m.limited=m.limited || search.limited
     focused:^Memory_Lane_Instance
     if focus!=nil { focused=memory_lane_witness(&m,c,focus,true) }
     remaining:=MEMORY_LANE_OUTCOME_LIMIT

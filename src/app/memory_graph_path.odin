@@ -187,6 +187,7 @@ memory_path_end :: proc(stop:e.Memory_Evidence_Stop) -> string {
 }
 memory_graph_identity :: proc(a:^Editor,path:e.Memory_Evidence) {
     ctx:=&a.ui; v:=&a.cleanup_review
+    row(ctx); ui.text(ctx,memory_assessment(v,path))
     if path.ownership>0 {
         item:=v.index.ownership[path.ownership-1]
         row(ctx); ui.label(ctx,fmt.tprintf("%v · %s (%s)",item.state,item.field,item.flag))

@@ -64,12 +64,7 @@ Case :: struct {
 // or the semantic cases below from this table.
 Discrepancy :: struct { issue, fates, warnings: string }
 known_discrepancy :: proc(owner: string) -> Discrepancy {
-    switch owner {
-    case "empty_slice": return {"A5", "Unreleased", "Unreleased"}
-    case "empty_array": return {"A5", "Unreleased", "Unreleased"}
-    case "empty_object": return {"A5", "Unreleased", "Unreleased"}
-    case "countdown": return {"P1", "Possibly_Released", ""}
-    }
+    // No active discrepancies. Future entries require an audited counterexample.
     return {}
 }
 

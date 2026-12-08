@@ -12,7 +12,7 @@ import "core:sync"
 // A static overview and its query index form one snapshot. Their integer IDs
 // refer to each other and to catalog entries in this exact order. Bump the
 // revision for changes to analyzer semantics or the on-disk representation.
-MEMORY_CACHE_REVISION :: 17 // Guarded releases, view displacement, pointer arrays and constructor discovery.
+MEMORY_CACHE_REVISION :: 18 // Zero storage, guarded recursion and explicit analysis completeness.
 MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
 MEMORY_CACHE_MAX_FILE :: 512 * mem.Megabyte
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
@@ -323,7 +323,7 @@ memory_wire_snapshot :: proc(w:^Memory_Wire,idx:^Cleanup_Index,o:^Memory_Overvie
 
 save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overview,stop:^bool=nil,owner:=Project_Root{}) -> bool {
     bench_begin:=bench_now(); defer bench_end(.memory_save,bench_begin)
-    if path=="" { return false }
+    if path=="" || o.interrupted || cleanup_stopping(idx) { return false }
     heap:=runtime.heap_allocator()
     scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
     w:=Memory_Wire{stop=stop}; memory_wire_init(&w,&scratch)

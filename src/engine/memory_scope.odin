@@ -136,14 +136,15 @@ memory_scope_inputs :: proc(r:^Memory_Reach,idx:^Cleanup_Index,limited:^bool,dir
     for boundary in idx.boundaries { if memory_scope_site(r,idx,boundary.site) { memory_value_seeds(&seeds,boundary.value,false) } }
     direct:=Cleanup_Search{index=idx}
     reached:=cleanup_flow(&direct,idx.backward,seeds[:],{backward=true},direct_limit)
-    if !direct.limited || cleanup_stopping(idx) { return reached }
+    if cleanup_stopping(idx) { limited^=true; return reached }
+    if !direct.limited { return reached }
     // A wide search first finds the states those allocations can reach, and
     // skips every other one. That pass reads the whole graph.
     wanted:=make([]bool,idx.next+1)
     for root in roots { wanted[root]=true }
     search:=Cleanup_Search{index=idx,first_state=make([]int,idx.next+1)}
     reached=cleanup_flow(&search,idx.backward,seeds[:],{backward=true,roles=memory_allocation_roles(idx,roots[:]),observations=wanted})
-    limited^=search.limited
+    limited^=limited^ || search.limited
     return reached
 }
 
@@ -152,6 +153,7 @@ memory_scope_inputs :: proc(r:^Memory_Reach,idx:^Cleanup_Index,limited:^bool,dir
 memory_project_scope :: proc(idx:^Cleanup_Index,full:^Memory_Overview,lookup:^Memory_Evidence_Index,traces:^Memory_Scope_Traces,reach:Memory_Reach,
                              progress:^Memory_Scope_Progress=nil)->(p:Memory_Projection) {
     p.reach=reach; p.overview=full^; p.types=idx.type_memory
+    defer { if cleanup_stopping(idx) { p.incomplete=true } }
     if reach.scope.kind==.Project { return }
     o:=&p.overview; r:=&p.reach
     o.allocations=make([dynamic]Memory_Allocation,len(full.allocations))

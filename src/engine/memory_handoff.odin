@@ -204,7 +204,8 @@ handoff_cleanup :: proc(s:^Handoff_Search,body:^Handoff_Body,c:^ast.Call_Expr,ro
     if pos,primitive:=s.release_arg[location(c)]; primitive && pos>=0 && pos<len(c.args) &&
        handoff_matches(body,memory_argument(c.args[pos]),root,origin,c) { return handoff_site(body,c),handoff_path(memory_argument(c.args[pos])),true }
     target,known:=s.targets[location(c)]
-    if !known || target<0 || depth>=4 { return }
+    if !known || target<0 { return }
+    if depth>=4 { s.b.index.handoff_limited=true; return }
     for arg,i in c.args {
         if !handoff_matches(body,memory_argument(arg),root,origin,c) { continue }
         pos:=handoff_formal(s,target,c,i); if pos<0 { continue }
@@ -370,7 +371,8 @@ handoff_copy_proof :: proc(s:^Handoff_Search,body:^Handoff_Body,c:^ast.Call_Expr
     return
 }
 handoff_scratch_input :: proc(s:^Handoff_Search,body:^Handoff_Body,x:^ast.Expr,at:^ast.Node,depth:=0)->(site:Cleanup_Site,ok:bool) {
-    if x==nil || depth>=6 { return }
+    if x==nil { return }
+    if depth>=6 { s.b.index.handoff_limited=true; return }
     if c:=handoff_call(x); c!=nil {
         _,temp:=handoff_copy_api(s,body,c)
         if temp { return handoff_site(body,c),true }
@@ -386,7 +388,8 @@ handoff_scratch_input :: proc(s:^Handoff_Search,body:^Handoff_Body,x:^ast.Expr,a
     return
 }
 handoff_origin :: proc(s:^Handoff_Search,body:^Handoff_Body,x:^ast.Expr,at:^ast.Node,label:string,depth:int)->bool {
-    if x==nil || depth>5 { return false }
+    if x==nil { return false }
+    if depth>5 { s.b.index.handoff_limited=true; return false }
     if c:=handoff_call(x); c!=nil {
         if proof,temp,ok:=handoff_copy_proof(s,body,c); ok {
             if temp { handoff_add(s,.Prepare,.Borrow,fmt.tprintf("%s borrows temporary storage. Its lifetime ends when the originating scratch allocator resets.",label),handoff_site(body,c),proof) }
@@ -425,10 +428,11 @@ handoff_origin :: proc(s:^Handoff_Search,body:^Handoff_Body,x:^ast.Expr,at:^ast.
         } else if handoff_origin(s,body,w.rhs,w.node,subject,depth+1) { found=true }
     }
     // A by-value envelope may be prepared by a producer and passed to a send wrapper.
-    if depth<2 {
+    {
         entry:=&s.b.catalog.entries[body.entry]
         for p,j in entry.params {
             if root!=p.name { continue }
+            if depth>=2 && len(s.incoming[body.entry])>0 { s.b.index.handoff_limited=true; continue }
             peers:=s.incoming[body.entry]
             for site in peers {
                 caller:=handoff_body(s,site.entry); call:=handoff_call_at(caller,site.source)
@@ -519,6 +523,7 @@ handoff_consume :: proc(s:^Handoff_Search,body:^Handoff_Body,origin:^ast.Call_Ex
                     if handoff_consume(s,caller,call,local,false,depth+1) { advanced=true }
                 }
             }
+            if depth>=2 && len(s.incoming[body.entry])>0 { s.b.index.handoff_limited=true }
             if !advanced { handoff_add(s,.Received,.Unresolved,"The receiver returns the payload. Its subsequent owner or cleanup could not be traced.",handoff_site(body,ret)) }
             found=true
         }
@@ -563,7 +568,7 @@ handoff_worker_roles :: proc(s:^Handoff_Search,op:Handoff_Operation,ops:[]Handof
             append(&pending,Step{call.entry,here.depth+1,call})
         }
     }
-    if limited { handoff_add(s,.Prepare,.Unresolved,"The worker search reached its caller-depth or call-site limit. Additional producing workers may exist.",op.site) }
+    if limited { s.b.index.handoff_limited=true; handoff_add(s,.Prepare,.Unresolved,"The worker search reached its caller-depth or call-site limit. Additional producing workers may exist.",op.site) }
 }
 
 handoff_build :: proc(b:^Cleanup_Builder) {

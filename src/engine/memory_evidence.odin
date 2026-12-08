@@ -816,6 +816,9 @@ evidence_for_outcome :: proc(q:^Evidence_Search,ai,oi:int,other_branch:=false) {
         if row:=idx.ownership_witness[cleanup_fact_value(q.nodes[at].fact)]; row!=0 { r.ownership=row; break }
     }
     evidence_route(q,hit.node,false)
+    if step:=idx.countdown_steps[hit.step.call]; step!=0 && hit.step.kind==.Release {
+        evidence_emit(q,{.Argument,idx.call_sites[step],step})
+    }
     if hit.step.site.source.file!="" { evidence_emit(q,hit.step) }
     r.stop=hit.stop; r.stop_reason=hit.stop_reason
     if q.limited { return }
@@ -830,7 +833,7 @@ evidence_for_outcome :: proc(q:^Evidence_Search,ai,oi:int,other_branch:=false) {
             if reset.boundary.kind==.Argument { evidence_emit(q,reset.boundary,reset.caller) }
             evidence_emit(q,reset.operation); r.possible=r.possible || reset.conditional; r.stop=.Complete
             r.lifetime={.Conditional if reset.conditional else .Traced,reset.reset,.Complete}
-        } else if idx.reset_flow_limited { r.stop=.Search_Limit }
+        } else if memory_index_incomplete(idx) || o.limited { r.stop=.Search_Limit; r.stop_reason="Reset discovery incomplete" }
         else { last:=r.steps[len(r.steps)-1]; last.kind=.Allocator_Lifetime; evidence_append(r,last) }
     }
 }
@@ -1067,6 +1070,9 @@ memory_evidence :: proc(e:^Memory_Evidence_Index,selection:Memory_Evidence_Selec
     r:=Memory_Evidence{selection=selection,allocation= -1,allocator= -1,fate=.Unresolved,stop=.Invalid_Selection,
                        steps=make([dynamic]Memory_Evidence_Step)}
     scratch:mem.Dynamic_Arena
+    if e.overview.interrupted || cleanup_stopping(e.index) {
+        r.stop=.Search_Limit; r.stop_reason="Analysis interrupted"; return r
+    }
     if reuse.procedure==nil { mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator()) }
     defer if reuse.procedure==nil { mem.dynamic_arena_destroy(&scratch) }
     context.allocator=reuse if reuse.procedure!=nil else mem.dynamic_arena_allocator(&scratch)

@@ -121,15 +121,18 @@ memory_invalidation_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
 memory_invalidation_verdict :: proc(a:^Editor) -> string {
     m:=&a.cleanup_review.invalidation
     references,used:=0,0
+    possible:=m.selected && m.event>=0 && m.event<len(m.index.events) && m.index.events[m.event].possible
     first:e.Invalidation_Reference
     for backing in m.result.backings {
         for r in backing.refs {
             references+=1
             if len(r.uses)==0 { continue }
+            possible=possible || backing.possible || r.possible
             if used==0 { first=r }
             used+=1
         }
     }
+    if m.result.limited && used==0 { return "Incomplete search. Later uses could not be ruled out." }
     if len(m.result.backings)==0 { return "No storage retired by this operation was traced." }
     if references==0 { return "No reference into the retired storage was traced." }
     if used==0 {
@@ -137,6 +140,10 @@ memory_invalidation_verdict :: proc(a:^Editor) -> string {
             "points" if references==1 else "point","it" if references==1 else "them")
     }
     use:=first.uses[0]
+    if possible || m.result.limited {
+        coverage:="Incomplete search. " if m.result.limited else ""
+        return fmt.tprintf("%sPossible later use of %d of %s. First traced use is %s at %s.",coverage,used,memory_count(references,"reference","references"),use.text,memory_short_place(use))
+    }
     return fmt.tprintf("%d of %s %s used after this operation. The first is %s at %s.",used,memory_count(references,"reference","references"),
         "is" if used==1 else "are",use.text,memory_short_place(use))
 }
@@ -156,7 +163,7 @@ memory_invalidation_diagram :: proc(a:^Editor) {
             rect:=left if i==0 else right
             known:=site.source.file!=""
             if known && ui.button_pressed(ctx,ui.get_id(ctx,i),rect) { m.evidence=site }
-            memory_map_card(ctx,rect,role if i==0 else use_title,site.text if known else "No later use traced","",tint,
+            memory_map_card(ctx,rect,role if i==0 else use_title,site.text if known else "Search incomplete" if m.result.limited else "No later use traced","",tint,
                             known && site==m.evidence,known && ui.hot(ctx,rect),!known)
         }
     }
@@ -204,7 +211,7 @@ memory_invalidation_details :: proc(a:^Editor,rect:gfx.Rectangle) {
             if ref.call!=0 {
                 memory_invalidation_site_row(a,"Traced call",v.index.call_sites[ref.call])
             }
-            if len(ref.uses)==0 { row(ctx); ui.caption(ctx,"No later use traced for this binding.") }
+            if len(ref.uses)==0 { row(ctx); ui.caption(ctx,"Later uses unknown. Search incomplete." if m.result.limited else "No later use traced for this binding.") }
             for use in ref.uses { memory_invalidation_site_row(a,"First traced later use",use) }
             ui.pop_id(ctx)
         }

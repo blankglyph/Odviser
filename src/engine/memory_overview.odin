@@ -90,7 +90,7 @@ Memory_Overview :: struct {
     bookkeeping:[dynamic]Allocator_Bookkeeping,
     release_routes:[]Allocator_Release_Route,
     release_effects:[]Memory_Release_Effect, // also covers incoming storage without an indexed allocation
-    limited:bool,
+    limited,interrupted:bool,
     summarized_loops:int,
     async_limited:int, // distinct launch records with partial lifetime evidence
     borrow_limited,ownership_limited:int,
@@ -408,6 +408,7 @@ memory_prepare_store_searches :: proc(s:^Cleanup_Search,inputs:^Memory_Search_In
 }
 
 memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER_WORK_LIMIT,progress:^Memory_Progress=nil) -> Memory_Overview {
+    if cleanup_stopping(idx) { return {limited=true,interrupted=true} }
     overview_clock:=bench_now(); defer bench_end(.overview,overview_clock)
     phase_clock:=overview_clock
     memory_progress_begin(progress,.Preparing_Analysis)
@@ -563,7 +564,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     // changes which searches run. Those can run together after this loop.
     deferred:[dynamic]Memory_Search_Task
     for &g,gi in groups {
-        if cleanup_stopping(idx) { return o }
+        if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
         g.origins=found[gi].origins
         s.limited=s.limited || g.origins.limited || found[gi].limited
         reach:=found[gi].reached
@@ -614,7 +615,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     }
     bench_lap(.allocator_merge,&phase_clock)
     later:=memory_run_searches(&inputs,deferred[:],outputs,s.first_state,progress)
-    if cleanup_stopping(idx) { return o }
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     for task,i in deferred {
         g:=&groups[task.owner]
         switch task.query {
@@ -748,7 +749,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     discarded_seeds:[dynamic]int
     for value in idx.discarded_results { memory_value_seeds(&discarded_seeds,value) }
     discarded:=memory_origins(&s,discarded_seeds[:],allocation_facts,from_allocation)
-    o.limited=s.limited || idx.points_limited || idx.reset_flow_limited || idx.allocator_limited
+    o.limited=s.limited || memory_index_incomplete(idx)
     context_index:=-1
     for a,i in o.allocators { if a.kind==.Context && a.interface==nil { context_index=i } }
     work:mem.Dynamic_Arena
@@ -760,7 +761,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     memory_progress_begin(progress,.Allocations,len(idx.allocations))
     for alloc,i in idx.allocations {
         memory:=&o.allocations[i]; memory.outcomes.allocator=out
-        if cleanup_stopping(idx) { return o }
+        if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
         defer memory_progress_advance(progress)
         {
             mem.dynamic_arena_reset(&work); context.allocator=mem.dynamic_arena_allocator(&work)
@@ -896,7 +897,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         }
     }
     for _,list in releases_in {
-        if cleanup_stopping(idx) { return o }
+        if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
         for ri in list {
             release:=idx.releases[ri]
             if release.value==0 { continue }
@@ -937,7 +938,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
 
     bench_lap(.local_hazards,&phase_clock)
     memory_order_hazards(idx,&o,out,order_budget,from_allocation)
-    if cleanup_stopping(idx) { return o }
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     bench_lap(.order,&phase_clock)
     memory_async_lifetimes(idx,&o,out)
     bench_lap(.async_lifetime,&phase_clock)
@@ -1030,7 +1031,8 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     clear(&sources)
     for key,loop in idx.loops { if loop.summarized || idx.widened_loops[key] { sources[key.source]=true } }
     o.summarized_loops=len(sources)
-    o.limited=o.limited || idx.conditions.limited
+    o.interrupted=cleanup_stopping(idx)
+    o.limited=o.limited || idx.conditions.limited || o.interrupted
     memory_count_partial_rows(idx,&o)
     bench_end(.summaries,phase_clock)
     return o

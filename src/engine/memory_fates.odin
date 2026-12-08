@@ -20,6 +20,7 @@ cleanup_released_results :: proc(b:^Cleanup_Builder) {
     created:=make(map[int]Cleanup_Allocation,len(idx.allocations),b.scratch)
     for a in idx.allocations { created[a.value]=a }
     operands:=cleanup_receiver_operands(b)
+    truncated:=make(map[int]bool,b.scratch)
     seen:=make(map[int]bool,b.scratch)
     for release in idx.releases {
         call:=release.evidence
@@ -45,7 +46,13 @@ cleanup_released_results :: proc(b:^Cleanup_Builder) {
                 continue
             }
             edges:=cleanup_edges(idx.backward,node.value)
-            if len(edges)==0 || len(work)+len(edges)>128 { complete=false; break }
+            if len(edges)==0 { complete=false; break }
+            if len(work)+len(edges)>128 {
+                truncated[call]=true
+                idx.return_limited=true
+                complete=false
+                break
+            }
             for arc in edges {
                 edge:=cleanup_expand(arc)
                 if edge.call!=0 || edge.kind!=.Flow { complete=false; break }
@@ -88,6 +95,9 @@ cleanup_released_results :: proc(b:^Cleanup_Builder) {
         idx.return_sources[call]=sources[:]
     }
     for &release in idx.releases {
+        // A fallback flow can still witness a release, but cannot prove it
+        // selected this actual argument on every return path.
+        if truncated[release.evidence] { release.guard=cleanup_and(&idx.conditions,release.guard,GUARD_UNKNOWN) }
         if sources,known:=idx.return_sources[release.evidence]; known && len(sources)==0 {
             release.guard=GUARD_FALSE
         }

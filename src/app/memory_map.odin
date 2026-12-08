@@ -430,6 +430,7 @@ memory_map_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }
     if memory_scope_controls(a) { return }
     m:=&v.map_model
+    memory_list_limits(a)
     row(ctx,20); ui.text(ctx,memory_map_summary(m))
     row(ctx,20); ui.text(ctx,"Solid line width counts outcomes. Dashed lines connect allocators to stores in fields and globals.")
     row(ctx,22); ui.disclosure(ctx,"How to read the counts",&m.show_guide)
@@ -566,6 +567,7 @@ memory_map_outcome_rows :: proc(a:^Editor,refs:[]Memory_Outcome_Ref) {
         name:="Allocator not resolved"
         if x.allocator>=0 && x.allocator<len(o.allocators) { name=memory_map_allocator_title(a,x.allocator) }
         detail:=fmt.tprintf("%s · %s · %s",name,memory_map_fate_title(x.fate),evidence)
+        if memory_partial_outcome(v,ref.allocation,ref.outcome) { detail=fmt.tprintf("Incomplete · %s",detail) }
         sel:=v.path_choice.selection
         selected:=v.path_choice.valid && e.memory_outcome_selection(sel) && sel.index==ref.allocation && sel.outcome==ref.outcome
         if memory_overview_row_at(ctx,r,title,detail,i,selected) {

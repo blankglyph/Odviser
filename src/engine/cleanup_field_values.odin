@@ -48,7 +48,8 @@ cleanup_copy_types :: proc(b:^Cleanup_Builder) -> Cleanup_Copy_Types {
     return types
 }
 cleanup_plain_copy :: proc(b:^Cleanup_Builder,types:^Cleanup_Copy_Types,scope:^Catalog_Entry,expr:^ast.Expr,depth:=0) -> bool {
-    if expr==nil || depth>=64 { return false }
+    if expr==nil { return false }
+    if depth>=64 { b.index.type_limited=true; return false }
     #partial switch n in expr.derived {
     case ^ast.Enum_Type,^ast.Bit_Set_Type:
         return true

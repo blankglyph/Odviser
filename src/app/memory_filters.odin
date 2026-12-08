@@ -489,7 +489,7 @@ memory_container_count :: proc(v:^Cleanup_Review_View)->int {
 
 memory_has_limits :: proc(v:^Cleanup_Review_View)->bool {
     o:=&v.overview
-    return o.limited || o.summarized_loops>0 || memory_container_count(v)>0 || o.async_limited>0 || o.order_limited>0 || o.borrow_limited>0 || o.ownership_limited>0
+    return memory_partial_outcome(v,-1) || o.summarized_loops>0 || memory_container_count(v)>0 || o.async_limited>0 || o.order_limited>0 || o.borrow_limited>0 || o.ownership_limited>0
 }
 
 memory_list_limits :: proc(a:^Editor) {
@@ -498,6 +498,8 @@ memory_list_limits :: proc(a:^Editor) {
     row(&a.ui)
     if button(&a.ui,"Partial analysis · hide limits" if v.show_limits else "Partial analysis · show limits") { v.show_limits=!v.show_limits; a.persistence.workspace_dirty=true }
     if !v.show_limits { return }
+    if o.interrupted { row(&a.ui); ui.text(&a.ui,"Analysis interrupted. Results are incomplete.") }
+    if v.scope.projection.incomplete { row(&a.ui); ui.text(&a.ui,"Incomplete scope. Some caller paths could not be checked.") }
     if o.summarized_loops>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("%d loops summarized. Later iterations can have mixed outcomes.",o.summarized_loops)) }
     if n:=memory_container_count(v); n>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Approximate container membership in %d procedures.",n)) }
     if o.async_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial lifetime evidence for %d asynchronous handoffs.",o.async_limited)) }
@@ -505,7 +507,10 @@ memory_list_limits :: proc(a:^Editor) {
     if o.borrow_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial borrow evidence for %d queries.",o.borrow_limited)) }
     if o.ownership_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial ownership evidence for %d observations.",o.ownership_limited)) }
     if v.index.conditions.limited { row(&a.ui); ui.text(&a.ui,"Condition analysis reached its limit. Some paths remain uncertain.") }
-    if o.limited { row(&a.ui); ui.text(&a.ui,"The memory analysis reached its search limit.") }
+    if v.index.return_limited { row(&a.ui); ui.text(&a.ui,"Returned value tracing reached its search limit.") }
+    if v.index.handoff_limited { row(&a.ui); ui.text(&a.ui,"Handoff tracing reached its search limit.") }
+    if v.index.type_limited { row(&a.ui); ui.text(&a.ui,"Type resolution reached its depth limit.") }
+    if o.limited && !o.interrupted { row(&a.ui); ui.text(&a.ui,"The memory analysis reached a search limit.") }
 }
 
 Memory_Filter_Choice :: enum { Grouping, Hazards, Evidence, Reset_Results, Section }

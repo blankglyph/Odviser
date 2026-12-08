@@ -171,6 +171,7 @@ memory_outcome_table :: proc(a:^Editor) {
                 ui.draw_rect(ctx,{chip.x+1,chip.y+2,4,chip.h-4},memory_map_fate_tint(outcome.fate))
                 text:=memory_fate_short(outcome.fate)
                 if outcome.lifetime.state!=.None { text=e.memory_lifetime_label(outcome.lifetime.state) }
+                if memory_partial_outcome(v,ref.allocation,ref.outcome) { text=fmt.tprintf("Incomplete · %s",text) }
                 if visit:=e.memory_iteration_title(&v.index,v.index.allocations[ref.allocation].site); visit!="" && len(cell)>1 { text=fmt.tprintf("%s · %s",text,visit) }
                 ui.draw_control_text(ctx,fit_text(text,f32(chip.w-14),14),{chip.x+4,chip.y,chip.w-6,chip.h},.TEXT)
             }

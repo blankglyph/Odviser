@@ -226,7 +226,8 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
     defer { bench_add(.flow_states,visited); bench_add(.flow_edges,edge_count) }
     for head:=0;head<len(f.work);head+=1 {
         if head%1024==0 && cleanup_stopping(idx) {
-            if options.origins!=nil { options.origins.result={} }
+            s.limited=true
+            if options.origins!=nil { options.origins.result={limited=true} }
             return reached
         }
         // An open path can take every return that a specific invocation
@@ -570,6 +571,7 @@ cleanup_findings :: proc(idx:^Cleanup_Index,reset_index:int,only_allocation: int
     if reset_index<0 || reset_index>=len(idx.resets) { return {} }
     reset:=&idx.resets[reset_index]
     result:=cleanup_query(idx,reset,only_allocation,observation)
+    result.limited=result.limited || memory_index_incomplete(idx)
     // For a direct parameter or inherited context allocator, review each
     // caller at the specific call with its actual allocator and live bindings.
     Finding_Key :: struct {kind:Cleanup_Kind,source:Source_Location}
@@ -622,10 +624,17 @@ cleanup_findings :: proc(idx:^Cleanup_Index,reset_index:int,only_allocation: int
     return result
 }
 
+// Negative evidence requires complete discovery even when no candidate
+// was found. Keep positive witnesses alongside the limitation.
+memory_index_incomplete :: proc(idx:^Cleanup_Index)->bool {
+    return idx.return_limited || idx.handoff_limited || idx.type_limited ||
+           idx.reset_flow_limited || idx.points_limited || idx.allocator_limited || idx.conditions.limited || cleanup_stopping(idx)
+}
+
 // Allocator inventories narrow the search. Each displayed reset must also
 // reach this allocation or the value received by this particular store.
 memory_reset_evidence :: proc(idx:^Cleanup_Index,o:^Memory_Overview,subject:Memory_Reset_Subject,allocator: int = -1) -> Memory_Reset_Evidence {
-    result:=Memory_Reset_Evidence{confirmed=make([dynamic]int),possible=make([dynamic]int)}
+    result:=Memory_Reset_Evidence{limited=o.limited || memory_index_incomplete(idx),confirmed=make([dynamic]int),possible=make([dynamic]int)}
     scratch:mem.Dynamic_Arena
     mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
     defer mem.dynamic_arena_destroy(&scratch)
@@ -647,7 +656,7 @@ memory_reset_evidence :: proc(idx:^Cleanup_Index,o:^Memory_Overview,subject:Memo
         search:=Cleanup_Search{index=idx}
         reachable:=cleanup_flow(&search,idx.backward,seeds[:],{backward=true})
         for alloc,ai in idx.allocations { if cleanup_reached_at(reachable,alloc.value,1) { observation.origins[ai]=true } }
-        result.limited=search.limited
+        result.limited=result.limited || search.limited
     }
     if len(observation.origins)==0 { return result }
     candidates:=make([]bool,len(idx.resets))

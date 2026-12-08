@@ -18,7 +18,7 @@ Memory_Report_Step :: struct { kind:string, site,caller:int }
 Memory_Report_Path :: struct {
     query:e.Memory_Evidence_Selection,
     allocation_id,allocation_site,caller_id,caller_site,allocator_id,allocator_site:int,
-    allocator,fate,stop,uncertainty,ownership,result_binding:string,
+    allocator,fate,stop,uncertainty,ownership,result_binding,assessment:string,
     path_scope:string,
     last_supported_site:int `json:",omitempty"`,
     allocator_lifetime:string `json:",omitempty"`,
@@ -33,7 +33,8 @@ Memory_Report_Row :: struct {
     facts:[dynamic]Memory_Report_Fact, paths:[dynamic]int,
 }
 Memory_Report_Limits :: struct {
-    overview,conditions,points,reset_discovery:bool,
+    overview,conditions,points,reset_discovery,allocator,scope,interrupted:bool,
+    returned_values,handoffs,type_resolution:bool,
     ordered_allocations,ownership_observations,async_handoffs,borrow_queries,summarized_loops,summarized_containers:int,
     evidence_work_budget,evidence_call_depth,order_work_budget,ownership_work_budget,borrow_work_budget,points_budget,flow_budget:int,
     async_context_limit,async_call_depth,async_member_limit,borrow_path_limit,value_layers:int,
@@ -84,7 +85,7 @@ report_path :: proc(b:^Memory_Report_Builder,q:e.Memory_Evidence_Selection)->int
     if !cached { p=e.memory_evidence(&v.lookup,q) }
     defer if !cached { delete(p.steps) }
     result:=Memory_Report_Path{query=q,allocation_id=p.allocation,caller_id=p.call,allocator_id=p.allocator,
-        allocator="unresolved",fate=memory_fate_title(p.fate),possible=p.possible,work=p.work,
+        assessment=memory_assessment(v,p),allocator="unresolved",fate=memory_fate_title(p.fate),possible=p.possible,work=p.work,
         stop=fmt.aprintf("%v",p.stop),uncertainty=memory_trace_reason(p),path_scope=strings.clone(memory_branch_note(p))}
     if result.uncertainty!="" && len(p.steps)>0 { result.last_supported_site=report_site(b,p.steps[len(p.steps)-1].site) }
     if p.lifetime.state!=.None && q.kind==.Outcome {
@@ -258,7 +259,9 @@ build_memory_report :: proc(a:^Editor,scope:Memory_Report_Scope)->Memory_Report 
     b.include_tests=a.include_tests; b.scope=scope; b.section=v.overview_section; b.selected_step= -1
     if scope!=.Overview { b.search=strings.clone(string(f.bytes[:f.length])); b.group=f.group; b.level=f.level; b.intentional_only=f.intentional_only }
     if scope==.Selected { b.selected_step=v.path_step }
-    b.limits={overview=o.limited,conditions=idx.conditions.limited,points=idx.points_limited,reset_discovery=idx.reset_flow_limited,
+    b.limits={overview=memory_partial_outcome(v,-1),scope=v.scope.projection.incomplete,interrupted=o.interrupted,allocator=idx.allocator_limited,
+        returned_values=idx.return_limited,handoffs=idx.handoff_limited,type_resolution=idx.type_limited,
+        conditions=idx.conditions.limited,points=idx.points_limited,reset_discovery=idx.reset_flow_limited,
         ordered_allocations=o.order_limited,async_handoffs=o.async_limited,summarized_loops=o.summarized_loops,summarized_containers=memory_container_count(v),
         evidence_work_budget=e.MEMORY_EVIDENCE_WORK_LIMIT,evidence_call_depth=e.MEMORY_EVIDENCE_CALL_DEPTH,order_work_budget=e.MEMORY_ORDER_WORK_LIMIT,
         ownership_work_budget=e.OWNERSHIP_WORK_LIMIT,borrow_work_budget=e.BORROW_WORK_LIMIT,points_budget=e.CLEANUP_POINTS_LIMIT,flow_budget=e.CLEANUP_FLOW_LIMIT,

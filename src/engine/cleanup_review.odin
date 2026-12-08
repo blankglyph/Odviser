@@ -32,6 +32,7 @@ Cleanup_Value :: struct {
     ownership_address:^Cleanup_Field,
     id:int, members:string, shared,allocator,empty,is_map,pointer:bool,
     dynamic_array:bool,
+    growth_allocator:int, // installed by make even when backing capacity is zero
     descriptor_slot:int, // for ^[dynamic]T: binding holding the current array value
     backing:int, // storage borrowed by a slice, raw pointer or element address
     channel_element:string,
@@ -183,6 +184,7 @@ Cleanup_Index :: struct {
     order_guards:map[[2]int]Cleanup_Predicate, // feasible predecessor of a merged field version
     receiver_edges:map[[2]int]Cleanup_Receiver_Edge,
     releases:[dynamic]Cleanup_Release,
+    countdown_steps:map[int]int, // proven invocation -> recursive call site for the induction step
     release_sources:map[int][dynamic][2]int, // summary release -> {call instance, supporting release}
     array_deletes:map[Source_Location]bool,
     backing_choices:map[int]Cleanup_Backing_Choice,
@@ -251,6 +253,7 @@ Cleanup_Index :: struct {
     allocator_roots:map[int]int,
     allocator_alternatives:map[int][dynamic]int,
     allocator_limited:bool,
+    return_limited,handoff_limited,type_limited:bool,
     external_backing_context:int,
     opaque_allocator_candidates:[dynamic]int,
     boundary_warnings:[dynamic]Memory_Warning,
@@ -308,6 +311,7 @@ Cleanup_Builder :: struct {
     forwarded_callees:map[string]Cleanup_Callee, // constant procedure aliases and singleton groups
     selected_groups:map[Source_Location]string, // original group at calls with a uniquely selected member
     return_offsets:map[int]Cleanup_Displacement, // return evidence -> displacement
+    literal_counts:map[[2]int]int, // {direct call, formal position} -> nonnegative integer
     call_offsets:map[[2]int]Cleanup_Displacement, // {call, formal} for shifted operands
     call_operands:map[[3]int]int, // {call, formal value, actual value} -> source argument position
     library_calls:map[Source_Location]int, library_models:map[int]Cleanup_Library,
@@ -1192,15 +1196,16 @@ cleanup_grow_container :: proc(r:^Cleanup_Reader,n:^ast.Node,x:^ast.Expr,slot:in
         allocator_event(r,.Growth,memory_source_site(r,n,source_slice(r.b.catalog.entries[r.entry].file,x),0),container_backing(r.b.index,value.id))
         return value
     }
-    value.id=cleanup_id(r.b.index); value.empty=false
+    value.id=cleanup_id(r.b.index); value.empty=false; value.growth_allocator=0
     if v.empty { container_new(r,value,{0,true},{0,true}) }
     label:=source_slice(r.b.catalog.entries[r.entry].file,x)
     site:=cleanup_site(r,n,label)
-    allocation:=Cleanup_Allocation{site,r.ambient,value.id,true,true}
+    arena:=v.growth_allocator if v.growth_allocator!=0 else r.ambient
+    allocation:=Cleanup_Allocation{site,arena,value.id,true,true}
     if pending { append(&r.b.descriptor_growth,Cleanup_Descriptor_Growth{v.id,allocation}) }
     else {
         append(&r.b.index.allocations,allocation)
-        allocator_event(r,.Allocate,site,r.ambient,"context.allocator for first growth")
+        allocator_event(r,.Allocate,site,arena,"descriptor allocator for first growth" if v.growth_allocator!=0 else "context.allocator for first growth")
     }
     binding:=r.values[slot]; binding.value=value; r.values[slot]=binding
     if target:=cleanup_field_write(r,x,true); target!=0 { cleanup_link(r.b.index,value.id,target) }
@@ -1411,6 +1416,21 @@ cleanup_growth :: proc(name:string) -> bool {
 }
 // Builtins and standard APIs with an allocation contract. Other library
 // results are classified separately from the allocator argument's signature.
+// mem_alloc_bytes and mem_alloc_non_zeroed return nil for zero bytes
+// before calling even a custom allocator. Only prove syntactic zero sizes.
+cleanup_zero_type :: proc(r:^Cleanup_Reader,x:^ast.Expr)->bool {
+    if x==nil { return false }
+    #partial switch t in ast.unparen_expr(x).derived {
+    case ^ast.Struct_Type: return t.fields==nil || len(t.fields.list)==0
+    case ^ast.Array_Type:
+        if t.len==nil { return false }
+        count:=loop_operand(r,t.len)
+        return count.known && count.value==0 || cleanup_zero_type(r,t.elem)
+    case ^ast.Distinct_Type: return cleanup_zero_type(r,t.type)
+    }
+    return false
+}
+
 // These runtime constructor variants differ in initialization, not ownership.
 cleanup_make_builtin :: proc(name:string)->bool {
     switch strings.trim_prefix(name,"base:runtime.") {
@@ -1868,6 +1888,30 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         if name=="make" && !value.is_map {
             if p:=cleanup_argument_index(n.args,"len",1); p>=0 { value.extent=args[p].integer }
         }
+        if name=="new" && len(n.args)>0 && cleanup_zero_type(r,memory_argument(n.args[0])) {
+            value.pointer=true
+            return value
+        }
+        if name=="make" && !value.is_map && len(n.args)>0 {
+            typ:=memory_argument(n.args[0])
+            zero_element:=false
+            #partial switch t in typ.derived {
+            case ^ast.Array_Type: zero_element=cleanup_zero_type(r,t.elem)
+            case ^ast.Dynamic_Array_Type: zero_element=cleanup_zero_type(r,t.elem)
+            }
+            if value.dynamic_array {
+                length:=Loop_Integer{0,true}; capacity:=length
+                if p:=cleanup_argument_index(n.args,"len",1); p>=0 && !args[p].allocator { length=args[p].integer; capacity=length }
+                if p:=cleanup_argument_index(n.args,"cap",2); p>=0 && !args[p].allocator { capacity=args[p].integer }
+                container_new(r,value,length,capacity)
+                if zero_element || capacity.known && capacity.value==0 {
+                    value.empty=!zero_element
+                    value.growth_allocator=arena
+                    r.b.zero_arrays[id]=true
+                    return value
+                }
+            } else if zero_element || value.extent.known && value.extent.value==0 { return value }
+        }
         append(&idx.allocations,Cleanup_Allocation{site,arena,id,owns,false})
         if r.b.allocated_values==nil { r.b.allocated_values=make(map[int]bool,r.b.work) }
         r.b.allocated_values[id]=true
@@ -1896,14 +1940,7 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         if name=="core:strings.clone" {
             if i:=cleanup_argument_index(n.args,"s",0); i>=0 { value.key_source=container_key(args[i]).number }
         }
-        if name=="make" && (value.is_map || value.dynamic_array) {
-            length:=Loop_Integer{0,true}; capacity:=length
-            if !value.is_map {
-                if p:=cleanup_argument_index(n.args,"len",1); p>=0 && !args[p].allocator { length=args[p].integer; capacity=length }
-                if p:=cleanup_argument_index(n.args,"cap",2); p>=0 && !args[p].allocator { capacity=args[p].integer }
-            }
-            container_new(r,value,length,capacity)
-        }
+        if name=="make" && value.is_map { container_new(r,value,{0,true},{0,true}) }
         if borrowed.id!=0 && fresh_guard!=GUARD_TRUE {
             result:=cleanup_merge(r,value,borrowed,fresh_guard)
             if library.guarded {
@@ -2093,6 +2130,11 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
                 if r.b.optional_contexts[param] && name_of(ast.unparen_expr(memory_argument(arg)))=="nil" { value=r.b.absent_context }
                 if args[i].stack_slot!=0 { idx.async_stack_args[{call,param}]=args[i].stack_slot }
                 if idx.borrow_formals[param] { idx.borrow_args[{call,param}]={borrow_storage(r,args[i]),args[i].backing_borrow} }
+                if len(proc_info.params)==2 && callee.params[pos].type_name=="int" {
+                    if lit,ok:=ast.unparen_expr(memory_argument(arg)).derived.(^ast.Basic_Lit); ok {
+                        if count:=loop_integer_literal(lit); count.known && count.value>=0 { r.b.literal_counts[{call,pos}]=count.value }
+                    }
+                }
                 if args[i].displacement!=.Base { r.b.call_offsets[{call,param}]=args[i].displacement }
                 r.b.call_operands[{call,param,value}]=i
                 given[pos]=true; cleanup_link(idx,value,param,call,evidence=memory_record_evidence(r,n,.Argument,source_slice(file,memory_argument(arg)),args[i].binding,call))
@@ -2416,7 +2458,7 @@ cleanup_assign :: proc(r:^Cleanup_Reader,n:^ast.Stmt,lhs,rhs:[]^ast.Expr,declare
             if sig:=cleanup_signature(r.b,&r.b.catalog.entries[r.entry],declared_type); sig!=nil { v.signature=sig }
         } else if previous.signature!=nil { v.signature=previous.signature }
         if (previous.is_map || previous.dynamic_array && !previous.pointer) && !declare && i<len(rhs) && name_of(rhs[i])=="nil" {
-            v=previous; v.id=0; v.empty=true
+            v=previous; v.id=0; v.empty=true; v.growth_allocator=0
         }
         owner:=cleanup_owner_slot(r,x)
         persistent:=!declare && owner==0 && slot!=0
@@ -3004,6 +3046,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
         declarations=make(map[string]int,work),forwarded_callees=make(map[string]Cleanup_Callee,work),
         selected_groups=make(map[Source_Location]string,work),
         return_offsets=make(map[int]Cleanup_Displacement,work),
+        literal_counts=make(map[[2]int]int,work),
         call_offsets=make(map[[2]int]Cleanup_Displacement,work),
         call_operands=make(map[[3]int]int,work),
         calls=make(map[Source_Location]int),imports=make(map[^ast.File]map[string]string),
@@ -3801,6 +3844,12 @@ cleanup_release_summaries :: proc(b:^Cleanup_Builder) {
             site:=idx.call_sites[call]; site.label=site.text
             clear(&memo)
             applied:=cleanup_substitute_guard(b,guard,call,&memo)
+            if depth,known:=b.literal_counts[{call,1-param[1]}]; known && release.through==0 && guard!=GUARD_FALSE {
+                if step:=cleanup_countdown_step(b,param,release); step!=0 {
+                    applied=GUARD_TRUE
+                    if depth>0 { idx.countdown_steps[call]=step }
+                }
+            }
             applied=cleanup_address_guard(idx,b.call_offsets[{call,release.value}],applied)
             applied=cleanup_and(&idx.conditions,loop_element_release(idx,site,edge.to,b.scratch),applied)
             if ambiguous[call] {

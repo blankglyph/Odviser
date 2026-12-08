@@ -212,6 +212,8 @@ invalidation_ref :: proc(b:^Invalidation_Backing,site:Cleanup_Site,binding,call:
 
 memory_invalidation :: proc(idx:^Cleanup_Index,o:^Memory_Overview,inventory:^Invalidation_Index,ei:int)->(result:Invalidation_Result) {
     if ei<0 || ei>=len(inventory.events) { return }
+    result.limited=o.limited || memory_index_incomplete(idx)
+    defer { result.limited=result.limited || memory_index_incomplete(idx) }
     event:=&inventory.events[ei]; if !event.effective { return }
     position:=make(map[int]int,context.temp_allocator)
     backing :: proc(idx:^Cleanup_Index,inventory:^Invalidation_Index,result:^Invalidation_Result,position:^map[int]int,storage:int,site:=Cleanup_Site{})->int {
@@ -233,11 +235,11 @@ memory_invalidation :: proc(idx:^Cleanup_Index,o:^Memory_Overview,inventory:^Inv
     }
     if event.reset>=0 {
         findings:=cleanup_findings(idx,event.reset)
-        result.limited=findings.limited
+        result.limited=result.limited || findings.limited
         for f in findings.items {
             if f.allocation<0 { continue }
             a:=idx.allocations[f.allocation]; at:=backing(idx,inventory,&result,&position,a.value)
-            result.backings[at].possible=f.kind==.Prior_Allocation || f.site.entry!=event.site.entry || f.site.guard!=GUARD_TRUE
+            result.backings[at].possible=result.backings[at].possible || f.kind==.Prior_Allocation || f.site.entry!=event.site.entry || f.site.guard!=GUARD_TRUE
         }
         // Other procedures can retain a field across a reset. Attach such
         // stores only to allocations that reach the actual stored value.

@@ -35,7 +35,8 @@ Memory_Field_Description :: struct { shape:Memory_Field_Shape, nested,key,elemen
 // Only the immediate record type is relevant for a nested-type link. Avoid
 // recursively expanding entire containers (including recursive type aliases).
 memory_record_target :: proc(b:^Cleanup_Builder,decls:map[string]^Catalog_Entry,entry:^Catalog_Entry,expr:^ast.Expr,depth:=0)->string {
-    if expr==nil || depth>=32 { return "" }
+    if expr==nil { return "" }
+    if depth>=32 { b.index.type_limited=true; return "" }
     #partial switch n in ast.unparen_expr(expr).derived {
     case ^ast.Pointer_Type: return memory_record_target(b,decls,entry,n.elem,depth+1)
     case ^ast.Multi_Pointer_Type: return memory_record_target(b,decls,entry,n.elem,depth+1)
@@ -49,7 +50,8 @@ memory_record_target :: proc(b:^Cleanup_Builder,decls:map[string]^Catalog_Entry,
     return ""
 }
 memory_field_shape :: proc(b:^Cleanup_Builder,decls:map[string]^Catalog_Entry,entry:^Catalog_Entry,expr:^ast.Expr,depth:=0,for_ownership:=false)->Memory_Field_Description {
-    if expr==nil || depth>=32 { return {} }
+    if expr==nil { return {} }
+    if depth>=32 { b.index.type_limited=true; return {} }
     context.allocator=b.work
     #partial switch n in ast.unparen_expr(expr).derived {
     case ^ast.Distinct_Type: return memory_field_shape(b,decls,entry,n.type,depth+1,for_ownership)

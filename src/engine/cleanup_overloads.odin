@@ -52,7 +52,8 @@ cleanup_declared_group :: proc(b:^Cleanup_Builder,ref:Cleanup_Callee) -> (decl:^
 // Union injection, subtype promotion, polymorphism and contextual literals
 // can all accept an argument whose spelling differs from the formal.
 cleanup_overload_type :: proc(b:^Cleanup_Builder,scope:^Catalog_Entry,typ:string,lexical:^Body_Projection=nil,depth:=0) -> string {
-    if typ=="" || depth>24 { return "" }
+    if typ=="" { return "" }
+    if depth>24 { b.index.type_limited=true; return "" }
     context.allocator=b.scratch
     typ:=strings.trim_space(typ)
     if strings.has_prefix(typ,"^") {

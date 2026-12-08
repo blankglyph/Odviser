@@ -61,6 +61,7 @@ memory_report_markdown :: proc(r:^Memory_Report)->string {
             strings.write_byte(&b,'\n')
         }
         if p.result_binding!="" { memory_report_block(&b,fmt.tprintf("Caller result · %s",p.result_binding)) }
+        fmt.sbprintf(&b,"Assessment · %s\n",p.assessment)
         if p.outcome_limited { strings.write_string(&b,"The analyzer reached the search limit for this outcome.\n") }
         if p.ordering_limited { strings.write_string(&b,"Call ordering is partial for this allocation instance.\n") }
         if p.ownership!="" { memory_report_block(&b,p.ownership) }

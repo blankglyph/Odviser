@@ -891,6 +891,7 @@ memory_subject_resets :: proc(a:^Editor,subject:e.Memory_Reset_Subject,allocator
     if v.path_choice.valid && v.path_choice.selection.kind==.Outcome {
         lifetime:=memory_selected_path(v,v.path_choice).lifetime
         if lifetime.state!=.None {
+            if lifetime.state==.Incomplete { row(&a.ui); ui.text(&a.ui,memory_lifetime_detail(a,lifetime)) }
             if lifetime.reset>0 {
                 heading:="Possible resets" if lifetime.state==.Conditional else "Matching resets"
                 memory_reset_sites(a,heading,[]int{lifetime.reset-1},2000000)
@@ -1012,6 +1013,7 @@ memory_details_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
 memory_detail_sites :: proc(a:^Editor) {
     ctx:=&a.ui; v:=&a.cleanup_review; o:=&v.overview; idx:=&v.index
     ui.begin_panel(ctx,"Detail sites"); defer ui.end_panel(ctx)
+    if memory_partial_outcome(v,-1) { row(ctx); ui.text(ctx,"Incomplete analysis · findings cover the traced paths only.") }
     if v.tracking.panel { tracking_details(a); return }
     if v.path_choice.valid {
         path:=memory_selected_path(v,v.path_choice)

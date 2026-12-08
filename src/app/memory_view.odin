@@ -332,13 +332,13 @@ memory_node_mark :: proc(a:^Editor,n:^e.Node) -> (string,bool) {
 memory_status :: proc(trace:^e.Memory_Trace,id,at:int) -> string {
     t:=trace.tracks[id]
     if at<t.first { return "Storage has not appeared yet" }
+    if t.instance!=nil && t.instance.stop==.Search_Limit {
+        return "Selected lifecycle · search limited" if t.instance.focused else "Drawer background search limited"
+    }
     if t.last>=0 && at>=t.last {
         if t.local { return "Local storage out of scope" }
         if trace.steps[t.last].reset_arena!="" { return fmt.tprintf("Arena reset at step %d",t.last+1) }
         return "Released here" if at==t.last else fmt.tprintf("Released at step %d",t.last+1)
-    }
-    if t.instance!=nil && t.instance.stop==.Search_Limit {
-        return "Selected lifecycle · search limited" if t.instance.focused else "Drawer background search limited"
     }
     if t.uncertain>=0 && at>=t.uncertain { return "Lifetime uncertain after this operation" }
     if t.incoming && t.instance==nil { return "Incoming storage of unknown origin" }
@@ -379,6 +379,7 @@ memory_inspector :: proc(a:^Editor,g:^e.Graph) {
         if x:=track.instance; x!=nil {
             row(ctx); ui.text(ctx,fmt.tprintf("Allocator · %s",x.storage if x.storage!="" else "Unknown"))
             if x.caller!="" { row(ctx); ui.text(ctx,fmt.tprintf("Caller · %s",x.caller)) }
+            if memory_partial_outcome(&a.cleanup_review,x.allocation,x.selection.outcome) { row(ctx); ui.label(ctx,"Incomplete analysis") }
             row(ctx); ui.text(ctx,fmt.tprintf("Overview outcome · %s",memory_fate_title(x.fate)))
             reason:=x.stop_reason if x.stop_reason!="" else memory_path_end(x.stop)
             if reason!="" {

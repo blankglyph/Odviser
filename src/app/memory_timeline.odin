@@ -151,6 +151,9 @@ memory_lane :: proc(a:^Editor,id:int,label_width:i32,grid:Memory_Timeline,indent
         fate:=memory_fate_title(x.fate)
         detail=fmt.tprintf("%s  ·  %s",detail,fate) if detail!="" else fate
     }
+    if x:=track.instance; x!=nil && (x.stop==.Search_Limit || memory_partial_outcome(&a.cleanup_review,x.allocation,x.selection.outcome)) {
+        detail=fmt.tprintf("Incomplete · %s",detail)
+    }
     if id==v.pin { detail=fmt.tprintf("Pinned  ·  %s",detail) if detail!="" else "Pinned" }
     else if memory_lane_on_path(&track) { detail=fmt.tprintf("On the selected path  ·  %s",detail) if detail!="" else "On the selected path" }
     name_rect:=ui.Rect{label.x+inset-ctx.style.padding,label.y+2,max(0,label.w-inset),17}
