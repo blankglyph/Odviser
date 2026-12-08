@@ -71,9 +71,10 @@ memory_first_branch_difference :: proc(idx:^e.Cleanup_Index,a,b:e.Memory_Evidenc
 
 memory_comparison_endpoint :: proc(a:^Editor,path:e.Memory_Evidence) -> string {
     title:=memory_endpoint_title(path)
-    if len(path.steps)==0 { return title }
+    if len(path.steps)==0 { return fmt.tprintf("%s · no supported steps",title) }
     site:=path.steps[len(path.steps)-1].site
     if site.source.file=="" { return title }
+    if path.stop_reason!="" { title=path.stop_reason }
     return fmt.tprintf("%s · %s · %s",title,memory_first_line(site.text),memory_site_place(a,site))
 }
 

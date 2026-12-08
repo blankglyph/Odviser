@@ -40,6 +40,7 @@ Memory_Trace :: struct {
     by_node:map[Id]int,
     by_visit,read_visit:map[Memory_Node_Visit]int,
     generated:bool,
+    has_branch:bool,
     message:string,
 }
 Memory_Value :: struct { track:int, zero:bool, results:[]int }
@@ -624,7 +625,8 @@ memory_trace :: proc(g:^Graph,entry:^Catalog_Entry,choices:map[int]bool,catalog:
     for result in entry.results { if !body_unnamed_result(result.name) { _=memory_slot(&r,result.name,true) } }
     r.depth=0
     memory_block(&r,entry.body,true)
-    if r.lanes.limited { t.message=strings.trim_space(cat(t.message," Lifecycle evidence search reached a limit.")) }
+    for step in t.steps { if step.branch { t.has_branch=true; break } }
+    if r.lanes.limited { t.message=strings.trim_space(cat("Procedure drawer · background search limited. ",t.message)) }
     return t
 }
 

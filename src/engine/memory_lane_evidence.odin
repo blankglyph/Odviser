@@ -12,6 +12,8 @@ Memory_Lane_Instance :: struct {
     storage,group,caller:string,
     origin:Cleanup_Site,
     focused:bool,
+    stop_reason:string,
+    endpoint:Cleanup_Site,
 }
 Memory_Lane_Event :: struct {
     instance:^Memory_Lane_Instance, kind:Memory_Evidence_Kind, possible:bool,
@@ -44,6 +46,8 @@ memory_lane_witness :: proc(m:^Memory_Lane_Model,c:^Catalog,path:^Memory_Evidenc
     a:=idx.allocations[ai]
     item:=new(Memory_Lane_Instance)
     item^={allocation=ai,allocator=path.allocator,call=path.call,selection=path.selection,fate=path.fate,stop=path.stop,origin=a.site,focused=focused}
+    item.stop_reason=path.stop_reason
+    if len(path.steps)>0 { item.endpoint=path.steps[len(path.steps)-1].site }
     if path.allocator>=0 {
         group:=o.allocators[path.allocator]; item.storage=memory_allocator_display(group)
         if group.kind==.Arena {
@@ -120,7 +124,7 @@ memory_lane_witness :: proc(m:^Memory_Lane_Model,c:^Catalog,path:^Memory_Evidenc
     for reset in resets {
         if reset.site.entry==m.entry { memory_lane_event(m,memory_loop_site(idx,reset.site),{item,.Reset,reset.possible}) }
     }
-    if path.stop==.Search_Limit { m.limited=true }
+    if !focused && path.stop==.Search_Limit { m.limited=true }
     return item
 }
 // Reverse reachability trims the candidate set. Only a matched overview
@@ -171,7 +175,8 @@ memory_lane_model :: proc(lookup:^Memory_Evidence_Index,c:^Catalog,entry:int,foc
                 priority:=0 if local else 1 if receiver else 2
                 if pass!=priority || pass==2 && !cleanup_reached_at(reached,a.value,1) { continue }
                 selection:=Memory_Evidence_Selection{.Outcome,ai,oi}
-                path:=Memory_Evidence{selection=selection,allocation=ai,call=x.call,allocator=x.allocator,fate=x.fate,stop=.Search_Limit}
+                path:=Memory_Evidence{selection=selection,allocation=ai,call=x.call,allocator=x.allocator,fate=x.fate,stop=.Search_Limit,
+                    stop_reason="Drawer outcome limit reached. Open this outcome in Lifecycle to trace it separately."}
                 clear(&resets)
                 if remaining>0 {
                     remaining-=1

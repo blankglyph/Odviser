@@ -1002,9 +1002,11 @@ memory_detail_sites :: proc(a:^Editor) {
     ctx:=&a.ui; v:=&a.cleanup_review; o:=&v.overview; idx:=&v.index
     ui.begin_panel(ctx,"Detail sites"); defer ui.end_panel(ctx)
     if v.tracking.panel { tracking_details(a); return }
-    if v.path_choice.valid && v.path_choice.selection.kind==.Outcome {
+    if v.path_choice.valid {
         path:=memory_selected_path(v,v.path_choice)
-        if path.lifetime.state!=.None {
+        if len(path.steps)==0 && path.stop!=.Complete {
+            row(ctx,44); ui.text(ctx,fmt.tprintf("No supported step · %s",memory_trace_reason(path)))
+        } else if v.path_choice.selection.kind==.Outcome && path.lifetime.state!=.None {
             row(ctx,42); ui.text(ctx,memory_lifetime_detail(a,path.lifetime))
         }
     }

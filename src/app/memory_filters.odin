@@ -781,7 +781,7 @@ memory_filter_panel :: proc(a:^Editor,total:int) {
             }
             switch r.trace {
             case .All:
-            case .Complete: detail=fmt.tprintf("Reaches its end · %s",detail)
+            case .Complete: detail=fmt.tprintf("Endpoint reached on this path · %s",detail)
             case .Incomplete: detail=fmt.tprintf("Trace incomplete: %s · %s",strings.to_lower(memory_stop_title(r.stop),context.temp_allocator),detail)
             }
             if r.intentional { detail=fmt.tprintf("Intentional · %s",detail) }

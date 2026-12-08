@@ -106,6 +106,12 @@ cleanup_classify_calls :: proc(b:^Cleanup_Builder,pts:map[int][dynamic]int) {
             else { r.reason=.Runtime_Value }
         }
         slice.sort(r.external_targets[:])
+        reason:=memory_call_reason(r.reason)
+        if r.reason==.External_Effects && len(r.external_targets)==1 && b.catalog.entries[r.external_targets[0]].kind==.Foreign {
+            reason=MEMORY_FOREIGN_STOP
+        }
+        if reason=="" && r.possible_external { reason="Additional call targets are unresolved" }
+        if reason!="" { for read in r.argument_reads { idx.opaque_reasons[read]=reason } }
         opaque[r.call]=r.possible_external || idx.points_limited || len(idx.call_targets[r.call])==0
     }
     // Receiving a function value does not prove an external API called it,

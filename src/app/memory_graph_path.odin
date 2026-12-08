@@ -180,7 +180,7 @@ memory_path_end :: proc(stop:e.Memory_Evidence_Stop) -> string {
     case .Async_Order: return "The order after this asynchronous transfer is unknown."
     case .Unknown_Origin: return "The origin of this value could not be established."
     case .Unknown_Continuation: return "No further step could be established for this instance."
-    case .Search_Limit: return "The evidence search reached its limit."
+    case .Search_Limit: return "The search budget for this evidence was exhausted."
     case .Invalid_Selection: return "This selection is unavailable."
     }
     return ""
@@ -251,7 +251,11 @@ memory_path_controls :: proc(a:^Editor) {
     }
     if link.step<0 && len(path.steps)>0 { row(ctx,42); ui.text(ctx,"Next step opens the first supported site on this path.") }
     if link.step==len(path.steps)-1 {
-        if reason:=memory_path_end(path.stop); reason!="" { row(ctx,42); ui.text(ctx,reason) }
+        row(ctx,42); ui.text(ctx,memory_branch_note(path))
+        if reason:=memory_trace_reason(path); reason!="" {
+            if link.step>=0 { row(ctx); ui.label(ctx,fmt.tprintf("Last supported step · %s",memory_endpoint_location(path.steps[link.step].site))) }
+            row(ctx,48); ui.text(ctx,reason)
+        }
     }
     columns(ctx,2,26)
     for delta in ([2]int{-1,1}) {

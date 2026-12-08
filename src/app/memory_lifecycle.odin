@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:path/filepath"
 import "core:strings"
 import e "../engine"
 import ui "../ui"
@@ -97,6 +98,26 @@ memory_stop_tint :: proc(stop:e.Memory_Evidence_Stop) -> ui.Color {
     }
     return MEMORY_UNCERTAIN
 }
+memory_trace_reason :: proc(path:e.Memory_Evidence)->string {
+    if path.stop_reason!="" { return path.stop_reason }
+    return memory_path_end(path.stop)
+}
+
+memory_endpoint_location :: proc(site:e.Cleanup_Site)->string {
+    loc:=site.source
+    if loc.file=="" { return "" }
+    return fmt.tprintf("%s:%d:%d",filepath.base(loc.file),loc.line,loc.column)
+}
+
+// A witness supports only the shown path, including when its endpoint is
+// conclusive. A collapsed comparison has not even queried its peer yet.
+memory_branch_note :: proc(path:e.Memory_Evidence)->string {
+    if path.branch.site.source.file!="" {
+        return fmt.tprintf("Shown branch only · %s = %s. Other paths need separate evidence.",memory_first_line(path.branch.site.text),"true" if path.branch.taken else "false")
+    }
+    return "This trace covers one path only. Other paths need separate evidence."
+}
+
 memory_endpoint_title :: proc(path:e.Memory_Evidence) -> string {
     if path.lifetime.state!=.None { return e.memory_lifetime_label(path.lifetime.state) }
     if path.stop!=.Complete { return memory_stop_title(path.stop) }
@@ -207,7 +228,6 @@ memory_lifecycle_band :: proc(a:^Editor,path:e.Memory_Evidence,panel_height:i32=
     }
     summary:=fmt.tprintf("%s · %s across %s",memory_endpoint_title(path),memory_count(last,"step","steps"),memory_count(procedures,"procedure","procedures"))
     if path.lifetime.state!=.None { summary=memory_lifetime_detail(a,path.lifetime) }
-    else if reason:=memory_path_end(path.stop); reason!="" { summary=fmt.tprintf("%s  ·  %s",summary,reason) }
     summary=fmt.tprintf("%s  ·  Click a step to inspect it. Double-click to open its procedure.",summary)
     caption:=ui.layout_next(ctx)
     ui.draw_control_text(ctx,fit_text(summary,f32(caption.w-12),14),caption,.SECONDARY_TEXT)
@@ -215,6 +235,15 @@ memory_lifecycle_band :: proc(a:^Editor,path:e.Memory_Evidence,panel_height:i32=
         v.lifecycle_unfolded=v.path_choice if layout.hidden>0 else {}
     }
     prior_y:=ui.get_layout(ctx).next_row
+    row(ctx,38); ui.text(ctx,memory_branch_note(path))
+    if reason:=memory_trace_reason(path); reason!="" {
+        site:=path.steps[last-1].site
+        row(ctx,26)
+        if button(ctx,fmt.tprintf("Last supported step · %s",memory_endpoint_location(site))) {
+            request_memory_site(a,site,.Source,false)
+        }
+        row(ctx,38); ui.text(ctx,reason)
+    }
     if why:=memory_release_detail(a,path); why!="" { row(ctx,20); ui.text(ctx,why) }
     if visit:=memory_summary_visit(&v.index,path); visit!="" { row(ctx,20); ui.text(ctx,visit) }
     memory_lifecycle_comparison(a,path)
@@ -292,12 +321,16 @@ memory_lifecycle_band :: proc(a:^Editor,path:e.Memory_Evidence,panel_height:i32=
         ui.draw_control_text(ctx,fit_text(detail,f32(r.w-16),14),{r.x+4,r.y+21,r.w-8,18},.SECONDARY_TEXT)
     }
     end:=lifecycle_node_rect(canvas,layout,last,LIFECYCLE_END_WIDTH)
+    if ui.button_pressed(ctx,ui.get_id(ctx,"Lifecycle endpoint"),end) {
+        memory_lifecycle_select(a,path,last-1,ctx.left_clicks>=2)
+    }
     tint:=memory_endpoint_tint(path)
     ui.draw_surface(ctx,end,tint)
     ui.draw_surface(ctx,{end.x+2,end.y+2,end.w-4,end.h-4},ctx.style.colors[.PANEL_BG],2)
     ui.draw_control_text(ctx,fit_text(memory_endpoint_title(path),f32(end.w-16),16),{end.x+4,end.y+2,end.w-8,18},.TITLE_TEXT)
     outcome:=memory_fate_title(path.fate) if path.fate!=.Unresolved else ""
     if path.possible && path.fate!=.Possibly_Released { outcome=fmt.tprintf("%s · possible",outcome) if outcome!="" else "Possible outcome" }
+    if path.stop!=.Complete || path.stop_reason!="" { outcome=memory_endpoint_location(path.steps[last-1].site) }
     ui.draw_control_text(ctx,fit_text(outcome,f32(end.w-16),14),{end.x+4,end.y+21,end.w-8,18},.SECONDARY_TEXT)
     ui.pop_clip_rect(ctx)
 

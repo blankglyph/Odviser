@@ -150,6 +150,7 @@ Cleanup_Index :: struct {
     evidence:[dynamic]Memory_Evidence_Step,
     local_bindings:[dynamic][2]int, // {value, assignment evidence}
     opaque_sites:map[int]Cleanup_Site, // read index -> enclosing call
+    opaque_reasons:map[int]string, // same read ID, after resolving procedure aliases
     boolean_args:map[[2]int]Cleanup_Predicate,
     resets:[dynamic]Cleanup_Reset,
     retirements:map[int][dynamic]Cleanup_Reset, // local ends and full resets through synchronous calls
@@ -1616,6 +1617,9 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         if unknown_arg && v.id!=0 {
             slot,_:=cleanup_lvalue(r,actual); cleanup_record_read(r,actual,v,slot,true)
             idx.opaque_sites[len(idx.reads)-1]=memory_source_site(r,n,source_slice(file,n.expr),v.binding)
+            if foreign_decl!=nil && foreign_decl.kind==.Foreign {
+                idx.opaque_reasons[len(idx.reads)-1]=MEMORY_FOREIGN_STOP
+            }
             if through { append(&argument_reads,len(idx.reads)-1) }
         }
         if field,ok:=arg.derived.(^ast.Field_Value); ok {
@@ -2837,6 +2841,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
     idx.call_bindings=make(map[int]map[int]Cleanup_Saved_Binding)
     idx.stop=stop
     idx.opaque_sites=make(map[int]Cleanup_Site)
+    idx.opaque_reasons=make(map[int]string)
     idx.call_result_names=make(map[int]string)
     idx.discarded_results=make(map[int]int)
     idx.additional_results=make(map[int][dynamic]int)

@@ -17,6 +17,7 @@ Memory_Evidence_Kind :: enum {
 Memory_Evidence_Step :: struct {
     kind:Memory_Evidence_Kind, site:Cleanup_Site, call:int,
 }
+MEMORY_FOREIGN_STOP :: "Foreign procedure · unknown effects on memory"
 Memory_Evidence_Stop :: enum {
     Complete, No_Release_Observed, Allocator_Managed, Opaque_Call, External_Result,
     Shared_Storage, Async_Order, Unknown_Origin, Unknown_Continuation, Search_Limit, Invalid_Selection,
@@ -47,6 +48,7 @@ Memory_Evidence :: struct {
     allocation,allocator,call:int, fate:Memory_Fate, possible:bool,
     outcome_record:int, // one-based when this witness follows an exact allocation outcome
     steps:[dynamic]Memory_Evidence_Step, stop:Memory_Evidence_Stop, work:int,
+    stop_reason:string, // more specific than the broad stop category, when supported
     lifetime:Memory_Lifetime_Evidence,
     release_reasons:bit_set[Memory_Release_Reason],
     branch,release_condition:Memory_Branch_Witness,
@@ -392,6 +394,7 @@ Evidence_Hit :: struct {
     node:int, step:Memory_Evidence_Step, stop:Memory_Evidence_Stop, allocation:int,
     warning_frame:int,
     release:int, // one-based index for a witnessed release
+    stop_reason:string,
 }
 evidence_start :: proc(q:^Evidence_Search,value,layer,entry,order,frame:int,guard:Cleanup_Predicate) {
     clear(&q.nodes); clear(&q.seen)
@@ -491,7 +494,7 @@ evidence_outcome :: proc(q:^Evidence_Search,x:Memory_Outcome,receiver_frame:int,
         if last_order<0 && last.stop!=.Shared_Storage && evidence_has_site(n.edge) &&
            (!reached_receiver || x.call==0 || receiver) { last.node=head }
         if x.fate==.Released && idx.uncertain_receiver[value] {
-            shared=head; last={node=head,stop=.Shared_Storage}; continue
+            shared=head; last={node=head,stop=.Shared_Storage,stop_reason="Ambiguous receiver · the release may target another object"}; continue
         }
         items:=q.e.observations[value]
         for ob in items {
@@ -532,6 +535,7 @@ evidence_outcome :: proc(q:^Evidence_Search,x:Memory_Outcome,receiver_frame:int,
             if !evidence_in_entry(q,n.key,site.entry) || !evidence_in_order(n.key,site,false) { continue }
             if evidence_site_guard(q,n.guard,site,n.frame)==GUARD_FALSE { continue }
             hit:=Evidence_Hit{node=head,step={kind,site,q.frames[n.frame].call},stop=stop}
+            if kind==.Opaque_Call { hit.stop_reason=idx.opaque_reasons[ob.index] }
             if ob.kind==.Release { hit.release=ob.index+1 }
             if other_branch && kind==.Field_Store {
                 if stored.step.site.source.file=="" { stored=hit }
@@ -790,7 +794,7 @@ evidence_for_outcome :: proc(q:^Evidence_Search,ai,oi:int,other_branch:=false) {
     }
     evidence_route(q,hit.node,false)
     if hit.step.site.source.file!="" { evidence_emit(q,hit.step) }
-    r.stop=hit.stop
+    r.stop=hit.stop; r.stop_reason=hit.stop_reason
     if q.limited { return }
     if hit.stop==.No_Release_Observed {
         // A drop is an inference at the last supported binding/use. There
@@ -942,6 +946,7 @@ evidence_for_store :: proc(q:^Evidence_Search,si,allocator:int) {
             clear(&r.steps); append(&r.steps,..candidate.steps[:])
             r.allocator=candidate.allocator; r.call=candidate.call if candidate.call!=0 else r.call
             r.fate=candidate.fate; r.possible=candidate.possible; r.stop=candidate.stop
+            r.stop_reason=candidate.stop_reason
             r.outcome_record=candidate.outcome_record; r.branch=candidate.branch
             r.release_reasons=candidate.release_reasons; r.release_condition=candidate.release_condition; r.lifetime=candidate.lifetime
             return
@@ -1081,8 +1086,14 @@ memory_evidence :: proc(e:^Memory_Evidence_Index,selection:Memory_Evidence_Selec
     case .Warning: evidence_for_warning(&q,selection.index)
     case .Store: evidence_for_store(&q,selection.index,selection.outcome)
     }
-    if q.limited || q.conditions.limited { r.stop=.Search_Limit }
+    if q.limited || q.conditions.limited {
+        r.stop=.Search_Limit
+        r.stop_reason="Evidence search budget exhausted" if r.work>=q.budget else "Condition search limit reached" if q.conditions.limited else "Evidence depth limit reached"
+    }
     if r.fate==.Possibly_Released && r.stop==.Shared_Storage { r.release_reasons+={.Object_Identity} }
+    if .Object_Identity in r.release_reasons && (r.stop==.Complete || r.stop==.Shared_Storage) {
+        r.stop_reason="Ambiguous receiver · the release may target a different object"
+    }
     if selection.kind==.Outcome && memory_managed_fate(r.fate) && r.stop!=.Complete {
         r.lifetime={.No_Match if r.stop==.Allocator_Managed else .Incomplete,0,r.stop}
     }

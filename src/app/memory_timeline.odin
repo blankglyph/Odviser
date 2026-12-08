@@ -243,6 +243,7 @@ memory_timeline_panel :: proc(a:^Editor,bounds:ui.Rect) {
         else if slice.contains(step.hazards[:],v.track) { status="Use after release" }
         summary=fmt.tprintf("%s   |   %s: %s",summary,t.tracks[v.track].name,status)
     }
+    if t.has_branch { summary=fmt.tprintf("Shown branch only · %s",summary) }
     ui.draw_control_text(ctx,fit_text(summary,f32(heading.w-12),16),heading,.TEXT)
     legend:=ui.Rect{x,y,width,21}
     legend_height:=memory_legend(ctx,legend,false)

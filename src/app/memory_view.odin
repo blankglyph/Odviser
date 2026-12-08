@@ -337,8 +337,10 @@ memory_status :: proc(trace:^e.Memory_Trace,id,at:int) -> string {
         if trace.steps[t.last].reset_arena!="" { return fmt.tprintf("Arena reset at step %d",t.last+1) }
         return "Released here" if at==t.last else fmt.tprintf("Released at step %d",t.last+1)
     }
+    if t.instance!=nil && t.instance.stop==.Search_Limit {
+        return "Selected lifecycle · search limited" if t.instance.focused else "Drawer background search limited"
+    }
     if t.uncertain>=0 && at>=t.uncertain { return "Lifetime uncertain after this operation" }
-    if t.instance!=nil && t.instance.stop==.Search_Limit { return "No end established within the search limit" }
     if t.incoming && t.instance==nil { return "Incoming storage of unknown origin" }
     if trace.steps[at].label=="Exit" { return "No end traced on this path" }
     return "Live on this path"
@@ -349,6 +351,7 @@ memory_inspector :: proc(a:^Editor,g:^e.Graph) {
     if len(t.steps)==0 { row(ctx,44); ui.text(ctx,t.message); return }
     s:=t.steps[v.cursor]
     row(ctx); ui.label(ctx,fmt.tprintf("After %d · %s",v.cursor+1,s.label))
+    if t.has_branch { row(ctx,42); ui.text(ctx,"Shown branch only. Switch branches to inspect other paths.") }
     if s.iteration_title!="" { row(ctx); ui.label(ctx,s.iteration_title) }
     if s.branch && len(s.arms)>0 {
         for title,i in s.arms {
@@ -377,7 +380,15 @@ memory_inspector :: proc(a:^Editor,g:^e.Graph) {
             row(ctx); ui.text(ctx,fmt.tprintf("Allocator · %s",x.storage if x.storage!="" else "Unknown"))
             if x.caller!="" { row(ctx); ui.text(ctx,fmt.tprintf("Caller · %s",x.caller)) }
             row(ctx); ui.text(ctx,fmt.tprintf("Overview outcome · %s",memory_fate_title(x.fate)))
-            if reason:=memory_path_end(x.stop); reason!="" { row(ctx); ui.text(ctx,reason) }
+            reason:=x.stop_reason if x.stop_reason!="" else memory_path_end(x.stop)
+            if reason!="" {
+                label:="Selected lifecycle" if x.focused else "Drawer background trace"
+                row(ctx); ui.label(ctx,label)
+                if x.endpoint.source.file!="" {
+                    row(ctx); if button(ctx,fmt.tprintf("Last supported step · %s",memory_endpoint_location(x.endpoint))) { request_memory_site(a,x.endpoint,.Source,false) }
+                }
+                row(ctx,48); ui.text(ctx,reason)
+            }
         }
         row(ctx); ui.label(ctx,"Known references after this step")
         found:=false

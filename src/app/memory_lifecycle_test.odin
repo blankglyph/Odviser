@@ -224,6 +224,7 @@ memory_lifecycle_explains_allocator_and_object_uncertainty :: proc(t:^testing.T)
                 path:=memory_selected_path(v,{true,{.Outcome,ai,oi}})
                 testing.expectf(t,example.reason in path.release_reasons,"%s: %v, %v",example.procedure,path.stop,path.release_reasons)
                 testing.expect(t,strings.contains(memory_release_detail(a,path),example.label))
+                if example.reason==.Object_Identity { testing.expect(t,strings.contains(memory_trace_reason(path),"Ambiguous receiver")) }
                 testing.expect(t,.Conditional not_in path.release_reasons && path.branch.site.source.file=="")
                 found=true
             }

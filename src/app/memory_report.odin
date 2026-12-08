@@ -19,6 +19,8 @@ Memory_Report_Path :: struct {
     query:e.Memory_Evidence_Selection,
     allocation_id,allocation_site,caller_id,caller_site,allocator_id,allocator_site:int,
     allocator,fate,stop,uncertainty,ownership,result_binding:string,
+    path_scope:string,
+    last_supported_site:int `json:",omitempty"`,
     allocator_lifetime:string `json:",omitempty"`,
     reset_site:int `json:",omitempty"`,
     possible,outcome_limited,ordering_limited:bool, work:int, caller_chain:[dynamic]int, steps:[dynamic]Memory_Report_Step,
@@ -83,7 +85,8 @@ report_path :: proc(b:^Memory_Report_Builder,q:e.Memory_Evidence_Selection)->int
     defer if !cached { delete(p.steps) }
     result:=Memory_Report_Path{query=q,allocation_id=p.allocation,caller_id=p.call,allocator_id=p.allocator,
         allocator="unresolved",fate=memory_fate_title(p.fate),possible=p.possible,work=p.work,
-        stop=fmt.aprintf("%v",p.stop),uncertainty=memory_path_end(p.stop)}
+        stop=fmt.aprintf("%v",p.stop),uncertainty=memory_trace_reason(p),path_scope=strings.clone(memory_branch_note(p))}
+    if result.uncertainty!="" && len(p.steps)>0 { result.last_supported_site=report_site(b,p.steps[len(p.steps)-1].site) }
     if p.lifetime.state!=.None && q.kind==.Outcome {
         result.allocator_lifetime=e.memory_lifetime_label(p.lifetime.state)
         if p.lifetime.reset>0 { result.reset_site=report_site(b,idx.resets[p.lifetime.reset-1].site) }

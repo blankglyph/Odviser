@@ -64,6 +64,8 @@ memory_report_markdown :: proc(r:^Memory_Report)->string {
         if p.outcome_limited { strings.write_string(&b,"The analyzer reached the search limit for this outcome.\n") }
         if p.ordering_limited { strings.write_string(&b,"Call ordering is partial for this allocation instance.\n") }
         if p.ownership!="" { memory_report_block(&b,p.ownership) }
+        memory_report_block(&b,p.path_scope)
+        if p.last_supported_site>0 { fmt.sbprintf(&b,"Last supported step · %s\n",memory_report_site_link(p.last_supported_site)) }
         if p.uncertainty!="" { memory_report_block(&b,p.uncertainty) }
         for step,j in p.steps {
             fmt.sbprintf(&b,"%d. %s · %s",j+1,step.kind,memory_report_site_link(step.site))
