@@ -1,0 +1,175 @@
+package main
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:strconv"
+import e "../engine"
+
+capture_resets :: proc() {
+    v:=&editor.cleanup_review; idx:=&v.index
+    for r,i in idx.resets {
+        v.reset=i; v.result=e.cleanup_findings(idx,i)
+        emit("resets","site",site(r.site),"operation",reset_timeline_operation(r),"previous",reset_timeline_previous(idx,r),
+             "arena",groups_for(r.arena),"requested",groups_for(r.requested),"shared",r.shared,"scoped",r.scoped,"default_temp",r.default_temp_only,"cleanup",r.allocator_cleanup,
+             "destroys",r.destroys,"implicit",r.implicit_guard,"conditional",r.conditional_guard,
+             "match",v.result.match,"limited",v.result.limited)
+        for c in r.callers { emit("reset_callers","reset",i,"call",call_site(c.call),"guard",guard(c.guard)) }
+        for f in v.result.items { emit("findings","reset",i,"kind",f.kind,"site",site(f.site),"allocation",f.allocation) }
+        for section in Cleanup_Section {
+            v.section=section; timeline:=build_reset_timeline(editor,r)
+            emit("timelines","reset",i,"section",section,"start",timeline.start,"cut",timeline.cut_title,"rows",timeline.rows)
+        }
+    }
+    memory_invalidation_prepare(v)
+    for id,i in v.invalidation.order {
+        event:=v.invalidation.index.events[id]
+        memory_invalidation_select(v,id)
+        result:=v.invalidation.result
+        emit("invalidation","kind",event.kind,"site",site(event.site),"reset",event.reset,"effective",event.effective,
+             "possible",event.possible,"borrows",event.borrows,"limited",result.limited)
+        for b,j in result.backings {
+            emit("backings","event",i,"site",site(b.site),"possible",b.possible)
+            for ref in b.refs {
+                uses:[dynamic]int
+                for use in ref.uses { append(&uses,site(use)) }
+                emit("references","event",i,"backing",j,"site",site(ref.site),"call",call_site(ref.call),"possible",ref.possible,"uses",uses)
+            }
+            for c in b.clones {
+                emit("clones","event",i,"backing",j,"site",site(c.site),"use",site(c.use),"shares",c.shares_event,"release",site(c.released))
+            }
+        }
+    }
+}
+
+capture_map :: proc() {
+    v:=&editor.cleanup_review; m:=&v.map_model; o:=&v.overview
+    emit("map","total",m.total,"instances",m.instances,"sites",m.sites,"allocators",m.allocators,
+         "more_stores",m.more_stores,"owners",m.owners,"summary",memory_map_summary(m))
+    for s,i in m.sources {
+        emit("sources","title",memory_map_source_title(editor,s),"allocators",s.allocators,"other",s.other,"unresolved",s.unresolved,
+             "instances",s.instances,"sites",s.sites,"outcomes",s.outcomes,"details",memory_map_outcomes(m,{kind=.Source,source=i}))
+        for fate in MAP_FATE_ORDER {
+            emit("edges","source",i,"fate",fate,"weight",len(s.refs[fate]),"details",memory_map_outcomes(m,{kind=.Edge,source=i,fate=fate}))
+        }
+        for j:=-1; j<min(len(m.owners),MAP_OWNER_LIMIT); j+=1 {
+            owner:= -1 if j<0 else m.owners[j].owner
+            pick:=Memory_Map_Pick{kind=.Owner_Link,source=i,owner=owner}
+            emit("links","source",i,"owner",owner,"details",memory_map_stores(m,o,pick))
+        }
+    }
+    for fate in MAP_FATE_ORDER {
+        t:=m.top[fate]
+        emit("fates","fate",fate,"count",m.fates[fate],"lifetimes",m.lifetimes[fate],"ties",t.ties,
+             "top",decl(t.entry) if t.count>0 else 0,"largest",t.count,"details",memory_map_outcomes(m,{kind=.Fate,fate=fate}))
+    }
+    for x in m.owners {
+        emit("owner_cards","owner",x.owner,"details",memory_map_stores(m,o,{kind=.Owner,owner=x.owner}))
+    }
+    emit("remainder","details",memory_map_stores(m,o,{kind=.More_Owners}))
+}
+
+capture_lists :: proc() {
+    v:=&editor.cleanup_review
+    for section in Overview_Section {
+        memory_list_prepare(editor,section)
+        list:=&v.lists[section]
+        if section==.Warnings || section==.Notes { memory_list_traces(editor,list) }
+        for &r in list.rows {
+            emit("list_rows","section",section,"item",r.item,"title",r.title,"detail",r.detail,"kind",r.kind,
+                 "level",r.level,"members",r.members,"paths",r.paths,"trace",r.trace,"stop",r.stop,"places",r.places)
+        }
+        filters:[dynamic]Memory_List_Filter; append(&filters,Memory_List_Filter{},Memory_List_Filter{intentional_only=true})
+        for group in Memory_Group {
+            if group==.List { continue }
+            if group==.Backing || group==.Invalidation || group==.Use { if section!=.Borrows { continue } }
+            append(&filters,Memory_List_Filter{group=group})
+        }
+        if section==.Warnings || section==.Notes {
+            for level in Memory_Level { if level!=.All { append(&filters,Memory_List_Filter{level=level}) } }
+            for t in Memory_Trace_Filter { if t!=.All { append(&filters,Memory_List_Filter{trace=t}) } }
+        }
+        for word in ([3]string{"alloc","no_such_match_937","free .odin"}) {
+            f:Memory_List_Filter; f.length=copy(f.bytes[:],transmute([]u8)word); append(&filters,f)
+        }
+        for &f in filters {
+            list.filter=f; memory_list_project(list)
+            emit("filters","section",section,"group",f.group,"level",f.level,"trace",f.trace,"intentional",f.intentional_only,
+                 "search",string(f.bytes[:f.length]),"hits",list.hits,"count",list.count,"matched",list.matched)
+        }
+        list.filter={}
+    }
+}
+capture_view :: proc(scope:e.Memory_Scope) {
+    memory_scope_apply(editor,scope)
+    v:=&editor.cleanup_review; projection:=&v.scope.projection
+    emit("view","kind",scope.kind,"entry",decl(scope.entry) if scope.kind==.Entry else 0,"call",call_site(scope.call),
+         "name",memory_scope_label(editor,scope),"counts",v.section_counts,"incomplete",projection.incomplete,
+         "uncertain",projection.reach.uncertain)
+    for entry in v.scope.graph.procedures {
+        if projection.reach.entries[entry] { emit("reach","declaration",decl(entry)) }
+    }
+    report:=build_memory_report(editor,.Overview)
+    for &p in report.paths {
+        // caller_site is the semantic replacement for this transient graph ID.
+        // Retain work because the JSON export exposes it to the user.
+        p.caller_id=0
+    }
+    emit("report","limits",report.limits,"rows",report.rows,"paths",report.paths,
+         "sites",report.sites,"lifetimes",report.allocator_lifetimes,"error",report.review_error)
+    capture_map()
+    capture_lists()
+}
+
+main :: proc() {
+    if len(os.args)!=8 { os.exit(2) }
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    e.eq_workers,_=strconv.parse_int(os.args[5]); e.eq_seed,_=strconv.parse_int(os.args[6])
+    a:=new(Editor); editor=a; sites.a=a
+    a.root=e.absolute_path(os.args[1]); a.include_tests=os.args[3]=="include"
+    work:=e.absolute_path(os.args[2])
+    a.catalog=new(e.Catalog)
+    a.catalog^=e.build_catalog(a.root,&e.Config{odin_root=ODIN_ROOT},cache_path=e.index_cache_path(work))
+    for d in a.catalog.diagnostics { if !d.warning { fmt.eprintln(d.message); os.exit(4) } }
+    v:=&a.cleanup_review; v.ready=true
+    mem.dynamic_arena_init(&v.index_arena); mem.dynamic_arena_init(&v.result_arena)
+    key:=e.memory_cache_key(a.catalog,a.include_tests); file:=e.memory_cache_path(work,a.include_tests)
+    hit:=e.load_memory_cache(file,key,&v.index,&v.overview)
+    if hit!=(os.args[4]=="cached") { fmt.eprintln("unexpected cache hit/miss",hit); os.exit(5) }
+    if !hit {
+        v.index=e.build_cleanup_index(a.catalog,a.include_tests)
+        v.overview=e.memory_overview(&v.index,a.catalog)
+        if !e.save_memory_cache(file,key,&v.index,&v.overview) { fmt.eprintln("snapshot save failed"); os.exit(6) }
+    }
+    if e.count_changed_sources(a.root,&a.catalog.analysis_settings,a.catalog.sources[:],verify_content=true,
+                               imported_directories=a.catalog.imported_directories[:])!=0 { os.exit(7) }
+    emit("execution","hit",hit,"indexed",e.eq_cached_files,"workers",e.eq_workers,"seed",e.eq_seed,"tasks",e.eq_tasks)
+    emit("config","target",memory_report_target(a),"include_tests",a.include_tests)
+    for d,i in a.catalog.entries {
+        if d.project_source && d.active && d.kind==.Procedure && d.body!=nil && (a.include_tests || !d.test_file) {
+            emit("declarations","site",decl(i),"end",d.body.end.line)
+        }
+    }
+    v.map_model=build_memory_map(&v.index,&v.overview)
+    v.lookup=e.memory_evidence_index(&v.index,&v.overview)
+    memory_scope_prepare(a); memory_section_counts(v)
+    capture_engine(os.args[7]=="budget")
+    capture_resets()
+    capture_view({})
+    if os.args[7]=="scopes" {
+        packages:map[string]bool
+        for entry in v.scope.graph.procedures {
+            d:=a.catalog.entries[entry]
+            if d.package_path not_in packages {
+                packages[d.package_path]=true
+                capture_view({kind=.Package,entry=entry,package_path=d.package_path})
+            }
+            capture_view({kind=.Entry,entry=entry})
+            for call in v.scope.graph.calls[entry] { capture_view({kind=.Subtree,call=call}) }
+        }
+        capture_view({})
+    }
+    emit("dictionary","sites",sites.sites,"decisions",decisions)
+    emit("finished","ok",true)
+}

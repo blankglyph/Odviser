@@ -1,0 +1,19 @@
+package engine
+
+import "core:sync"
+import "core:time"
+
+eq_workers,eq_seed,eq_cached_files,eq_tasks:int
+
+eq_count :: proc(normal:int)->int {
+    if eq_workers>0 { return eq_workers }
+    return normal
+}
+eq_jitter :: proc(task:int) {
+    sync.atomic_add(&eq_tasks,1)
+    if eq_seed==0 { return }
+    // Perturb task completion only. Never change task IDs or merge order.
+    n:=u32(task)*2654435761 + u32(eq_seed)*2246822519
+    n=(n ~ (n>>16))*3266489917
+    if n%4==0 { time.sleep(time.Duration(1+n%175)*time.Microsecond) }
+}

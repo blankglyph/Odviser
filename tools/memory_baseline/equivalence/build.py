@@ -1,0 +1,59 @@
+"""Stage the app, substituting a headless main and scheduler probes in the copy."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+
+
+def patch(path, old, new):
+    source = path.read_text(encoding="utf8")
+    if source.count(old) != 1:
+        raise ValueError(f"Review equivalence adapter for {path.name}: {old!r}")
+    path.write_text(source.replace(old, new), encoding="utf8")
+
+
+def stage(root, folder):
+    src = folder / "src"
+    shutil.copytree(root / "src", src, ignore=shutil.ignore_patterns(".odviser", ".git", "build"))
+    runtime = "tests/fixtures/memory_runtime"
+    shutil.copytree(root/runtime, folder/runtime)
+    app, engine = src / "app", src / "engine"
+    patch(app/"main.odin", "main :: proc() {", "interactive_main :: proc() {")
+    for name in ("capture", "views", "schedule"):
+        dest = engine if name == "schedule" else app
+        shutil.copyfile(HERE/(name+".odin.in"), dest/("equivalence_"+name+".odin"))
+    for name, task in [("catalog", "index:=sync.atomic_add(&work.next,1)"),
+                       ("memory_parallel_searches", "i:=sync.atomic_add(&job.next,1)"),
+                       ("memory_order", "i:=sync.atomic_add(&job.next,1)"),
+                       ("memory_evidence", "i:=sync.atomic_add(&b.next,1)"),
+                       ("memory_scope_traces", "i:=sync.atomic_add(&b.next,1)")]:
+        path = engine/(name+".odin")
+        patch(path, task, task+"; eq_jitter("+task.split(":")[0]+")")
+        if name != "memory_evidence":
+            normal = "os.get_processor_core_count()" + ("" if name == "catalog" else "-1")
+            patch(path, normal, f"eq_count({normal})")
+    hit = "if record:=load_index_record(cache,block); record!=nil {"
+    patch(engine/"catalog.odin", hit, hit+" sync.atomic_add(&eq_cached_files,1)")
+
+
+def build(root, folder):
+    stage(root, folder)
+    exe = folder / ("capture.exe" if os.name == "nt" else "capture")
+    subprocess.run(["odin","build","src/app","-o:minimal","-out:"+str(exe)], cwd=folder, check=True)
+    if os.name == "nt":
+        vendor = Path(subprocess.check_output(["odin", "root"], text=True).strip())/"vendor/sdl3"
+        for name in ("SDL3.dll", "ttf/SDL3_ttf.dll"):
+            shutil.copy2(vendor/name, folder)
+    return exe
+
+
+def fingerprint(root):
+    h = hashlib.sha256()
+    for path in sorted((root/"src").rglob("*.odin")):
+        h.update(path.relative_to(root).as_posix().encode()+b"\0"+hashlib.sha256(path.read_bytes()).digest())
+    return h.hexdigest()
+

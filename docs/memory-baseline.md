@@ -1,5 +1,7 @@
 # Memory overview baseline
 
+For strict comparisons across revisions, schedules, cache transitions, evidence and UI queries, run the [Memory equivalence suite](memory-equivalence.md). The anchor checks here remain useful for independent expectations.
+
 Run the baseline against the [checked-in fixture](../tests/fixtures/memory_baseline) from the repository root with Odin and Python on your PATH.
 
 ```powershell

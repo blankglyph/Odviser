@@ -1,0 +1,233 @@
+package main
+
+// Test-only entry point in a disposable copy of the app package. Array references
+// denote positions in the emitted ordered result tables, never solver value IDs.
+import "core:encoding/json"
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import e "../engine"
+
+editor: ^Editor
+sites: Memory_Report_Builder
+variables, predicates: map[int]int
+decisions: [dynamic][3]int
+
+emit :: proc(table:string, pairs:..any) {
+    row:=make(map[string]any)
+    for i:=0; i<len(pairs); i+=2 { row[pairs[i].(string)]=pairs[i+1] }
+    data,err:=json.marshal(row,{use_enum_names=true})
+    if err!=nil { fmt.eprintln(err); os.exit(3) }
+    fmt.println(table,string(data))
+    delete(data); delete(row)
+}
+
+// Intern only reachable decisions. Complemented edges retain their sign.
+// Anonymous variables are alpha-renamed on first encounter, sharing preserved.
+guard :: proc(p:e.Cleanup_Predicate)->int {
+    if p<0 { return -guard(-p) }
+    if p<=1 { return int(p) }
+    if id,ok:=predicates[int(p)]; ok { return id }
+    idx:=&editor.cleanup_review.index
+    n:=e.cleanup_decision_at(&idx.conditions,p)
+    if n.variable not_in variables {
+        variables[n.variable]=len(variables)+1
+        parameter,formal:=idx.release_params[n.variable]
+        anchor,arg:=0,-1
+        if formal { anchor=decl(parameter[0]); arg=parameter[1] }
+        else {
+            for path,i in idx.paths {
+                if path.fork==n.variable && path.arm==1 {
+                    anchor=site(idx.type_memory.conditions[i]); break
+                }
+            }
+        }
+        emit("variables","site",anchor,"parameter",arg)
+    }
+    low:=guard(n.low); high:=guard(n.high)
+    append(&decisions,[3]int{variables[n.variable],low,high})
+    predicates[int(p)]=len(decisions)+1
+    return len(decisions)+1
+}
+site :: proc(s:e.Cleanup_Site)->int { return report_site(&sites,s) }
+decl :: proc(i:int)->int { return site(report_declaration(editor,i)) if i>=0 else 0 }
+call_site :: proc(i:int)->int {
+    if i==0 { return 0 }
+    return site(editor.cleanup_review.index.call_sites[i])
+}
+Proof_Step :: struct { kind:e.Memory_Evidence_Kind, site,caller:int }
+steps :: proc(path:[]e.Memory_Evidence_Step)->(out:[dynamic]Proof_Step) {
+    for x in path { append(&out,Proof_Step{x.kind,site(x.site),call_site(x.call)}) }
+    return
+}
+proof :: proc(q:e.Memory_Evidence_Selection,probe:=false) {
+    v:=&editor.cleanup_review
+    p:e.Memory_Evidence
+    if probe { p=e.memory_evidence(&v.lookup,q,limit=1,total_limit=1) }
+    else { p=memory_selected_path(v,{true,q}) }
+    emit("proofs","query",q,"budget_probe",probe,"steps",steps(p.steps[:]),"stop",p.stop,"reason",p.stop_reason,
+         "possible",p.possible,"ownership",p.ownership,"outcome",p.outcome_record,"allocation",p.allocation,
+         "allocator",p.allocator,"caller",call_site(p.call),"fate",p.fate,"lifetime",p.lifetime,
+         "reasons",fmt.aprintf("%v",p.release_reasons),"branch",site(p.branch.site),"taken",p.branch.taken,
+         "release_condition",site(p.release_condition.site),"release_taken",p.release_condition.taken)
+}
+reset_query :: proc(subject:e.Memory_Reset_Subject,allocator:= -1) {
+    v:=&editor.cleanup_review
+    emit("reset_queries","subject",subject,"allocator",allocator,"result",e.memory_reset_evidence(&v.index,&v.overview,subject,allocator))
+}
+// Resolve solver handles to the published groups. Some internal inputs have
+// no group. Keep them explicitly separate from the null handle.
+groups_for :: proc(id:int)->(groups:[dynamic]int) {
+    if id==0 { return }
+    for g,i in editor.cleanup_review.overview.allocators { if g.identity==id { append(&groups,i) } }
+    if len(groups)==0 { append(&groups,-1) }
+    return
+}
+
+capture_engine :: proc(budget:bool) {
+    v:=&editor.cleanup_review; idx:=&v.index; o:=&v.overview
+    emit("analysis","allocator_limited",idx.allocator_limited,"widened_loops",len(idx.widened_loops),
+         "conditions_limited",idx.conditions.limited,"order_limited",o.order_limited)
+    for g,i in o.allocators {
+        effects:=[dynamic]e.Memory_Release_Effect{}
+        for ri in g.releases { append(&effects,g.effects[ri]) }
+        emit("allocators","kind",g.kind,"name",g.label,"qualified",g.qualified_label,"site",site(g.site),
+             "has_site",g.has_site,"allocations",g.allocations,"site_count",g.site_count,"stores",g.stores,
+             "resets",g.resets,"releases",g.releases,"effects",effects,"free_mode",g.free_mode,
+             "backing",g.backing_allocator,"internals",g.internals_allocator,"capabilities",g.caps)
+        if h:=g.interface; h!=nil {
+            parents,metadata:[dynamic]int
+            for id in h.parents { append(&parents,..groups_for(id)[:]) }
+            for id in h.metadata { append(&metadata,..groups_for(id)[:]) }
+            emit("interfaces","allocator",i,"kind",h.kind,"implementation",decl(h.implementation),
+                 "site",site(h.site),"parents",parents,"metadata",metadata,"mixed",h.mixed,"limited",h.limited,
+                 "forwards",fmt.aprintf("%v",h.forwards))
+            for c in h.configurations {
+                emit("configurations","allocator",i,"site",site(c.site),"backing",groups_for(c.backing),"internals",groups_for(c.internals))
+            }
+        }
+        for si in g.stores { proof({.Store,si,i}) }
+        if len(g.resets)>0 {
+            for ai in g.allocations { reset_query({.Allocation,ai},i) }
+            for si in g.stores { reset_query({.Store,si},i) }
+            for ri in g.releases { reset_query({.Release,ri},i) }
+        }
+    }
+    for x in idx.allocator_events {
+        emit("allocator_events","site",site(x.site),"kind",x.kind,"handle",groups_for(x.handle),"guard",guard(x.flag))
+    }
+    for x in idx.allocator_resizes {
+        emit("resizes","site",site(x.site),"allocator",groups_for(x.allocator),"operation",x.op,
+             "zero",x.zero,"fresh",x.fresh,"in_place",x.in_place,"grows",x.grows,"retains_old",x.retains_old,"success",guard(x.success))
+    }
+    for ledger in o.bookkeeping {
+        growth,destroy:[dynamic]int
+        for s in ledger.growth { append(&growth,site(s)) }
+        for s in ledger.destroy { append(&destroy,site(s)) }
+        emit("bookkeeping","wrapper",ledger.wrapper,"funding",ledger.funding,"field",ledger.field,
+             "growth",growth,"destroy",destroy,"resets",ledger.resets,"effect",ledger.destroy_effect)
+    }
+    for a,i in idx.allocations {
+        m:=o.allocations[i]
+        emit("allocations","site",site(a.site),"guard",guard(a.site.guard),"owns_allocator",a.owns_allocator,
+             "grows_existing",a.grows_existing,"fate",m.fate,"kinds",fmt.aprintf("%v",m.allocators),
+             "order_limited",m.order_limited,"outcomes",len(m.outcomes))
+        for x,j in m.outcomes {
+            chain:[dynamic]int
+            for f:=x.path; f!=nil; f=f.outer { append(&chain,call_site(f.call)) }
+            replacement:=0
+            if x.replacement>0 { replacement=site(idx.loop_replacements[x.replacement-1].site) }
+            emit("outcomes","allocation",i,"site",site(e.memory_outcome_site(idx,i,x)),"caller",call_site(x.call),
+                 "chain",chain,"binding",x.result,"allocator",x.allocator,"boundary",x.boundary,
+                 "replacement",replacement,"fate",x.fate,"limited",x.limited,"lifetime",x.lifetime)
+            proof({.Outcome,i,j})
+            if v.paths[{.Outcome,i,j}].branch.site.source.file!="" { proof({.Other_Branch,i,j}) }
+            if budget { proof({.Outcome,i,j},true) }
+        }
+        if len(idx.resets)>0 { reset_query({.Allocation,i}) }
+    }
+    for p in o.procedures {
+        results:[dynamic][2]int
+        for r in p.call_results { append(&results,[2]int{r.allocation,r.outcome_index}) }
+        emit("procedures","declaration",decl(p.entry),"sites",p.site_count,"indirect",p.indirect,
+             "async",p.async_rows,"boundaries",p.boundaries,"allocations",p.allocations,"releases",p.releases,
+             "possible_releases",p.possible_releases,"call_results",results,"frees",p.frees,
+             "returns_memory",p.returns_memory,"takes_allocator",p.takes_allocator,"uses_temp",p.uses_temp)
+    }
+    for r,i in idx.releases {
+        emit("releases","site",site(r.site),"guard",guard(r.guard),"allocator_sources",groups_for(r.allocator),"through",decl(r.through-1),"argument",r.argument,
+             "descriptor",r.descriptor_argument,"effect",o.release_effects[i],"route",o.release_routes[i])
+        proof({.Field_Release,i,0})
+        if len(idx.resets)>0 { reset_query({.Release,i}) }
+    }
+    for s,i in idx.stores {
+        emit("stores","site",site(s.site),"guard",guard(s.site.guard),"kind",s.kind,"unknown",s.unknown)
+        proof({.Store,i,-1})
+        if budget { proof({.Store,i,-1},true) }
+        if len(idx.resets)>0 { reset_query({.Store,i}) }
+    }
+    for x in o.owners {
+        emit("owners","label",x.label,"status",x.status,"context_status",x.context_status,"has_context",x.has_context,
+             "stores",x.stores,"releases",x.releases,"possible",x.possible_releases,"unreleased",x.unreleased_stores,"allocators",x.allocators)
+    }
+    for x,i in idx.ownership {
+        emit("ownership","site",site(x.site),"state",x.state,"field",x.field,"flag",x.flag,"release",x.release,
+             "caller",call_site(x.call),"guarded",x.guarded_release,"disabled",x.release_disabled,"default",x.default_flag,
+             "limited",x.limited,"steps",steps(x.steps))
+        proof({.Ownership,i,0})
+    }
+    for w,i in o.warnings {
+        emit("warnings","kind",w.kind,"level",memory_finding_level(o,w),"possible",w.possible,"prior_iteration",w.prior_iteration,
+             "site",site(w.site),"related",site(w.related),"has_related",w.has_related,"guard",guard(w.condition),
+             "allocator",w.allocator,"allocation",w.allocation,"owner",w.owner,"outcome",w.outcome,"reset_subject",w.reset_subject,
+             "earlier_release",w.earlier_release,"second_release",w.second_release,"borrow",w.borrow_row,"async",w.async_row,
+             "boundary",w.boundary,"backing_access",w.backing_access,"backing_move",w.backing_move,"ordered_fate",w.ordered_fate,
+             "ordered_call",call_site(w.ordered_call),"steps",steps(w.ordered_steps))
+        proof({.Warning,i,0})
+    }
+    for x in idx.backing_borrows {
+        emit("borrow_origins","site",site(x.site),"parent",x.parent,"alternatives",x.alternatives,
+             "left",guard(x.guards[0]),"right",guard(x.guards[1]),"unknown",x.unknown,
+             "uncertain_offset",x.uncertain_offset,"copy_only",x.copy_only)
+    }
+    for x,i in o.borrows {
+        emit("borrows","state",x.state,"use",site(x.use),"owner",site(x.owner),"allocation",x.allocation,
+             "allocator",x.allocator,"caller",call_site(x.call),"possible",x.possible,"limited",x.limited,
+             "uncertain_offset",x.uncertain_offset,"steps",steps(x.steps))
+        proof({.Borrow,i,0})
+    }
+    for x,i in o.async_lifetimes {
+        emit("async","state",x.state,"call",call_site(x.call),"caller",call_site(x.caller),"handoff",site(x.handoff),
+             "argument",x.argument,"target",decl(x.target),"member",x.member,"subject",x.subject,"limited",x.limited,
+             "possible",x.possible,"allocation",x.allocation,"allocator",x.allocator,"steps",steps(x.steps))
+        proof({.Async,i,0})
+    }
+    for x in idx.boundaries {
+        emit("boundaries","site",site(x.site),"kind",x.kind,"api",x.api,"guard",guard(x.guard),"source",x.source,
+             "reference",x.reference,"explanation",x.explanation)
+    }
+    for x,i in idx.handoffs {
+        emit("handoffs","channel",x.channel,"element",x.element,"related",x.related)
+        for t in x.transitions { emit("transitions","route",i,"stage",t.stage,"kind",t.kind,"site",site(t.site),"support",site(t.support),"detail",t.detail) }
+    }
+    for r in idx.indirect {
+        targets,external,callbacks:[dynamic]int
+        for j in idx.call_targets[r.call] { append(&targets,decl(j)) }
+        for j in r.external_targets { append(&external,decl(j)) }
+        for j in r.supplied_targets { append(&callbacks,decl(j)) }
+        emit("indirect","call",call_site(r.call),"mode",r.mode,"reason",r.reason,"targets",targets,
+             "external",external,"callbacks",callbacks,"inline",r.inline_callback)
+    }
+    for x in idx.type_memory.records { emit("records","declaration",decl(x.entry),"fields",x.fields) }
+    for x in idx.type_memory.fields {
+        emit("fields","site",site(x.site),"name",x.name,"type",x.typ,"shape",x.shape,"writes",x.writes,
+             "nested_writes",x.nested_writes,"releases",x.releases)
+    }
+    for x,i in idx.type_memory.writes {
+        alternatives:=e.memory_field_alternatives(&v.lookup,i)
+        emit("field_writes","site",site(x.site),"field",x.field,"part",x.part,"insertion",site(x.insertion),
+             "cleared",x.cleared,"fresh",x.fresh,"conditional",x.conditional_member,"partial",x.partial_contents,
+             "children",x.children,"alternatives",alternatives.rows,"limited",alternatives.limited)
+        proof({.Field_Write,i,0})
+    }
+}
