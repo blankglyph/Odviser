@@ -13,7 +13,7 @@ odin check tests/fixtures/memory_semantic_foreign -no-entry-point
 odin test tools/memory_semantics
 ```
 
-To fail on every discrepancy, including the open audit cases, run the strict suite.
+Run the strict suite to fail on every discrepancy, including any future tracked case.
 
 ```sh
 odin test tools/memory_semantics -define:ODVISER_SEMANTICS_STRICT=true
