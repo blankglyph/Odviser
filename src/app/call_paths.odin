@@ -9,6 +9,7 @@ import ui "../ui"
 Call_Query :: struct {
     origin,target:View_Selection,
     mode:e.Call_Path_Mode,
+    allocators:bool,
 }
 
 call_path_active :: proc(a:^Editor) -> bool {
@@ -46,7 +47,16 @@ open_call_query :: proc(a:^Editor,query:Call_Query) -> bool {
     mem.dynamic_arena_free_all(&a.view_arena)
     {
         context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
-        a.call_map=e.call_path_map(a.catalog,query.mode,catalog_entry_index(a,origin),catalog_entry_index(a,target),projection_options(a))
+        a.allocator_overlay={}
+        idx:^e.Cleanup_Index
+        if query.allocators && allocator_index_ready(a) {
+            v:=&a.cleanup_review; idx=&v.index
+            full:=&v.scope.full if v.scope.ready else &v.overview
+            a.allocator_overlay.index=e.allocator_context_index(idx,full)
+            a.allocator_overlay.generation=v.generation
+            a.allocator_overlay.ready=true
+        }
+        a.call_map=e.call_path_map(a.catalog,query.mode,catalog_entry_index(a,origin),catalog_entry_index(a,target),projection_options(a),idx)
     }
     a.view=a.call_map.graph; a.viewing=true; a.scope=0
     a.explorer_selected_path=""; a.visual_code_selection_unavailable=false
@@ -70,7 +80,7 @@ start_call_query :: proc(a:^Editor,entry:^e.Catalog_Entry) {
         }
     }
     a.preferred_view_mode=.Relationships
-    _=open_call_query(a,{origin=own_view_selection(a,declaration_view_selection(entry)),mode=.Outgoing})
+    _=open_call_query(a,{origin=own_view_selection(a,declaration_view_selection(entry)),mode=.Outgoing,allocators=call_path_active(a) && a.call_query.allocators})
 }
 
 return_from_call_path :: proc(a:^Editor) {
@@ -87,10 +97,14 @@ return_from_call_path :: proc(a:^Editor) {
 selected_call_site :: proc(a:^Editor) -> (^e.Relation,^e.Catalog_Entry) {
     if !call_path_active(a) || a.catalog==nil || a.call_site==0 { return nil,nil }
     site,ok:=a.call_map.sites[a.call_site]; if !ok { return nil,nil }
-    return &a.catalog.relations[site.relation],&a.catalog.entries[site.caller]
+    return &a.call_map.relations[site.relation],&a.catalog.entries[site.caller]
 }
 
 select_call_site :: proc(a:^Editor,id:e.Id) {
+    if a.call_query.allocators {
+        context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
+        a.allocator_overlay.choices[a.call_map.sites[id].caller]=id
+    }
     a.call_site=id; a.source_location={}; a.source_tab=0; a.source_scroll=0
     clear(&a.selection); a.selected=0; a.click_node=0; a.pending_click_node=0
     forget_view_selection(a)
@@ -100,8 +114,23 @@ select_call_site :: proc(a:^Editor,id:e.Id) {
     }
 }
 
+allocator_reopen_path :: proc(a:^Editor,query:Call_Query) {
+    selected,caller:=selected_call_site(a)
+    source:e.Source_Location; target:string
+    if selected!=nil { source=selected.source; target=selected.to_key }
+    if !open_call_query(a,query) || caller==nil { return }
+    for id,site in a.call_map.sites {
+        rel:=a.call_map.relations[site.relation]
+        if rel.source==source && rel.to_key==target { select_call_site(a,id); break }
+    }
+}
+
 call_path_header :: proc(a:^Editor) {
     ctx:=&a.ui; query:=a.call_query
+    if query.allocators {
+        prepare_cleanup_review(a)
+        if allocator_index_ready(a) && !allocator_overlay_ready(a) { allocator_reopen_path(a,query) }
+    }
     ui.layout_row(ctx,[]i32{92,92,108,60,-1},24)
     for option in ([2]struct{label:string,mode:e.Call_Path_Mode}{{"Calls from",.Outgoing},{"Callers of",.Incoming}}) {
         if ui.action_button(ctx,option.label,true,query.mode==option.mode) {
@@ -114,7 +143,11 @@ call_path_header :: proc(a:^Editor) {
         return_from_call_path(a)
         return
     }
-    row(ctx,24)
+    ui.layout_row(ctx,[]i32{158,-1},24)
+    if .CHANGE in ui.checkbox(ctx,"Allocator context",&query.allocators) {
+        if query.allocators { prepare_cleanup_review(a) }
+        allocator_reopen_path(a,query)
+    }
     origin:=a.view.nodes[0].name
     switch query.mode {
     case .Outgoing: ui.label(ctx,fmt.tprintf("Calls from %s",origin))

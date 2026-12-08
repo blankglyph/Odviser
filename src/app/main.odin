@@ -124,6 +124,7 @@ Editor_Workspace :: struct {
     view:e.Graph,
     restored_layout:e.Layout_Baseline,
     call_map:e.Call_Path_Map, // Rebuilt alongside view in the view arena.
+    allocator_overlay:Allocator_Overlay,
     path_search:Text_Buffer,
     reset_path_search:bool,
     viewing:bool,

@@ -54,6 +54,7 @@ Cleanup_Reset :: struct {
     site:Cleanup_Site, arena:int, bindings:map[int]Cleanup_Saved_Binding,
     requested:int, // allocator handle used for a projected wrapper reset
     shared,allocator_cleanup,scoped,default_temp_only:bool, since:int,
+    destroys:bool,
     callers:[dynamic]Cleanup_Reset_Call,
     implicit_guard,conditional_guard:bool, // deferred-out reset executes at unwind of its registration scope
 }
@@ -129,6 +130,8 @@ Cleanup_Path :: struct { parent, fork, arm:int, iteration:int, test:Cleanup_Pred
 Cleanup_Edge_Kind :: enum u8 { Flow, Contains, Extract, Record_Member, Contains_Key, Extract_Key, Backing, Contents }
 Cleanup_Edge :: struct { to, call, path:int, kind:Cleanup_Edge_Kind, evidence:int } // positive call enters a callee; negative returns from it
 Cleanup_Index :: struct {
+    allocator_frames:map[int]Cleanup_Context, // incoming handles by procedure
+    context_events:[dynamic]Allocator_Context_Event,
     invalidation_snapshots:map[[2]int][]Invalidation_Binding,
     reference_accesses:[dynamic]Invalidation_Access,
     independent_clones:[dynamic]Invalidation_Clone,
@@ -1139,14 +1142,20 @@ cleanup_element :: proc(r:^Cleanup_Reader,container:Cleanup_Value,key:=false,sou
 cleanup_grow_container :: proc(r:^Cleanup_Reader,n:^ast.Node,x:^ast.Expr,slot:int,v:Cleanup_Value,after_call:=false) -> Cleanup_Value {
     value:=v
     pending:=after_call && r.b.post_call_arrays[value.id]
-    if !value.empty && !pending { return value }
+    if !value.empty && !pending {
+        allocator_event(r,.Growth,memory_source_site(r,n,source_slice(r.b.catalog.entries[r.entry].file,x),0),container_backing(r.b.index,value.id))
+        return value
+    }
     value.id=cleanup_id(r.b.index); value.empty=false
     if v.empty { container_new(r,value,{0,true},{0,true}) }
     label:=source_slice(r.b.catalog.entries[r.entry].file,x)
     site:=cleanup_site(r,n,label)
     allocation:=Cleanup_Allocation{site,r.ambient,value.id,true,true}
     if pending { append(&r.b.descriptor_growth,Cleanup_Descriptor_Growth{v.id,allocation}) }
-    else { append(&r.b.index.allocations,allocation) }
+    else {
+        append(&r.b.index.allocations,allocation)
+        allocator_event(r,.Allocate,site,r.ambient,"context.allocator for first growth")
+    }
     binding:=r.values[slot]; binding.value=value; r.values[slot]=binding
     if target:=cleanup_field_write(r,x,true); target!=0 { cleanup_link(r.b.index,value.id,target) }
     else if binding.persistent { cleanup_link(r.b.index,value.id,slot) }
@@ -1579,6 +1588,7 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
     alias_arg:=-1
     if library.alias>0 { alias_arg=cleanup_argument_index(n.args,library.alias_name,library.alias-1) }
     arena:=r.ambient
+    explicit:=-1
     for arg,i in n.args {
         actual:=memory_argument(arg)
         // A release is not a use of the memory it releases.
@@ -1624,25 +1634,27 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         }
         if field,ok:=arg.derived.(^ast.Field_Value); ok {
             label:=name_of(field.field)
-            if label=="allocator" { arena=v.id }
+            if label=="allocator" { arena=v.id; explicit=i }
         } else {
             fixed:=i==1 && (name=="new" || name=="new_clone" || name=="core:strings.clone") ||
                    i==2 && (raw_alloc || name=="make" && strings.has_prefix(source_slice(file,n.args[0]),"[]")) ||
                    release && i==(2 if sized_free else 1)
-            if fixed || alloc && i>0 && v.allocator { arena=v.id }
+            if fixed || alloc && i>0 && v.allocator { arena=v.id; explicit=i }
         }
     }
     if library_alloc && !direct && !raw_alloc {
+        explicit= -1
         arena=r.temp if library.default_value=="context.temp_allocator" else r.ambient
         if library.position>=0 {
             pos:=cleanup_argument_index(n.args,library.name,-1 if library.named_allocator else library.position)
-            if pos>=0 { arena=args[pos].id }
+            if pos>=0 { arena=args[pos].id; explicit=pos }
         }
     } else if named_alloc && strings.has_prefix(name,"core:fmt.") {
         // The built-in formatting contracts also work without an Odin root.
         // An allocator printed as a variadic value is ordinary format data.
         arena=r.ambient
-        if pos:=cleanup_argument_index(n.args,"allocator",-1); pos>=0 { arena=args[pos].id }
+        explicit=cleanup_argument_index(n.args,"allocator",-1)
+        if explicit>=0 { arena=args[explicit].id }
     }
     if temp_alloc { arena=r.temp }
     first:=Cleanup_Value{}; if len(args)>0 { first=args[0] }
@@ -1730,7 +1742,7 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
         if len(args)>0 { key=first.id; label=source_slice(file,memory_argument(n.args[0])) }
         site:=cleanup_site(r,n,strings.trim_prefix(label,"&"))
         invalidation_snapshot(r,site)
-        append(&idx.resets,Cleanup_Reset{site=site,arena=key,bindings=cleanup_snapshot(r),shared=first.shared,allocator_cleanup=bulk}); return {}
+        append(&idx.resets,Cleanup_Reset{site=site,arena=key,bindings=cleanup_snapshot(r),shared=first.shared,allocator_cleanup=bulk,destroys=strings.has_suffix(name,"_destroy")}); return {}
     }
     if begin {
         default_only:=name=="base:runtime.default_temp_allocator_temp_begin"
@@ -1759,6 +1771,11 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
     }
     if alloc {
         site:=cleanup_site(r,n,hint if hint!="" else source_slice(file,n.expr))
+        if explicit>=0 && !temp_alloc {
+            allocator_event(r,.Explicit,site,arena,source_slice(file,memory_argument(n.args[explicit])))
+        } else {
+            allocator_event(r,.Allocate,site,arena,"context.temp_allocator" if temp_alloc || arena==r.temp && arena!=r.ambient else "context.allocator")
+        }
         if library.guarded && library.alias!=0 { site.guard=cleanup_and(&idx.conditions,r.guard,fresh_guard) }
         if library.allocation_expr!=nil {
             decl:=&r.b.catalog.entries[library_entry]
@@ -1990,6 +2007,9 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
             pos:=positions[i]
             if pos>=0 && pos<len(proc_info.params) {
                 param:=proc_info.params[pos]; value:=args[i].id
+                if cleanup_parameter_identities(r.b,callee)[pos]==CLEANUP_ALLOCATOR_TYPE {
+                    allocator_event(r,.Argument,idx.call_sites[call],value,cat(callee.params[pos].name," = ",source_slice(file,memory_argument(arg))),call)
+                }
                 if r.b.optional_contexts[param] && name_of(ast.unparen_expr(memory_argument(arg)))=="nil" { value=r.b.absent_context }
                 if args[i].stack_slot!=0 { idx.async_stack_args[{call,param}]=args[i].stack_slot }
                 if idx.borrow_formals[param] { idx.borrow_args[{call,param}]={borrow_storage(r,args[i]),args[i].backing_borrow} }
@@ -2031,8 +2051,10 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
             switch proc_info.defaults[j] {
             case "true": r.b.boolean_args[{call,proc_info.params[j]}]=GUARD_TRUE
             case "false": r.b.boolean_args[{call,proc_info.params[j]}]=GUARD_FALSE
-            case "context.allocator": cleanup_link(idx,r.ambient,proc_info.params[j],call)
-            case "context.temp_allocator": cleanup_link(idx,r.temp,proc_info.params[j],call)
+            case "context.allocator","context.temp_allocator":
+                value:=r.ambient if proc_info.defaults[j]=="context.allocator" else r.temp
+                cleanup_link(idx,value,proc_info.params[j],call)
+                allocator_event(r,.Default,idx.call_sites[call],value,cat(callee.params[j].name," = ",proc_info.defaults[j]),call)
             case "nil": if r.b.optional_contexts[proc_info.params[j]] { cleanup_link(idx,r.b.absent_context,proc_info.params[j],call) }
             }
         }
@@ -2198,11 +2220,19 @@ cleanup_assign :: proc(r:^Cleanup_Reader,n:^ast.Stmt,lhs,rhs:[]^ast.Expr,declare
             else if lit,ok:=rhs[i].derived.(^ast.Comp_Lit); ok && len(lit.elems)==0 { v.empty=true }
         }
         switch cleanup_implicit_context_field(x) {
-        case "allocator": r.ambient=v.id if v.id!=0 else cleanup_id(idx); continue
-        case "temp_allocator": r.temp=v.id if v.id!=0 else cleanup_id(idx); continue
+        case "allocator":
+            r.ambient=v.id if v.id!=0 else cleanup_id(idx)
+            allocator_event(r,.Override,memory_source_site(r,n,"context.allocator",0),r.ambient)
+            continue
+        case "temp_allocator":
+            r.temp=v.id if v.id!=0 else cleanup_id(idx)
+            allocator_event(r,.Override,memory_source_site(r,n,"context.temp_allocator",0),r.temp)
+            continue
         }
         if _,implicit:=ast.unparen_expr(x).derived.(^ast.Implicit); implicit {
             r.context_values=cleanup_context_fields(r,v)
+            allocator_event(r,.Override,memory_source_site(r,n,"context.allocator",0),r.ambient)
+            allocator_event(r,.Override,memory_source_site(r,n,"context.temp_allocator",0),r.temp)
             continue
         }
         // m[k] = v stores v in the container. The first insert into a zero
@@ -2652,6 +2682,7 @@ cleanup_block :: proc(r:^Cleanup_Reader,stmts:[]^ast.Stmt,extent:^ast.Stmt) {
             cleanup_child_done(&child,&leaving.state); child.terminated=true; child.exit=cleanup_exit_path(leaving.target)
         }
     }
+    allocator_scope_exit(r,&child,extent)
     cleanup_child_done(r,&child)
 }
 // Odin splices a selected when arm into this lexical block. Its declarations
@@ -2963,6 +2994,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
         for _ in e.params { append(&info.params,cleanup_id(&idx)); append(&info.outs,cleanup_id(&idx)) }
         info.defaults=cleanup_defaults(&e)
         idx.ambients[info.ambient]=i; idx.results[info.result]=i
+        idx.allocator_frames[i]=info.context_values
         append(&info.results,info.result)
         for _ in 1..<max(1,len(e.results)) { id:=cleanup_id(&idx); append(&info.results,id); idx.results[id]=i }
         b.procs[i]=info

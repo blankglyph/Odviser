@@ -27,6 +27,14 @@ The graph shows `main → dispatch → step → left.finish`. Click either arrow
 
 **Calls from** shows a procedure’s immediate callees. **Callers of** shows its immediate callers. Every arrow points from caller to callee in both views. **Find path to…** follows resolved calls and shows one shortest route under the current dependency, test, and inactive-code filters. Compile-time conditional calls are marked. If the destination is unreachable, the graph keeps the known paths to unresolved calls, so you can inspect where static tracing stopped.
 
+### Follow allocator context
+
+Turn on **Allocator context** in **Call paths**. Select an arrow in **Calls from** or **Callers of**, or use **Find path to…** to trace multiple calls. When two procedures have parallel arrows, choose the occurrence at each hop. The cards show both context fields at procedure entry. The Inspector links to the call, allocator origin, overrides, scope exits, arguments, allocations and cleanup.
+
+Try [the allocator fixture](../tests/fixtures/allocator_context/context.odin). Follow `outer` to `use_storage`. The first call to `relay` receives `second` as its context allocator and passes `scratch` explicitly. The next call receives `first` after the inner block exits. Check the growth of `data` to see which allocator the container retained. Follow `launch` to `worker` to see the separate worker temp allocator.
+
+An incoming value at the root means the selected path starts after the caller supplied it. Choose an earlier caller to trace further. A matching reset or destruction identifies the same allocator in the displayed procedures. Conditional events may be skipped, and worker events can run concurrently with the caller.
+
 ## How the engine finds those edges
 
 `build_catalog` first enumerates packages and parses Odin files into abstract syntax trees, or **ASTs**. An AST represents statements and expressions with their positions in the original text. A catalog entry combines a declaration's name, kind, signature, and location with the parsed data needed for later views. During this pass the index records import aliases per file. A later walk of the trees can then resolve references against declarations already discovered in other packages. [Parser and index passes](../src/engine/catalog.odin)

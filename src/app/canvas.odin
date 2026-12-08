@@ -466,7 +466,7 @@ draw_canvas :: proc(a:^Editor) {
             label:=""
             if call_path_active(a) {
                 if g.zoom>0.55 && a.call_site==l.id {
-                    location:=a.catalog.relations[a.call_map.sites[l.id].relation].source
+                    location:=a.call_map.relations[a.call_map.sites[l.id].relation].source
                     label=fmt.tprintf("%d:%d",location.line,location.column)
                 }
             } else if g.zoom>0.55 && (a.selected==from.id || a.selected==to.id) && out!=nil { label=out.name }
@@ -495,6 +495,7 @@ draw_canvas :: proc(a:^Editor) {
     for &n in g.nodes { if canvas_node_visible(a,g,&n) && n.kind!=.Frame { draw_node(a,g,&n) } }
     draw_package_origins(a,g,imports[:],hover)
     draw_memory_path_overlay(a,g)
+    if call_path_active(a) && a.call_query.allocators { draw_allocator_overlay(a,g) }
     if a.wire_node!=0 { n:=canvas_node_by_id(a,g,a.wire_node); if n!=nil { p:=socket_position(a,g,n,a.wire_socket,a.wire_output); mouse:=gfx.mouse_position(); if a.wire_output { gfx.wire(p,mouse,2,accent) } else { gfx.wire(mouse,p,2,accent) } } }
     if a.box_select { mouse:=gfx.mouse_position(); r:=gfx.Rectangle{min(mouse.x,a.box_start.x),min(mouse.y,a.box_start.y),math.abs(mouse.x-a.box_start.x),math.abs(mouse.y-a.box_start.y)}; gfx.fill_rect(r,{108,198,174,25}); gfx.outline(r,1,accent) }
     if a.cutting || a.lazy { gfx.line(a.cut_start,gfx.mouse_position(),2,{224,132,150,255}) }

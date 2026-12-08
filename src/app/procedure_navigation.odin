@@ -137,7 +137,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
         if !restore_call_query(a,previous.call_query) { return false }
         if previous.call_site.file!="" {
             for link,site in a.call_map.sites {
-                if a.catalog.relations[site.relation].source==previous.call_site { a.call_site=link; break }
+                if a.call_map.relations[site.relation].source==previous.call_site { a.call_site=link; break }
             }
         }
     case .Relations,.Overview:

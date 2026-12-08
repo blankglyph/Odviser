@@ -713,6 +713,7 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
                 a.tabs.request={kind=.Definition,definition={name=site.label,source=site.source,file=caller.file}}
             }
         }
+        if a.call_query.allocators { allocator_context_inspector(a) }
         return
     }
     if call_path_active(a) {
@@ -720,6 +721,7 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
         if e.call_path_procedure(entry) && n!=nil && n.id!=a.view.nodes[0].id {
             row(ctx); if button(ctx,"Start path here") { start_call_query(a,entry); return }
         }
+        if a.call_query.allocators { allocator_context_inspector(a); return }
     }
     if memory_available(a) {
         if a.memory_view.enabled { memory_inspector(a,g); return }

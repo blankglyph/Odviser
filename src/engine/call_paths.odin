@@ -7,6 +7,8 @@ Call_Path_Mode :: enum { Outgoing, Incoming, Between }
 Call_Site :: struct { relation, caller, output_index, input_index:int }
 Call_Path_Map :: struct {
     graph:Graph,
+    relations:[]Relation,
+    entries:map[Id]int,
     // A link is one occurrence, including parallel calls on the same line.
     sites:map[Id]Call_Site,
     destination_name:string,
@@ -51,9 +53,27 @@ index_call_edges :: proc(c:^Catalog,options:Projection_Options) -> (edges:[dynam
     return
 }
 
-call_path_map :: proc(c:^Catalog, mode:Call_Path_Mode, origin:int, target:int, options:Projection_Options) -> Call_Path_Map {
+call_path_map :: proc(c:^Catalog, mode:Call_Path_Mode, origin:int, target:int, options:Projection_Options,idx:^Cleanup_Index=nil) -> Call_Path_Map {
     if c==nil || origin<0 || origin>=len(c.entries) || !call_path_procedure(&c.entries[origin]) { return {} }
     if mode==.Between && (target<0 || target>=len(c.entries) || !call_path_procedure(&c.entries[target])) { return {} }
+    // A worker is passed as a value, so it has no ordinary call relation.
+    // Add launch edges only to this projection, never to the shared catalog.
+    local:=c^
+    if idx!=nil {
+        for row in idx.indirect {
+            if row.mode!=.Thread { continue }
+            site:=idx.call_sites[row.call]
+            targets:=idx.call_targets[row.call]
+            for worker in targets {
+                if len(local.relations)==len(c.relations) {
+                    local.relations={}; append(&local.relations,..c.relations[:])
+                }
+                append(&local.relations,Relation{kind=.Call,from_key=c.entries[site.entry].key,to_key=c.entries[worker].key,
+                    label=cat("Worker · ",c.entries[worker].name),source=site.source,conditional=site.guard!=GUARD_TRUE || len(targets)>1})
+            }
+        }
+    }
+    c:=&local
     output:=context.allocator
     scratch:mem.Dynamic_Arena
     mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator()); defer mem.dynamic_arena_destroy(&scratch)
@@ -139,7 +159,7 @@ call_path_map :: proc(c:^Catalog, mode:Call_Path_Mode, origin:int, target:int, o
         }
     }
     context.allocator=output
-    result:=Call_Path_Map{found=found,hops=hops,sites=make(map[Id]Call_Site)}
+    result:=Call_Path_Map{found=found,hops=hops,sites=make(map[Id]Call_Site),relations=c.relations[:]}
     if mode==.Between { result.destination_name=cat(c.entries[target].package_name,".",c.entries[target].name) }
     p:=new_project()
     g:=&result.graph; g.id=new_id(&p); g.name="Call paths"; g.zoom=1; g.read_only=true
@@ -147,6 +167,7 @@ call_path_map :: proc(c:^Catalog, mode:Call_Path_Mode, origin:int, target:int, o
     for id in order {
         _=create_node(&p,g,.Source,0,placed[id]); idx:=len(g.nodes)-1; nodes[id]=idx
         n:=&g.nodes[idx]
+        result.entries[n.id]=id
         if id>=0 {
             entry:=&c.entries[id]
             n.callee=entry.key; n.name=entry.name; n.import_alias=entry.package_name
