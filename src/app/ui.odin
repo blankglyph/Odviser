@@ -985,8 +985,10 @@ popup_title :: proc(popup:Popup) -> string {
     }
     return "Action dialog"
 }
-popup_rect :: proc(w,h:f32) -> ui.Rect {
-    width:=min(560,max(1,w-40)); height:=min(700,max(1,h-100))
+popup_rect :: proc(w,h:f32,popup:Popup) -> ui.Rect {
+    max_width,max_height,vertical_margin:f32=560,700,100
+    if popup==.MemoryScope { max_width,max_height,vertical_margin=960,960,64 }
+    width:=min(max_width,max(1,w-40)); height:=min(max_height,max(1,h-vertical_margin))
     return {i32(max(0,(w-width)/2)),i32(max(0,(h-height)/2)),i32(width),i32(height)}
 }
 close_popup :: proc(a:^Editor) {
@@ -1015,7 +1017,7 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
         return
     }
     if a.popup==.MemoryFilterChoice { memory_filter_choice_menu(a,i32(w),i32(h)); return }
-    if a.popup==.None { return }; ctx:=&a.ui; title:=popup_title(a.popup); rect:=popup_rect(w,h)
+    if a.popup==.None { return }; ctx:=&a.ui; title:=popup_title(a.popup); rect:=popup_rect(w,h,a.popup)
     ui.push_clip_rect(ctx,{0,0,i32(w),i32(h)})
     ui.draw_rect(ctx,{0,0,i32(w),i32(h)},{7,12,16,104})
     ui.draw_rect(ctx,{rect.x+4,rect.y+5,rect.w,rect.h},{4,9,12,100})

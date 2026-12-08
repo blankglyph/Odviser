@@ -118,6 +118,8 @@ memory_scope_picker :: proc(t:^testing.T) {
     v:=&a.cleanup_review; v.page=.Map
     path_test_click(t,a,scope_test_draw,"Scope · Whole project",true)
     testing.expect_value(t,a.popup,Popup.MemoryScope)
+    dialog:=ui.get_container(&a.ui,popup_title(.MemoryScope)).rect
+    testing.expect(t,dialog.w>560 && dialog.h>700,"The scope dialog has more room for results on a desktop window")
     testing.expect(t,map_test_text(a,"Memory scope") && map_test_text(a,"How to read the counts"),"Map stays visible behind the scope dialog")
     path_test_click(t,a,scope_test_draw,"Overview",true)
     testing.expect(t,a.popup==.MemoryScope && v.page==.Map,"The dialog captures clicks on the background tabs")

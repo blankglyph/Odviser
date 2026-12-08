@@ -78,6 +78,7 @@ memory_overview_actions_share_the_scope_row :: proc(t:^testing.T) {
     path_test_click(t,a,overview_layout_small,"Scope · Whole project",true)
     testing.expect_value(t,a.popup,Popup.MemoryScope)
     ctx:=&a.ui; dialog:=ui.get_container(ctx,popup_title(.MemoryScope)).rect
+    testing.expect(t,dialog.x>0 && dialog.y>0 && dialog.x+dialog.w<900 && dialog.y+dialog.h<640,"The larger dialog fits in a small window")
     x,y:=dialog.x+dialog.w-ctx.style.title_height/2,dialog.y+ctx.style.title_height/2
     ui.input_mouse_down(ctx,x,y,.LEFT); ui.input_mouse_up(ctx,x,y,.LEFT)
     ui.begin(ctx); overview_layout_small(a); ui.end(ctx)
