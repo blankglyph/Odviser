@@ -212,6 +212,7 @@ memory_allocation_roles :: proc(idx:^Cleanup_Index,roots:[]int) -> []u8 {
         if roles[root]==0 { roles[root]=1<<1; append(&work,cleanup_fact(root,1)) }
     }
     for head:=0;head<len(work);head+=1 {
+        if head%4096==0 && cleanup_stopping(idx) { break }
         fact:=work[head]
         edges:=cleanup_edges(idx.forward,cleanup_fact_value(fact))
         for arc in edges {

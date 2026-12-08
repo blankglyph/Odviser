@@ -27,7 +27,7 @@ memory_review_replacement_storage :: proc(t:^testing.T) {
     if !testing.expect(t,memory_save_disposition(a,other,"Independent",true) && memory_save_disposition(a,i,"Initial",true)) { return }
     snapshot:=build_memory_report(a,.Overview)
     key:=memory_review_key(a,i)
-    index,scope:=review_occupied(&v.index_arena),review_occupied(&v.scope.arena)
+    index,scope:=review_occupied(&v.index_arena),review_occupied(v.scope.arena)
     outband:=len(v.index_arena.out_band_allocations)+len(v.scope.arena.out_band_allocations)
     {
         scratch:mem.Dynamic_Arena
@@ -51,7 +51,7 @@ memory_review_replacement_storage :: proc(t:^testing.T) {
         }
     }
     testing.expect_value(t,review_occupied(&v.index_arena),index)
-    testing.expect_value(t,review_occupied(&v.scope.arena),scope)
+    testing.expect_value(t,review_occupied(v.scope.arena),scope)
     testing.expect_value(t,len(v.index_arena.out_band_allocations)+len(v.scope.arena.out_band_allocations),outband)
     testing.expect(t,len(v.reviews.records)==2 && len(v.reviews.revisions)==2)
     independent,ok:=memory_disposition(a,other)

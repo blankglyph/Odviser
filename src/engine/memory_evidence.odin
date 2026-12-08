@@ -1039,12 +1039,14 @@ evidence_for_warning :: proc(q:^Evidence_Search,wi:int) {
         evidence_emit(q,{kind,site,call})
     }
 }
-memory_evidence :: proc(e:^Memory_Evidence_Index,selection:Memory_Evidence_Selection,limit:=MEMORY_EVIDENCE_WORK_LIMIT,reset_sites:^[dynamic]Evidence_Reset_Site=nil,total_limit:=2*MEMORY_EVIDENCE_WORK_LIMIT) -> Memory_Evidence {
+memory_evidence :: proc(e:^Memory_Evidence_Index,selection:Memory_Evidence_Selection,limit:=MEMORY_EVIDENCE_WORK_LIMIT,reset_sites:^[dynamic]Evidence_Reset_Site=nil,total_limit:=2*MEMORY_EVIDENCE_WORK_LIMIT,
+                        reuse:mem.Allocator={}) -> Memory_Evidence { // reuse is working memory the caller clears between searches
     r:=Memory_Evidence{selection=selection,allocation= -1,allocator= -1,fate=.Unresolved,stop=.Invalid_Selection,
                        steps=make([dynamic]Memory_Evidence_Step)}
     scratch:mem.Dynamic_Arena
-    mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator()); defer mem.dynamic_arena_destroy(&scratch)
-    context.allocator=mem.dynamic_arena_allocator(&scratch)
+    if reuse.procedure==nil { mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator()) }
+    defer if reuse.procedure==nil { mem.dynamic_arena_destroy(&scratch) }
+    context.allocator=reuse if reuse.procedure!=nil else mem.dynamic_arena_allocator(&scratch)
     q:=Evidence_Search{e=e,result=&r,reset_sites=reset_sites,phase=clamp(limit,0,MEMORY_EVIDENCE_WORK_LIMIT),total_limit=max(0,total_limit)}
     q.budget=min(q.phase,q.total_limit)
     q.conditions.work=&r.work; q.conditions.work_limit=q.budget

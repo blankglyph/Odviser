@@ -1,5 +1,6 @@
 package engine
 
+import "base:runtime"
 import "core:mem"
 import "core:slice"
 
@@ -19,6 +20,20 @@ memory_scope_graph :: proc(idx:^Cleanup_Index)->(g:Memory_Scope_Graph) {
         ids:=g.calls[site.entry]; append(&ids,call); g.calls[site.entry]=ids
     }
     for _,&ids in g.calls { slice.sort(ids[:]) }
+    return
+}
+
+// Procedures with a caller other than themselves.
+memory_scope_called :: proc(idx:^Cleanup_Index,g:^Memory_Scope_Graph)->(called:map[int]bool) {
+    for entry,calls in g.calls {
+        for call in calls {
+            targets:=idx.call_targets[call]
+            for target in targets {
+                if guard,ok:=idx.target_selection[{call,target}]; ok && guard==GUARD_FALSE { continue }
+                if target!=entry { called[target]=true }
+            }
+        }
+    }
     return
 }
 
@@ -107,72 +122,107 @@ memory_scope_related :: proc(p:^Memory_Projection,idx:^Cleanup_Index,site:Cleanu
     return memory_scope_site(&p.reach,idx,site) || p.context_sites[memory_scope_key(site)]
 }
 
+MEMORY_SCOPE_DIRECT_LIMIT :: 50_000 // states to try before preparing a pruned search
 // Restrict the expensive witness search to outside values which can flow to
 // an in-scope operation. A shared allocator alone is never a value-flow edge.
-memory_scope_inputs :: proc(r:^Memory_Reach,idx:^Cleanup_Index,limited:^bool)->Cleanup_Reached {
-    context.allocator=context.temp_allocator
-    seeds:[dynamic]int
+// The result answers only for allocations outside the scope.
+memory_scope_inputs :: proc(r:^Memory_Reach,idx:^Cleanup_Index,limited:^bool,direct_limit:=MEMORY_SCOPE_DIRECT_LIMIT)->Cleanup_Reached {
+    roots,seeds:[dynamic]int
+    for a in idx.allocations { if a.value!=0 && !r.entries[a.site.entry] { append(&roots,a.value) } }
+    if len(roots)==0 { return {} }
     for read in idx.reads { if memory_scope_site(r,idx,read.site) { memory_value_seeds(&seeds,read.value,false) } }
     for release in idx.releases { if memory_scope_site(r,idx,release.site) { memory_value_seeds(&seeds,release.value,false) } }
     for store in idx.stores { if memory_scope_site(r,idx,store.site) { memory_value_seeds(&seeds,store.value,false) } }
     for boundary in idx.boundaries { if memory_scope_site(r,idx,boundary.site) { memory_value_seeds(&seeds,boundary.value,false) } }
-    search:=Cleanup_Search{index=idx}
-    reached:=cleanup_flow(&search,idx.backward,seeds[:],{backward=true})
+    direct:=Cleanup_Search{index=idx}
+    reached:=cleanup_flow(&direct,idx.backward,seeds[:],{backward=true},direct_limit)
+    if !direct.limited || cleanup_stopping(idx) { return reached }
+    // A wide search first finds the states those allocations can reach, and
+    // skips every other one. That pass reads the whole graph.
+    wanted:=make([]bool,idx.next+1)
+    for root in roots { wanted[root]=true }
+    search:=Cleanup_Search{index=idx,first_state=make([]int,idx.next+1)}
+    reached=cleanup_flow(&search,idx.backward,seeds[:],{backward=true,roles=memory_allocation_roles(idx,roots[:]),observations=wanted})
     limited^=search.limited
     return reached
 }
 
-memory_project_scope :: proc(idx:^Cleanup_Index,full:^Memory_Overview,lookup:^Memory_Evidence_Index,reach:Memory_Reach)->(p:Memory_Projection) {
+// Pass the same traces for every scope of one index. Setting idx.stop ends
+// the work early with an unusable projection and keeps the finished traces.
+memory_project_scope :: proc(idx:^Cleanup_Index,full:^Memory_Overview,lookup:^Memory_Evidence_Index,traces:^Memory_Scope_Traces,reach:Memory_Reach,
+                             progress:^Memory_Scope_Progress=nil)->(p:Memory_Projection) {
     p.reach=reach; p.overview=full^; p.types=idx.type_memory
     if reach.scope.kind==.Project { return }
     o:=&p.overview; r:=&p.reach
     o.allocations=make([dynamic]Memory_Allocation,len(full.allocations))
     o.order_limited=0
-    selected:=make(map[[2]int]int,context.temp_allocator)
-    inputs:=memory_scope_inputs(r,idx,&p.incomplete)
+    heap:=runtime.heap_allocator()
     scratch:mem.Dynamic_Arena
-    mem.dynamic_arena_init(&scratch); defer mem.dynamic_arena_destroy(&scratch)
-    for source,ai in full.allocations {
-        a:=idx.allocations[ai]; dest:=&o.allocations[ai]
-        for x,oi in source.outcomes {
-            keep:=memory_scope_outcome(r,idx,a.site.entry,x)
-            if !keep && (r.entries[a.site.entry] || !cleanup_reached_at(inputs,a.value,1)) { continue }
-            mem.dynamic_arena_free_all(&scratch)
-            path:Memory_Evidence
-            {
-                context.allocator=mem.dynamic_arena_allocator(&scratch)
-                path=memory_evidence(lookup,{.Outcome,ai,oi})
-            }
-            if !keep {
-                for step in path.steps {
-                    if step.kind==.Allocator || step.kind==.Condition { continue }
-                    if r.scope.kind==.Subtree {
-                        // The same consuming procedure can receive unrelated
-                        // allocations at two different call sites.
-                        if step.call==r.scope.call || memory_scope_key(step.site)==memory_scope_key(idx.call_sites[r.scope.call]) { keep=true; break }
-                    } else if r.scope.kind==.Entry {
-                        if step.site.entry==r.scope.entry { keep=true; break }
-                    } else if memory_scope_site(r,idx,step.site) || r.calls[step.call] { keep=true; break }
+    mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
+    temp:=mem.dynamic_arena_allocator(&scratch)
+    selected:=make(map[[2]int]int,temp)
+    Candidate :: struct { allocation,outcome,trace:int, inside:bool }
+    candidates:=make([dynamic]Candidate,temp)
+    {
+        context.allocator=temp
+        inputs:=memory_scope_inputs(r,idx,&p.incomplete)
+        if cleanup_stopping(idx) { return }
+        missing:[dynamic]Memory_Scope_Job
+        trace:=0
+        for source,ai in full.allocations {
+            a:=idx.allocations[ai]
+            outside:=!r.entries[a.site.entry] && cleanup_reached_at(inputs,a.value,1)
+            for x,oi in source.outcomes {
+                inside:=memory_scope_outcome(r,idx,a.site.entry,x)
+                if inside || outside {
+                    append(&candidates,Candidate{ai,oi,trace,inside})
+                    if trace>=len(traces.rows) || !traces.rows[trace].ready { append(&missing,Memory_Scope_Job{{.Outcome,ai,oi},trace}) }
                 }
+                trace+=1
             }
-            if path.stop==.Search_Limit { p.incomplete=true }
-            if !keep { continue }
-            for step in path.steps { p.context_sites[memory_scope_key(step.site)]=true }
-            if x.boundary>0 { p.context_sites[memory_scope_key(idx.boundaries[x.boundary-1].site)]=true }
-            if x.lifetime.reset>0 { p.context_sites[memory_scope_key(idx.resets[x.lifetime.reset-1].site)]=true }
-            selected[{ai,oi}]=len(dest.outcomes)
-            if len(dest.outcomes)==0 { dest.fate=x.fate }
-            else if dest.fate!=x.fate { dest.fate=.Mixed }
-            append(&dest.outcomes,x)
-            if x.allocator>=0 { dest.allocators+={full.allocators[x.allocator].kind} }
         }
-        if len(dest.outcomes)>0 && source.order_limited { dest.order_limited=true; o.order_limited+=1 }
+        memory_scope_trace(lookup,traces,missing[:],trace,progress)
+        if cleanup_stopping(idx) { return }
+    }
+    related:=make([]bool,len(traces.sites),temp)
+    for c in candidates {
+        ai,oi:=c.allocation,c.outcome
+        source:=&full.allocations[ai]; dest:=&o.allocations[ai]; x:=source.outcomes[oi]
+        trace:=traces.rows[c.trace]; steps:=traces.steps[trace.first:][:trace.count]
+        keep:=c.inside
+        if !keep {
+            for step in steps {
+                if !step.crosses { continue }
+                site:=traces.sites[step.site]
+                if r.scope.kind==.Subtree {
+                    // The same consuming procedure can receive unrelated
+                    // allocations at two different call sites.
+                    if step.call==r.scope.call || site==memory_scope_key(idx.call_sites[r.scope.call]) { keep=true; break }
+                } else if r.scope.kind==.Entry {
+                    if site.entry==r.scope.entry { keep=true; break }
+                } else if r.entries[site.entry] || r.calls[step.call] { keep=true; break }
+            }
+        }
+        if trace.limited { p.incomplete=true }
+        if !keep { continue }
+        for step in steps {
+            if !related[step.site] { related[step.site]=true; p.context_sites[traces.sites[step.site]]=true }
+        }
+        if x.boundary>0 { p.context_sites[memory_scope_key(idx.boundaries[x.boundary-1].site)]=true }
+        if x.lifetime.reset>0 { p.context_sites[memory_scope_key(idx.resets[x.lifetime.reset-1].site)]=true }
+        selected[{ai,oi}]=len(dest.outcomes)
+        if len(dest.outcomes)==0 {
+            dest.fate=x.fate
+            if source.order_limited { dest.order_limited=true; o.order_limited+=1 }
+        } else if dest.fate!=x.fate { dest.fate=.Mixed }
+        append(&dest.outcomes,x)
+        if x.allocator>=0 { dest.allocators+={full.allocators[x.allocator].kind} }
     }
 
     // Retain the original allocation, allocator, owner and borrow IDs. Source
     // links and indexed effects use them even when some lists are empty.
     o.allocators=make([dynamic]Memory_Allocator,len(full.allocators))
-    sources:=make(map[Source_Location]bool,context.temp_allocator)
+    sources:=make(map[Source_Location]bool,temp)
     for group,i in full.allocators {
         g:=&o.allocators[i]; g^=group
         g.allocations={}; g.stores={}; g.resets={}; g.releases={}
@@ -215,7 +265,7 @@ memory_project_scope :: proc(idx:^Cleanup_Index,full:^Memory_Overview,lookup:^Me
     }
     o.summarized_loops=len(sources)
     for entry in idx.summarized_containers { if r.entries[entry] { p.summarized_containers+=1 } }
-    partial_async:=make(map[int]bool,context.temp_allocator)
+    partial_async:=make(map[int]bool,temp)
     o.procedures={}
     for src in full.procedures {
         if !r.entries[src.entry] { continue }

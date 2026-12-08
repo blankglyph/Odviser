@@ -70,12 +70,15 @@ The [parcel depot fixture](../tests/fixtures/memory_handoff) demonstrates these 
 
 ### Choose a memory scope
 
-Click **Scope** on **Map** or **Overview** to open the **Memory scope** dialog. Search by name or source location. Choosing a result closes the dialog and applies the scope to both views.
+Both views cover the whole project until you choose a scope. Click **Scope** on **Map** or **Overview** to open the **Memory scope** dialog. **Showing now** names the scope in effect. Choose what to limit the results to:
 
-- **Whole project** restores all indexed results.
 - **Entry procedure** includes the selected procedure and the calls reachable from it.
 - **Package** includes procedures declared in the selected package.
 - **Call subtree** starts at a particular call site and follows its callees. Use the file, line and column to distinguish calls to the same procedure.
+
+Entry procedures begin with **Starting points**, which no other project code calls, ordered by how many procedures they include. The rest are grouped by package, and calls are grouped by the procedure that makes them. Each row shows how many procedures the scope includes and how many allocation source sites those procedures contain. Search by name or source location.
+
+Select a row to preview it, then click **Show this scope** to apply it to both views. Double-clicking a row applies it directly. In the search field, Enter selects the first match and a second Enter applies it. A large project can take several seconds to filter. The dialog shows the progress, and **Cancel** or another selection stops it. **Show whole project** restores all indexed results.
 
 Counts, percentages, detail rows and exports use outcomes for the selected scope. A value can cross the boundary. Its origin, transfers and cleanup can appear as **Outside scope** evidence without adding unrelated work from those procedures. In the [scope fixture](../tests/fixtures/memory_scope/roots.odin), selecting `app` shows one released result. Selecting `benchmark` shows one result with no traced release. Selecting the shared `create` procedure shows both outcomes for the same allocation.
 

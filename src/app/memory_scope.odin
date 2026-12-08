@@ -3,21 +3,37 @@ package main
 import "base:runtime"
 import "core:fmt"
 import "core:mem"
+import "core:sync"
+import "core:thread"
 import e "../engine"
 import ui "../ui"
 
 Memory_Scope_View :: struct {
     ready,show_uncertain:bool,
-    mode:e.Memory_Scope_Kind,
-    search:Text_Buffer,
+    picker:Memory_Scope_Picker,
     graph:e.Memory_Scope_Graph,
     full:e.Memory_Overview,
     full_map:Memory_Map,
     full_types:e.Memory_Type_Index,
     full_claims:map[int][dynamic]int,
-    lookup:e.Memory_Evidence_Index,
     projection:e.Memory_Projection,
-    arena:mem.Dynamic_Arena,
+    arena:^mem.Dynamic_Arena, // holds the projection and everything derived from it
+    build:^Memory_Scope_Build,
+    // Shared by every scope. Only a running build may change them.
+    lookup:e.Memory_Evidence_Index, lookup_arena:mem.Dynamic_Arena,
+    traces:e.Memory_Scope_Traces,
+}
+
+// A projection under construction. It reads the full analysis and writes its
+// own arena, so the window can keep showing the previous scope meanwhile.
+Memory_Scope_Build :: struct {
+    scope:^Memory_Scope_View, catalog:^e.Catalog, choice:e.Memory_Scope,
+    worker:^thread.Thread, stop:bool,
+    progress:e.Memory_Scope_Progress,
+    index:e.Cleanup_Index, // the full index with this build's stop flag
+    lookup:e.Memory_Evidence_Index,
+    arena:^mem.Dynamic_Arena,
+    projection:e.Memory_Projection, claims:map[int][dynamic]int, map_model:Memory_Map,
 }
 
 memory_scope_prepare :: proc(a:^Editor) {
@@ -28,12 +44,14 @@ memory_scope_prepare :: proc(a:^Editor) {
     s.full=v.overview; s.full_map=v.map_model; s.full_types=v.index.type_memory
     s.full_claims=v.index.ownership_by_slot
     s.projection.reach=e.memory_reach(&v.index,a.catalog,&s.graph,{})
-    mem.dynamic_arena_init(&s.arena,runtime.heap_allocator(),runtime.heap_allocator())
+    heap:=runtime.heap_allocator()
+    s.arena=new(mem.Dynamic_Arena,heap); mem.dynamic_arena_init(s.arena,heap,heap)
+    mem.dynamic_arena_init(&s.lookup_arena,heap,heap)
     s.ready=true
 }
 
 memory_scope_allocator :: proc(v:^Cleanup_Review_View)->mem.Allocator {
-    if v.scope.ready { return mem.dynamic_arena_allocator(&v.scope.arena) }
+    if v.scope.ready { return mem.dynamic_arena_allocator(v.scope.arena) }
     return mem.dynamic_arena_allocator(&v.index_arena)
 }
 
@@ -52,44 +70,123 @@ memory_section_counts :: proc(v:^Cleanup_Review_View) {
     for record in v.index.type_memory.records { if len(record.fields)>0 { counts[.Types]+=1 } }
 }
 
-memory_scope_apply :: proc(a:^Editor,choice:e.Memory_Scope) {
-    memory_scope_prepare(a)
-    v:=&a.cleanup_review; s:=&v.scope
-    s.show_uncertain=false
-    if a.popup==.MemoryScope { close_popup(a) }
-    if s.projection.reach.scope==choice { return }
-    // Restore the unfiltered data before releasing the previous projection.
-    // Stable source IDs remain valid. Visible outcome ordinals can change.
-    v.index.type_memory=s.full_types; v.index.ownership_by_slot=s.full_claims
-    v.overview=s.full; v.map_model=s.full_map
-    if s.lookup.index==nil {
-        context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
-        s.lookup=e.memory_evidence_index(&v.index,&s.full)
+memory_scope_begin :: proc(a:^Editor,choice:e.Memory_Scope)->^Memory_Scope_Build {
+    v:=&a.cleanup_review; s:=&v.scope; heap:=runtime.heap_allocator()
+    b:=new(Memory_Scope_Build,heap)
+    b.scope=s; b.catalog=a.catalog; b.choice=choice; b.lookup=s.lookup
+    b.index=v.index; b.index.type_memory=s.full_types; b.index.ownership_by_slot=s.full_claims; b.index.stop=&b.stop
+    b.arena=new(mem.Dynamic_Arena,heap); mem.dynamic_arena_init(b.arena,heap,heap)
+    return b
+}
+
+memory_scope_build :: proc(b:^Memory_Scope_Build) {
+    s:=b.scope; scoped:=b.choice.kind!=.Project
+    if scoped && b.lookup.index==nil {
+        context.allocator=mem.dynamic_arena_allocator(&s.lookup_arena)
+        b.lookup=e.memory_evidence_index(&b.index,&s.full)
     }
+    if b.lookup.index!=nil { b.lookup.index=&b.index }
+    context.allocator=mem.dynamic_arena_allocator(b.arena)
+    reach:=e.memory_reach(&b.index,b.catalog,&s.graph,b.choice)
+    b.projection=e.memory_project_scope(&b.index,&s.full,&b.lookup,&s.traces,reach,&b.progress)
+    if !scoped || sync.atomic_load(&b.stop) { return }
+    b.claims=make(map[int][dynamic]int)
+    for slot,ids in s.full_claims {
+        rows:[dynamic]int
+        for i in ids { if e.memory_scope_related(&b.projection,&b.index,b.index.ownership[i].site) { append(&rows,i) } }
+        if len(rows)>0 { b.claims[slot]=rows }
+    }
+    b.map_model=build_memory_map(&b.index,&b.projection.overview)
+}
+
+// Wait for the worker and keep what later scopes can reuse. The arena is
+// already gone from the build if its projection was published.
+memory_scope_end :: proc(v:^Cleanup_Review_View,b:^Memory_Scope_Build) {
+    s:=&v.scope; heap:=runtime.heap_allocator()
+    if b.worker!=nil { thread.destroy(b.worker) }
+    if b.lookup.index!=nil { s.lookup=b.lookup; s.lookup.index=&v.index; s.lookup.overview=&s.full }
+    if b.arena!=nil { mem.dynamic_arena_destroy(b.arena); free(b.arena,heap) }
+    free(b,heap)
+}
+
+memory_scope_publish :: proc(v:^Cleanup_Review_View,b:^Memory_Scope_Build) {
+    s:=&v.scope
+    // Release rows of the previous projection before its arena. Stable source
+    // IDs remain valid. Visible outcome ordinals can change.
     clear_memory_reviews(&v.reviews)
-    mem.dynamic_arena_free_all(&s.arena)
-    context.allocator=memory_scope_allocator(v)
-    reach:=e.memory_reach(&v.index,a.catalog,&s.graph,choice)
-    s.projection=e.memory_project_scope(&v.index,&s.full,&s.lookup,reach)
-    if choice.kind!=.Project {
-        v.overview=s.projection.overview
-        v.index.type_memory=s.projection.types
-        v.index.ownership_by_slot={}
-        for slot,ids in s.full_claims {
-            rows:[dynamic]int
-            for i in ids { if e.memory_scope_related(&s.projection,&v.index,v.index.ownership[i].site) { append(&rows,i) } }
-            if len(rows)>0 { v.index.ownership_by_slot[slot]=rows }
-        }
-        v.map_model=build_memory_map(&v.index,&v.overview)
-    }
+    mem.dynamic_arena_destroy(s.arena); free(s.arena,runtime.heap_allocator())
+    s.arena=b.arena; b.arena=nil
+    s.projection=b.projection
+    scoped:=b.choice.kind!=.Project
+    v.overview=s.projection.overview if scoped else s.full
+    v.index.type_memory=s.projection.types if scoped else s.full_types
+    v.index.ownership_by_slot=b.claims if scoped else s.full_claims
+    v.map_model=b.map_model if scoped else s.full_map
     v.generation+=1
-    v.lookup=s.lookup; v.lookup.overview=&v.overview
+    v.lookup=b.lookup
+    if v.lookup.index!=nil { v.lookup.index=&v.index; v.lookup.overview=&v.overview }
     v.paths={}; v.field_alternatives={}; v.map_pick={}; v.cached_subject={}
     v.compare_paths=false; v.lifecycle_unfolded={}; v.lifecycle_reveal={}; v.lifecycle_fold={}
     v.tracking.panel=false; v.filter_menu={}
     v.selection={item= -1,site_reset= -1,path_step= -1}
     for &list in v.lists { list={filter=list.filter,saved=v.selection,restore_scroll=true} }
     memory_section_counts(v)
+}
+
+// Apply a scope before returning. The dialog uses service_memory_scope for
+// anything narrower than the whole project.
+memory_scope_apply :: proc(a:^Editor,choice:e.Memory_Scope) {
+    memory_scope_prepare(a)
+    v:=&a.cleanup_review; s:=&v.scope
+    s.show_uncertain=false
+    memory_scope_cancel(v)
+    if a.popup==.MemoryScope { close_popup(a) }
+    if s.projection.reach.scope==choice { return }
+    // A cancelled build may still be using the shared traces.
+    if b:=s.build; b!=nil && choice.kind!=.Project { s.build=nil; memory_scope_end(v,b) }
+    b:=memory_scope_begin(a,choice)
+    memory_scope_build(b)
+    memory_scope_publish(v,b)
+    memory_scope_end(v,b)
+}
+
+memory_scope_cancel :: proc(v:^Cleanup_Review_View) {
+    v.scope.picker.applying=false
+    if b:=v.scope.build; b!=nil { sync.atomic_store(&b.stop,true) }
+}
+
+// Start the scope requested in the dialog, and publish it once it is ready.
+// A cancelled build finishes on its own time before another one starts.
+service_memory_scope :: proc(a:^Editor) {
+    v:=&a.cleanup_review; s:=&v.scope; p:=&s.picker
+    if !s.ready { return }
+    if a.popup!=.MemoryScope { memory_scope_cancel(v) }
+    if b:=s.build; b!=nil {
+        if !thread.is_done(b.worker) { return }
+        s.build=nil
+        ready:= !sync.atomic_load(&b.stop)
+        if ready { memory_scope_publish(v,b) }
+        memory_scope_end(v,b)
+        if ready { p.applying=false; s.show_uncertain=false; close_popup(a); return }
+    }
+    if !p.applying { return }
+    if p.pick==s.projection.reach.scope { close_popup(a); return }
+    context.allocator=runtime.heap_allocator()
+    b:=memory_scope_begin(a,p.pick)
+    b.worker=thread.create(proc(t:^thread.Thread) { memory_scope_build((^Memory_Scope_Build)(t.data)) },name="Memory scope")
+    if b.worker==nil { memory_scope_end(v,b); memory_scope_apply(a,p.pick); return }
+    b.worker.data=b; s.build=b; thread.start(b.worker)
+}
+
+// Retire the worker before the index and catalog it reads.
+clear_memory_scope :: proc(v:^Cleanup_Review_View) {
+    s:=&v.scope
+    if !s.ready { return }
+    memory_scope_cancel(v)
+    if b:=s.build; b!=nil { s.build=nil; memory_scope_end(v,b) }
+    e.delete_memory_scope_traces(&s.traces)
+    mem.dynamic_arena_destroy(&s.lookup_arena)
+    mem.dynamic_arena_destroy(s.arena); free(s.arena,runtime.heap_allocator())
 }
 
 memory_scope_label :: proc(a:^Editor,choice:e.Memory_Scope)->string {
@@ -173,8 +270,8 @@ memory_scope_toolbar :: proc(a:^Editor,overview_actions:bool) {
         if !clicked { continue }
         switch action {
         case .Scope:
-            a.popup=.MemoryScope; s.show_uncertain=false; s.search={}
-            s.mode=r.scope.kind if r.scope.kind!=.Project else .Entry
+            a.popup=.MemoryScope; s.show_uncertain=false
+            memory_scope_picker_open(a,r.scope.kind)
         case .Uncertain:
             s.show_uncertain=!s.show_uncertain
         case .Runtime:
@@ -205,64 +302,4 @@ memory_scope_controls :: proc(a:^Editor,actions:=false)->bool {
     }
     if s.projection.incomplete { row(ctx,22); ui.text(ctx,"Partial scope · the value search reached its limit.") }
     return false
-}
-
-memory_scope_picker_ui :: proc(a:^Editor) {
-    ctx:=&a.ui; v:=&a.cleanup_review; s:=&v.scope
-    if !v.ready || !s.ready || v.catalog!=a.catalog { close_popup(a); return }
-    r:=&s.projection.reach
-    columns(ctx,2 if ui.get_layout(ctx).body.w<460 else 4,27)
-    if button(ctx,"Whole project") { memory_scope_apply(a,{}); return }
-    kinds:=[3]string{"Entry procedure","Package","Call subtree"}
-    for kind,i in ([3]e.Memory_Scope_Kind{.Entry,.Package,.Subtree}) {
-        if ui.tab_button(ctx,kinds[i],s.mode==kind) { s.mode=kind; s.search={} }
-    }
-    row(ctx,25)
-    changed:=.CHANGE in ui.textbox_raw(ctx,s.search.bytes[:],&s.search.length,ui.get_id(ctx,"Scope search"),ui.layout_next(ctx),"Search by procedure, package, call or file",leading_icon=.SEARCH)
-    query:=text_get(&s.search)
-    panel_name:=fmt.tprintf("Scope list %v",s.mode)
-    if changed { ui.get_container(ctx,panel_name).scroll={} }
-    row(ctx,-1); ui.begin_panel(ctx,panel_name); defer ui.end_panel(ctx)
-    seen:=make(map[string]bool,context.temp_allocator)
-    hits:=0
-    for entry in s.graph.procedures {
-        d:=&a.catalog.entries[entry]
-        if s.mode==.Subtree {
-            calls:=s.graph.calls[entry]
-            for call in calls {
-                // With no search, lay out offscreen rows without formatting
-                // the source text and location of every call in the project.
-                rect:ui.Rect
-                if query=="" {
-                    hits+=1; row(ctx,40); rect=ui.layout_next(ctx)
-                    if ui.intersection(ui.clip(ctx),rect).h<=0 { continue }
-                }
-                site:=v.index.call_sites[call]
-                title:=memory_first_line(site.text)
-                detail:=fmt.tprintf("%s:%d",memory_site_place(a,site,mark_outside_scope=false),site.source.column)
-                if query!="" {
-                    if !e.fuzzy_match(query,fmt.tprintf("%s %s",title,detail)) { continue }
-                    hits+=1; row(ctx,40); rect=ui.layout_next(ctx)
-                    if ui.intersection(ui.clip(ctx),rect).h<=0 { continue }
-                }
-                if memory_overview_row_at(ctx,rect,title,detail,call,r.scope.kind==.Subtree && r.scope.call==call) {
-                    memory_scope_apply(a,{kind=.Subtree,call=call}); return
-                }
-            }
-            continue
-        }
-        choice:=e.Memory_Scope{kind=s.mode,entry=entry}
-        title:=memory_procedure_title(a,entry)
-        place:=memory_list_place(a,entry)
-        detail:=fmt.tprintf("%s:%d",place.file,d.source.line)
-        if s.mode==.Package {
-            if seen[d.package_path] { continue }
-            seen[d.package_path]=true
-            choice.package_path=d.package_path; title=place.pkg; detail=d.package_path
-        }
-        if query!="" && !e.fuzzy_match(query,fmt.tprintf("%s %s",title,detail)) { continue }
-        hits+=1
-        if memory_overview_row(a,title,detail,entry,r.scope==choice) { memory_scope_apply(a,choice); return }
-    }
-    if hits==0 { row(ctx); ui.text(ctx,"No matching scope.") }
 }

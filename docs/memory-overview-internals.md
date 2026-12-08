@@ -636,7 +636,7 @@ This document covers Map and Overview, the pages built from `Memory_Overview`.
 
 ### 8.2 Section tabs and their counts
 
-`memory_overview_panel` ([L671](../src/app/cleanup_review.odin#L671)) draws the section tab strip: `Warnings (n) · Allocators (n) · Owners (n) · Procedures (n) · Notes (n) · Borrows (n) · Types (n)` (`Overview_Section`, [L133](../src/app/cleanup_review.odin#L133)). When the tabs would need more than two rows, a dropdown with the same labels replaces them. The counts are computed once per publish by `memory_section_counts` ([memory_scope.odin:40](../src/app/memory_scope.odin#L40)):
+`memory_overview_panel` ([L671](../src/app/cleanup_review.odin#L671)) draws the section tab strip: `Warnings (n) · Allocators (n) · Owners (n) · Procedures (n) · Notes (n) · Borrows (n) · Types (n)` (`Overview_Section`, [L133](../src/app/cleanup_review.odin#L133)). When the tabs would need more than two rows, a dropdown with the same labels replaces them. The counts are computed once per publish by `memory_section_counts` ([memory_scope.odin:59](../src/app/memory_scope.odin#L59)):
 
 | Section | Count (whole project) |
 | --- | --- |
@@ -686,12 +686,17 @@ Clicking a site sets `v.site` and possibly `v.path_choice`. The right-hand inspe
 
 ### 8.6 Scope projection
 
-**Scope** (Map and Overview pages) restricts results to an entry procedure, a package or a call subtree. `memory_scope_apply` ([memory_scope.odin:55](../src/app/memory_scope.odin#L55)):
+**Scope** (Map and Overview pages) restricts results to an entry procedure, a package or a call subtree. `memory_scope_build` ([memory_scope.odin:83](../src/app/memory_scope.odin#L83)) runs on a worker:
 
-1. Keeps the full results in `v.scope.full` / `full_map`.
-2. Computes `reach := memory_reach(idx, catalog, graph, choice)`: the procedures and calls in scope.
-3. Builds a filtered overview with `memory_project_scope` ([src/engine/memory_scope.odin:125](../src/engine/memory_scope.odin#L125)) and swaps it into `v.overview`.
-4. Rebuilds the map with `build_memory_map` and recomputes section counts.
+1. Computes `reach := memory_reach(idx, catalog, graph, choice)`: the procedures and calls in scope.
+2. Builds a filtered overview from the full one with `memory_project_scope` ([src/engine/memory_scope.odin:144](../src/engine/memory_scope.odin#L144)). It searches backward for outside allocations whose values enter the scope, then traces the evidence path of each candidate outcome.
+3. Rebuilds the map with `build_memory_map`.
+
+`service_memory_scope` ([memory_scope.odin:161](../src/app/memory_scope.odin#L161)) runs once per frame. It starts the requested build, publishes a finished one into `v.overview` and recomputes the section counts. The full results stay in `v.scope.full` / `full_map`. Each build writes its own arena, so the window keeps showing the previous scope until then. Dismissing the dialog or choosing something else cancels the build.
+
+An evidence path does not depend on the scope. `memory_scope_trace` ([memory_scope_traces.odin](../src/engine/memory_scope_traces.odin)) traces missing paths on several threads and keeps only their sites and calls in `v.scope.traces`, where later scopes reuse them.
+
+The dialog ([memory_scope_picker.odin](../src/app/memory_scope_picker.odin)) previews a choice with `memory_scope_size`, which runs only step 1 and counts the allocation sites of the procedures it reaches.
 
 The analysis is **not** re-run. Scope only filters what was computed for the whole project. Sites outside the scope are labeled "Outside scope" in `memory_site_place`.
 
@@ -803,6 +808,7 @@ The analysis is bounded so it always finishes. Each bound sets a flag that the U
 | [memory_borrows.odin](../src/engine/memory_borrows.odin) | Borrow lifetimes |
 | [memory_evidence.odin](../src/engine/memory_evidence.odin) | Evidence paths, `memory_collect_allocator_lifetimes` |
 | [memory_scope.odin](../src/engine/memory_scope.odin) | Scope reach and projection |
+| [memory_scope_traces.odin](../src/engine/memory_scope_traces.odin) | Evidence paths shared by every scope, traced in parallel |
 | [memory_cache.odin](../src/engine/memory_cache.odin) | Cache key, save/load |
 | [memory_progress.odin](../src/engine/memory_progress.odin) | Progress stages |
 
@@ -813,7 +819,8 @@ The analysis is bounded so it always finishes. Each bound sets a flag that the U
 | [cleanup_review.odin](../src/app/cleanup_review.odin) | `Cleanup_Review_View`, job lifecycle (`prepare_cleanup_review`, `cleanup_review_worker`), text helpers (titles, counts, details), panels, `cleanup_review_ui` |
 | [memory_filters.odin](../src/app/memory_filters.odin) | List rows (`memory_list_prepare`), finding levels and kinds, filters |
 | [memory_map.odin](../src/app/memory_map.odin) | `build_memory_map`, Map layout, drawing and details |
-| [memory_scope.odin](../src/app/memory_scope.odin) | Section counts, scope controls |
+| [memory_scope.odin](../src/app/memory_scope.odin) | Section counts, scope toolbar, background scope builds |
+| [memory_scope_picker.odin](../src/app/memory_scope_picker.odin) | The **Memory scope** dialog: rows, search, preview |
 | [memory_progress.odin](../src/app/memory_progress.odin) | Progress labels and the loading panel |
 | [background_memory.odin](../src/app/background_memory.odin) | Preload setting and `service_memory_preload` |
 | [editor_tabs.odin](../src/app/editor_tabs.odin), [menu_bar.odin](../src/app/menu_bar.odin), [ui.odin](../src/app/ui.odin) | Entry points and frame wiring |

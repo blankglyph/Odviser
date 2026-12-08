@@ -158,7 +158,7 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
         free(job,runtime.heap_allocator())
     }
     tracking_discard(v.tracking.overlay)
-    if v.scope.ready { mem.dynamic_arena_destroy(&v.scope.arena) }
+    clear_memory_scope(v)
     if v.invalidation.selected { mem.dynamic_arena_destroy(&v.invalidation.arena) }
     if has_results {
         delete(v.evidence.confirmed); delete(v.evidence.possible)

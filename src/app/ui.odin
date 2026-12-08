@@ -992,6 +992,7 @@ popup_rect :: proc(w,h:f32,popup:Popup) -> ui.Rect {
     return {i32(max(0,(w-width)/2)),i32(max(0,(h-height)/2)),i32(width),i32(height)}
 }
 close_popup :: proc(a:^Editor) {
+    if a.popup==.MemoryScope { memory_scope_cancel(&a.cleanup_review) }
     if a.popup==.MainMenu { ui.get_container(&a.ui,"Recent locations").open=false }
     #partial switch a.popup {
     case .ExplorerMenu,.EditorTabMenu,.NodeMenu,.MemoryFilterChoice,.MainMenu,.MemoryScope:
@@ -1249,6 +1250,7 @@ ui_frame :: proc(a:^Editor) {
     if !a.framed { frame_graph(a,false); a.framed=true }
     service_index_job(a)
     service_memory_preload(a)
+    service_memory_scope(a)
     service_pending_catalog_save(a)
     service_source_scan(a,gfx.focused())
     if a.process_job!=nil && !a.process_reported && e.job_done(a.process_job) { a.process_reported=true; set_status(a,"Process finished with exit status %d",a.process_job.exit_code); if len(a.process_job.diagnostics)>0 { a.source_tab=1 } }
