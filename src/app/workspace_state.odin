@@ -64,6 +64,7 @@ Workspace_State :: struct {
     graph_sidebar_open:bool,
     graph_sidebar_width:f32,
     left_width,right_width,bottom_height:f32,
+    reset_label_width:i32,
     memory_details:map[string]f32, // Memory overview split by page name; missing: the default
     memory:Maybe(Workspace_Memory_State),
 }
@@ -166,6 +167,7 @@ write_editor_workspace :: proc(a:^Editor) -> string {
         explorer_scroll=catalog_tree_container(a).scroll,
         graph_sidebar_open=a.graph_sidebar_open,graph_sidebar_width=a.graph_sidebar_width,
         left_width=a.left_width,right_width=a.right_width,bottom_height=a.bottom_height,
+        reset_label_width=a.reset_label_width,
         // Memory controls survive tab closure and analysis teardown. Only
         // the tab list determines whether Overview reopens on startup.
         memory=capture_workspace_memory(a),
@@ -237,6 +239,7 @@ load_editor_workspace :: proc(a:^Editor) {
 // source/graph views they refer to wait for the validated index preview.
 stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
     a.workspace_to_restore=state
+    a.reset_label_width=state.reset_label_width
     workspace_expansions(state,a,saving=false)
     if state.left_width>0 && state.right_width>0 && state.bottom_height>0 {
         a.left_width=state.left_width; a.right_width=state.right_width; a.bottom_height=state.bottom_height

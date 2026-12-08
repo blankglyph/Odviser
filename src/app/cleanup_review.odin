@@ -24,6 +24,8 @@ Cleanup_Review_View :: struct {
     section:Cleanup_Section,
     counts:[Cleanup_Section]int,
     reset_scroll:bool,
+    reset_timelines:[Cleanup_Section]Reset_Timeline,
+    reset_horizontal_scroll:ui.Vec2,
     filter:Text_Buffer,
     // Overview page: one selected row in a section, and one selected site
     // in its details. site_reset is the reset that site belongs to, or -1.
@@ -175,7 +177,7 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
 select_cleanup_reset :: proc(v:^Cleanup_Review_View,index:int,only: int = -1) {
     v.reset=index; v.finding= -1; v.only=only
     v.section=.All if only<0 else .References
-    v.counts={}; v.reset_scroll=true
+    v.counts={}; v.reset_scroll=true; v.reset_timelines={}
     mem.dynamic_arena_free_all(&v.result_arena)
     context.allocator=mem.dynamic_arena_allocator(&v.result_arena)
     v.result=e.cleanup_findings(&v.index,index,only)

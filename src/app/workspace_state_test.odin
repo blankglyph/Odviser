@@ -201,7 +201,7 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     open_declaration_relationships(a,main)
     a.view.pan={-25,69}; a.view.zoom=.69
     a.graph_sidebar_open=true; a.graph_sidebar_width=240
-    a.left_width=305; a.right_width=310; a.bottom_height=180; a.memory_details_share[.Overview]=0.62
+    a.left_width=305; a.right_width=310; a.bottom_height=180; a.memory_details_share[.Overview]=0.62; a.reset_label_width=570
     text_set(&a.query,"main"); text_set(&a.filter_package,"main"); text_set(&a.filter_tag,"review")
     a.include_tests=true; a.show_inactive=true
     a.hidden_catalog_kinds={.Type}; a.catalog_filters_open=true; a.favorite_only=true
@@ -219,7 +219,7 @@ workspace_save_reopens_tabs_and_filters :: proc(t:^testing.T) {
     b.project=disk
     load_editor_workspace(b)
     if !testing.expect(t,b.workspace_to_restore!=nil,"The workspace JSON decodes into restorable tabs") { return }
-    testing.expect(t,b.memory_details_share[.Overview]==0.62 && b.memory_details_share[.Map]==0)
+    testing.expect(t,b.memory_details_share[.Overview]==0.62 && b.memory_details_share[.Map]==0 && b.reset_label_width==570)
     job:=e.Job{preview_ready=true,finished=true,catalog=e.build_catalog(root,&b.project.config)}
     b.index_job=&job
     service_index_job(b)

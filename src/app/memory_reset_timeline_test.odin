@@ -123,3 +123,67 @@ memory_reset_timeline_starts_at_the_previous_reset :: proc(t:^testing.T) {
     testing.expect_value(t,reset_timeline_previous(&v.index,v.index.resets[later]),earlier)
     testing.expect_value(t,reset_timeline_previous(&v.index,v.index.resets[earlier]),-1)
 }
+
+@test
+memory_reset_timeline_resizes_and_scrolls_overflowing_text :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/cleanup_review"); defer path_test_close(a)
+    v:=&a.cleanup_review; v.page=.Resets
+    if !testing.expect(t,reset_test_select(a,"review")) { return }
+    // Keep the first visible group and force its first label to overflow.
+    title::"allocation_name_that_needs_a_wider_column_to_show_the_final_suffix"
+    for &item in v.result.items {
+        if item.kind==.At_Reset { item.site.label=title; break }
+    }
+    frame :: proc(a:^Editor) {
+        ui.begin(&a.ui); cleanup_result_panel(a,{0,0,560,720}); ui.end(&a.ui)
+    }
+    ctx:=&a.ui
+    a.reset_label_width=155
+    frame(a)
+    ui.push_id(ctx,"Cleanup results")
+    sites:=ui.get_container(ctx,"Sites")
+    ui.pop_id(ctx)
+    labels,divider,chart:=reset_timeline_columns(sites.body,ctx.style.padding,a.reset_label_width)
+    testing.expect(t,reset_test_texts(a)[title],"The renderer receives the complete site label")
+    testing.expect(t,v.reset_timelines[.All].label_extent>labels.w && v.reset_timelines[.All].chart_extent>chart.w)
+
+    cursor:=ui.Vec2{divider.x+divider.w/2,divider.y+70}
+    ui.input_mouse_move(ctx,cursor.x,cursor.y)
+    frame(a)
+    testing.expect(t,a.reset_timeline_resize_cursor)
+    ui.input_mouse_down(ctx,cursor.x,cursor.y,.LEFT)
+    frame(a)
+    cursor.x+=65
+    ui.input_mouse_move(ctx,cursor.x,cursor.y)
+    frame(a)
+    ui.input_mouse_up(ctx,cursor.x,cursor.y,.LEFT)
+    frame(a)
+    testing.expect_value(t,a.reset_label_width,i32(220))
+    testing.expect(t,a.persistence.workspace_dirty && v.finding== -1)
+
+    labels,_,chart=reset_timeline_columns(sites.body,ctx.style.padding,a.reset_label_width)
+    ui.input_mouse_move(ctx,labels.x+8,labels.y+40)
+    ui.input_key_down(ctx,.SHIFT)
+    ui.input_scroll(ctx,0,3000)
+    frame(a)
+    ui.input_key_up(ctx,.SHIFT)
+    testing.expect_value(t,v.reset_horizontal_scroll,ui.Vec2{v.reset_timelines[.All].label_extent-labels.w,0})
+    testing.expect_value(t,sites.scroll.y,i32(0))
+    suffix_reachable:=false
+    for item in ctx.commands {
+        if text,ok:=item.variant.(ui.Command_Text); ok && text.str==title {
+            suffix_reachable=text.pos.x+ctx.text_width(ctx.style.font,title)<=item.clip.x+item.clip.w
+        }
+    }
+    testing.expect(t,suffix_reachable,"Scrolling to the end reveals the suffix")
+
+    ui.input_mouse_move(ctx,chart.x+8,chart.y+40)
+    ui.input_scroll(ctx,3000,0)
+    frame(a)
+    testing.expect_value(t,v.reset_horizontal_scroll.y,v.reset_timelines[.All].chart_extent-chart.w)
+    ui.input_scroll(ctx,0,70)
+    frame(a); frame(a)
+    testing.expect(t,sites.scroll.y>0,"Vertical scrolling still moves both columns together")
+}

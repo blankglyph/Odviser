@@ -134,6 +134,7 @@ sanitize_workspace :: proc(state:^Workspace_State) -> (reset:bool) {
     for width in ([4]^f32{&state.left_width,&state.right_width,&state.bottom_height,&state.graph_sidebar_width}) {
         if !(width^>=0 && width^<=65536) { width^=0; reset=true }
     }
+    if state.reset_label_width<0 || state.reset_label_width>65536 { state.reset_label_width=0; reset=true }
     for _,&share in state.memory_details {
         if !(share>=0 && share<1) { share=0; reset=true }
     }

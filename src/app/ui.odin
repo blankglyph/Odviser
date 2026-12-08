@@ -1170,6 +1170,7 @@ update_resize_cursor :: proc(a:^Editor,w,h:f32) {
     if a.ui.text_hovered { cursor=.TEXT }
     if a.popup==.None {
         if a.source_links.hovered || a.catalog_reveal_hovered { cursor=.POINTER }
+        if a.reset_timeline_resize_cursor { cursor=.RESIZE_EW }
         switch divider { case .Explorer,.Inspector: cursor=.RESIZE_EW; case .Bottom: cursor=.RESIZE_NS; case .None: }
     }
     if a.splitter==.None && (a.ui.scrollbar.hovered || a.ui.scrollbar.dragging) { cursor=.POINTER }
@@ -1240,6 +1241,7 @@ ui_frame :: proc(a:^Editor) {
     if gfx.key_pressed(.F5) && a.ui.focus_id==0 && a.popup==.None { start_compiler(a,.Build,true) }
     if gfx.key_pressed(.ESCAPE) && a.popup!=.None && a.ui.autoscroll.target==nil && !(a.popup==.MainMenu && a.main_menu.recent_open) { close_popup(a) }
     input_controls(&a.ui)
+    a.reset_timeline_resize_cursor=false
     modal:^ui.Container
     if a.popup!=.None { modal=ui.get_container(&a.ui,popup_title(a.popup)) }
     // A click in the Explorer leaves the pointer over the tree. Let plain Tab
