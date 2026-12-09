@@ -88,6 +88,8 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
     inputs:=job.inputs
     idx:=inputs.index
     context.allocator=mem.dynamic_arena_allocator(w.output)
+    queue:=make([dynamic][2]i32,runtime.heap_allocator())
+    defer delete(queue)
     for {
         i:=sync.atomic_add(&job.next,1)
         if i>=len(job.tasks) || cleanup_stopping(idx) { return }
@@ -116,7 +118,7 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
             if applies { opts.covered=inputs.common.covered }
             if plan:=inputs.store_plan; plan!=nil && plan.ready {
                 when MEMORY_BENCH { bench_seeds(task.seeds,opts,CLEANUP_FLOW_LIMIT) }
-                result,limited,visited:=cleanup_store_origins(idx,plan,task.seeds,applies)
+                result,limited,visited:=cleanup_store_origins(idx,plan,task.seeds,applies,reuse=&queue)
                 r.origins=result; search.limited=limited
                 when #config(ODVISER_VERIFY_STORE_PLAN,false) {
                     // The ordinary matched walk remains the fallback and the

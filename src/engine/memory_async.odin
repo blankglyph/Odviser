@@ -113,7 +113,7 @@ Memory_Async_Search :: struct {
     using query:Evidence_Search,
     allocation_values:map[int]int,
     accesses:map[int][dynamic]Memory_Async_Access,
-    release_sites:map[int][dynamic]int,
+    release_sites,resets_by_entry:map[int][dynamic]int,
     events:map[int][dynamic]Memory_Async_Event,
     allocations_by_entry:map[int][dynamic]int, fields_by_base:map[int][dynamic]int, event_tree,allocation_tree:map[int]bool, member:string,
     worker_allocation,uncertain_payload:bool, reset_cache:map[[2]int]Memory_Reset_Evidence,
@@ -180,7 +180,7 @@ async_consumer :: proc(s:^Memory_Async_Search,r:Cleanup_Indirect,arg,target,work
             }
             evidence_expand(&s.query,head,false)
         }
-        clear(&s.nodes); clear(&s.seen)
+        evidence_clear(&s.query.queue)
         for key in fields { evidence_enqueue(&s.query,key,-1) }
     }
     return async_access(s)
@@ -467,7 +467,9 @@ async_inspect :: proc(s:^Memory_Async_Search,r:Cleanup_Indirect,arg,target,frame
                 if async_release_sites(s,ri,f,allocator,0,selected,exact,&retired) { partial=true }
             }
             if origin.allocation>=0 {
-                for reset,ri in idx.resets {
+                resets:=s.resets_by_entry[entry]
+                for ri in resets {
+                    reset:=idx.resets[ri]
                     frames:=[dynamic]int{}
                     if reset.site.entry==entry { append(&frames,f) }
                     for projection in reset.callers {
@@ -587,8 +589,14 @@ async_worker_allocations :: proc(s:^Memory_Async_Search,r:Cleanup_Indirect,targe
 MEMORY_ASYNC_MEMBERS :: 64
 MEMORY_ASYNC_CONTEXTS :: 32
 MEMORY_ASYNC_DEPTH :: 4
-memory_async_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Allocator) {
+memory_async_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Allocator,callers:map[int][dynamic]int) {
     o.async_lifetimes.allocator=out
+    // No worker or callback can consume the access indexes without a launch.
+    has_launch:=false
+    for r in idx.indirect {
+        if r.mode!=.Call && !r.inline_callback && r.reason!=.Missing_Callback_Contract { has_launch=true; break }
+    }
+    if !has_launch { return }
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena,runtime.heap_allocator(),runtime.heap_allocator())
     defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
@@ -619,7 +627,18 @@ memory_async_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.All
     for event in idx.async_events { s.event_tree[event.site.entry]=true; rows:=s.events[event.site.entry]; append(&rows,event); s.events[event.site.entry]=rows }
     for r in idx.indirect { lookup.modes[r.call]=.Call if r.inline_callback else r.mode }
     for call,targets in idx.call_targets { for target in targets { lookup.targets[{call,target}]=true } }
-    callers:=memory_callers(idx)
+    // Keep each reset once per procedure. The candidate loop below still
+    // enumerates all individual caller projections in their original order.
+    for reset,ri in idx.resets {
+        _,local,_,_:=map_entry(&s.resets_by_entry,reset.site.entry)
+        append(local,ri)
+        for projection in reset.callers {
+            if lookup.modes[projection.call]!=.Call { continue }
+            entry:=idx.call_sites[projection.call].entry
+            _,rows,_,_:=map_entry(&s.resets_by_entry,entry)
+            if len(rows^)==0 || rows^[len(rows^)-1]!=ri { append(rows,ri) }
+        }
+    }
     for table in ([2]^map[int]bool{&s.event_tree,&s.allocation_tree}) {
         active:=[dynamic]int{}
         for entry in table^ { append(&active,entry) }

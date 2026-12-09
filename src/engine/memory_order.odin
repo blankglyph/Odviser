@@ -419,7 +419,8 @@ memory_order_check :: proc(q:^Evidence_Search,ai,origin:int,observations:map[int
     }
 }
 
-memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Allocator,budget:int,allocation_roles:[]u8) {
+memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Allocator,budget:int,allocation_roles:[]u8,incoming:map[int][dynamic]int=nil) {
+    stage:=bench_now()
     observations:map[int][dynamic]Memory_Order_Observation
     add :: proc(m:^map[int][dynamic]Memory_Order_Observation,v:int,ob:Memory_Order_Observation) {
         if v==0 { return }
@@ -474,16 +475,15 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
             if !any_release { return }
         }
     }
+    bench_lap(.order_slice,&stage)
     lookup:=Memory_Evidence_Index{index=idx,overview=o}
     open_calls:map[int]bool
     for record in idx.indirect { lookup.modes[record.call]=.Call if record.inline_callback else record.mode; open_calls[record.call]=record.possible_external }
     for call,entries in idx.call_targets { for entry in entries { lookup.targets[{call,entry}]=true } }
     arguments:map[int][dynamic][2]int
-    for actual in 1..=idx.next { for arc in cleanup_edges(idx.forward,actual) {
-        edge:=cleanup_expand(arc)
-        if edge.call<=0 || edge.evidence==0 || idx.evidence[edge.evidence-1].kind!=.Argument { continue }
-        args:=arguments[edge.call]; append(&args,[2]int{actual,edge.evidence}); arguments[edge.call]=args
-    } }
+    // Only field-input witnesses consult sibling arguments. Keep every
+    // argument of those calls in the original actual/edge order.
+    needed:map[int]bool
     edges,local_edges:map[int][dynamic]Cleanup_Arc
     return_edges:map[[2]int][dynamic]Cleanup_Arc
     for value in queue {
@@ -497,6 +497,11 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
                 edge.evidence=transfer
                 kept=cleanup_arc(edge,context.allocator)
             }
+            if edge.to in idx.order_field_inputs {
+                if edge.evidence==0 {
+                    if edge.call>0 { needed[edge.call]=true }
+                } else if step:=&idx.evidence[edge.evidence-1]; step.kind==.Argument { needed[step.call]=true }
+            }
             cleanup_append_edge(&edges,value,kept)
             if edge.call>=0 {
                 cleanup_append_edge(&local_edges,value,kept)
@@ -505,6 +510,20 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
             }
         }
     }
+    bench_lap(.order_graph,&stage)
+    if len(needed)>0 {
+        for actual in 1..=idx.next {
+            if actual%4096==0 && cleanup_stopping(idx) { return }
+            for arc in cleanup_edges(idx.forward,actual) {
+                if arc.endpoint>=0 { continue } // unannotated Flow
+                edge:=arc.detail
+                if edge.call<=0 || edge.evidence==0 || !needed[edge.call] || idx.evidence[edge.evidence-1].kind!=.Argument { continue }
+                _,args,_,_:=map_entry(&arguments,edge.call)
+                append(args,[2]int{actual,edge.evidence})
+            }
+        }
+    }
+    bench_lap(.order_arguments,&stage)
     known:map[[3]int][dynamic]int
     local_uses:map[[2]int][dynamic]int
     for w,i in o.warnings {
@@ -516,10 +535,11 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
             append(&list,i); known[key]=list
         }
     }
+    callers:=incoming if incoming!=nil else memory_callers(idx)
     job:=Memory_Order_Job{
         lookup=&lookup,observations=observations,known=known,budget=budget,
         graph={edges=edges,local_edges=local_edges,return_edges=return_edges,arguments=arguments,
-               open_calls=open_calls,local_uses=local_uses,callers=memory_callers(idx)},
+               open_calls=open_calls,local_uses=local_uses,callers=callers},
     }
     for eligible,ai in can_release { if eligible { append(&job.allocations,ai) } }
     job.results=make([]Memory_Order_Result,len(job.allocations))

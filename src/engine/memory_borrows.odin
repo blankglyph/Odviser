@@ -299,6 +299,7 @@ borrow_outcome :: proc(s:^Borrow_Search,root:Borrow_Link,branch:Cleanup_Predicat
 
 memory_borrow_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Allocator) {
     o.borrows.allocator=out
+    if len(idx.borrow_uses)==0 { return }
     s:=Borrow_Search{idx=idx,overview=o,out=out}
     for a,i in idx.allocations { s.alloc[a.value]=i }
     for r,i in idx.releases {

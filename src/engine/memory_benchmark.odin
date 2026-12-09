@@ -19,10 +19,13 @@ Bench_Time :: enum {
     named_results, name_probe, name_slice, name_project, name_flow, owner_setup, owner_releases, owner_release_origins, store_prepare,
     store_common, store_plan, store_batch, store_queries, owner_matching, local_hazards,
     order, order_batch, async_lifetime, borrows, summaries, allocator_lifetimes,
-    map_build, verification, memory_key, memory_load, memory_save, encode, decode,
+    order_slice, order_arguments, order_graph, lifetime_index, lifetime_origins, lifetime_paths, lifetime_resets,
+    summary_rows, warning_sort, summary_counts, local_reads, local_duplicates, store_collect,
+    first_lookup, first_outcome, first_warning, first_reset, reset_dispatch, repeat_outcome, map_build, verification, memory_key, memory_load, memory_save, encode, decode,
     flow_tasks, trace_tasks, search_tasks, search_batch, order_tasks, lifetime_tasks,
 }
 Bench_Count :: enum {
+    probe_steps, probe_findings, map_outcomes, lifetime_origin_work, lifetime_origin_nodes, lifetime_path_nodes,
     cached_files, procedures, point_items, point_pending, slots, field_accesses,
     point_edges, point_aliases, point_access_checks, point_nodes, point_pairs,
     field_parents, field_summaries, field_controls, field_calls, field_targets, field_matches, field_facts, field_scanned, field_ids,

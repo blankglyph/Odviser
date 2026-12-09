@@ -23,7 +23,7 @@ Cleanup_Review_View :: struct {
     reset, finding, only:int,
     section:Cleanup_Section,
     counts:[Cleanup_Section]int,
-    reset_scroll:bool,
+    reset_scroll,reset_requested:bool,
     reset_timelines:[Cleanup_Section]Reset_Timeline,
     reset_horizontal_scroll:ui.Vec2,
     filter:Text_Buffer,
@@ -72,6 +72,10 @@ Cleanup_Review_Build :: struct {
     progress:e.Memory_Progress,
     cache_path:string,
     cache_hit,stale,verify_only,verify_sources:bool,
+    selecting_reset:bool,
+    reset,only:int,
+    reset_result:e.Cleanup_Findings,
+    reset_arena:^mem.Dynamic_Arena,
     verification_started:bool, // atomic, set before the worker enumerates any source
     standalone,handoff_started:bool,
     guard:e.Source_Guard,
@@ -80,6 +84,7 @@ Cleanup_Review_Build :: struct {
     worker:^thread.Thread,
     index:e.Cleanup_Index,
     overview:e.Memory_Overview,
+    lookup:e.Memory_Evidence_Index,
     map_model:Memory_Map,
 }
 verify_cleanup_sources :: proc(t:^thread.Thread) {
@@ -95,6 +100,13 @@ verify_cleanup_sources :: proc(t:^thread.Thread) {
 }
 cleanup_review_worker :: proc(t:^thread.Thread) {
     job:=(^Cleanup_Review_Build)(t.data)
+    if job.selecting_reset {
+        context.allocator=mem.dynamic_arena_allocator(job.reset_arena)
+        job.index.stop=&job.stop
+        job.reset_result=e.cleanup_findings(&job.index,job.reset,job.only)
+        if job.verify_sources && !sync.atomic_load(&job.stop) { verify_cleanup_sources(t) }
+        return
+    }
     if job.verify_only { verify_cleanup_sources(t); return }
     context.allocator=mem.dynamic_arena_allocator(job.arena)
     key:u64
@@ -108,12 +120,13 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
     if !job.cache_hit {
         job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress)
         if sync.atomic_load(&job.stop) { return }
-        job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress)
+        job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress,prepared=&job.lookup)
         job.index.stop=nil
     }
     if sync.atomic_load(&job.stop) { return }
     e.memory_progress_begin(&job.progress,.Preparing_Map)
     map_clock:=e.bench_now()
+    if job.cache_hit { job.lookup=e.memory_evidence_index(&job.index,&job.overview) }
     job.map_model=build_memory_map(&job.index,&job.overview)
     e.bench_end(.map_build,map_clock)
     // Check the source snapshot after the expensive work, on both hits and
@@ -128,6 +141,7 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
 }
 cleanup_review_loading_text :: proc(v:^Cleanup_Review_View)->string {
     if v.pending==nil { return "Waiting for the project index…" }
+    if v.pending.selecting_reset { return "Tracing reset references…" }
     return memory_progress_label(e.memory_progress_snapshot(&v.pending.progress).stage)
 }
 memory_overview_available :: proc(a:^Editor) -> bool {
@@ -177,13 +191,25 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
         list.filter=p.filter; list.scroll=p.scroll; list.restore_scroll=p.restore_scroll
     }
 }
-select_cleanup_reset :: proc(v:^Cleanup_Review_View,index:int,only: int = -1) {
+// Queue UI selections for the next frame. The existing review worker owns
+// the index exclusively during a query (guard interning can mutate it).
+request_cleanup_reset :: proc(v:^Cleanup_Review_View,index:int,only: int = -1) {
+    v.reset_requested=true
+    v.result={}
     v.reset=index; v.finding= -1; v.only=only
     v.section=.All if only<0 else .References
     v.counts={}; v.reset_scroll=true; v.reset_timelines={}
+}
+
+select_cleanup_reset :: proc(v:^Cleanup_Review_View,index:int,only: int = -1) {
+    request_cleanup_reset(v,index,only)
     mem.dynamic_arena_free_all(&v.result_arena)
     context.allocator=mem.dynamic_arena_allocator(&v.result_arena)
-    v.result=e.cleanup_findings(&v.index,index,only)
+    publish_cleanup_reset(v,e.cleanup_findings(&v.index,index,only))
+}
+
+publish_cleanup_reset :: proc(v:^Cleanup_Review_View,result:e.Cleanup_Findings) {
+    v.reset_requested=false; v.result=result
     for item in v.result.items { v.counts[cleanup_section(item.kind)]+=1 }
     v.counts[.All]=len(v.result.items)
 }
@@ -205,7 +231,8 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     }
     v:=&a.cleanup_review
     retained:=v.ready && v.catalog==a.catalog && v.tests==a.include_tests
-    if retained && (preload || !v.check_on_use) { return }
+    selecting:=retained && v.reset_requested && v.scope.build==nil && !v.check_on_use
+    if retained && !selecting && (preload || !v.check_on_use) { return }
     heap:=runtime.heap_allocator()
     job:=v.pending
     if job!=nil && (job.catalog!=a.catalog || job.tests!=a.include_tests) { sync.atomic_store(&job.stop,true) }
@@ -218,7 +245,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         cache:=editor_memory_cache_path(a)
         if retained {
             v.check_on_use=false
-            if a.local_root=="" { return }
+            if !selecting && a.local_root=="" { return }
             v.ready=false
         } else {
             clear_cleanup_review(v)
@@ -227,6 +254,11 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         }
         job=new(Cleanup_Review_Build,heap); v.pending=job
         job.catalog=a.catalog; job.tests=a.include_tests; job.arena=&v.index_arena; job.verify_only=retained
+        if selecting {
+            mem.dynamic_arena_free_all(&v.result_arena)
+            job.selecting_reset=true; job.reset=v.reset; job.only=v.only
+            job.index=v.index; job.reset_arena=&v.result_arena
+        }
         job.verify_sources=a.local_root!=""
         job.standalone=index==nil
         if job.standalone && job.verify_sources { e.begin_source_guard(&job.guard,a.root,&a.catalog.analysis_settings) }
@@ -269,10 +301,15 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     v.pending=nil
     defer free(job,heap)
     defer delete(job.cache_path,heap)
+    if job.selecting_reset {
+        v.index.conditions=job.index.conditions
+        publish_cleanup_reset(v,job.reset_result)
+    }
     if job.verify_only { v.ready=true; return }
     a.persistence.memory_failed=job.cache_failed || job.verify_sources && job.cache_path==""
     v.index=job.index; v.overview=job.overview; v.cache_hit=job.cache_hit
     v.map_model=job.map_model
+    v.lookup=job.lookup; v.lookup.index=&v.index; v.lookup.overview=&v.overview
     mem.dynamic_arena_init(&v.result_arena,heap,heap)
     v.ready=true; v.tests=a.include_tests; v.catalog=a.catalog
     context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
@@ -281,7 +318,11 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     v.path_step= -1
     v.item= -1; v.site_reset= -1
     v.reset= -1
-    if cleanup_tab_active(a) && v.page==.Resets && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
+    if cleanup_tab_active(a) && v.page==.Resets && len(v.index.resets)>0 {
+        request_cleanup_reset(v,0)
+        // A restored reset page is ready only after its selection is ready.
+        prepare_cleanup_review(a)
+    }
 }
 cleanup_kind_title :: proc(kind:e.Cleanup_Kind) -> string {
     switch kind {
@@ -324,7 +365,7 @@ cleanup_reset_list :: proc(a:^Editor,rect:gfx.Rectangle) {
         entry:=&a.catalog.entries[reset.site.entry]
         if search!="" && !e.fuzzy_match(search,fmt.tprintf("%s %s %s",reset.site.label,entry.name,reset.site.source.file)) { continue }
         matches+=1
-        if cleanup_evidence_row(a,reset.site,i,v.reset==i,reset.site.guard!=e.GUARD_TRUE) { select_cleanup_reset(v,i) }
+        if cleanup_evidence_row(a,reset.site,i,v.reset==i,reset.site.guard!=e.GUARD_TRUE) { request_cleanup_reset(v,i) }
     }
     if matches==0 { row(ctx); ui.text(ctx,"No matching reset sites.") }
 }
@@ -334,6 +375,7 @@ cleanup_result_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     memory_page_tabs(a)
     if !catalog_syntax_ready(a) { row(ctx); ui.label(ctx,"Waiting for the project index…"); return }
     if v.reset<0 { row(ctx,45); ui.text(ctx,"No recognized arena resets in the indexed project procedures."); return }
+    if v.reset_requested { row(ctx); ui.text(ctx,"Tracing reset references…"); return }
     reset:=v.index.resets[v.reset]
     procedure:=&a.catalog.entries[reset.site.entry]
     row(ctx,24); ui.label(ctx,fmt.tprintf("%s   /   %s.%s",reset.site.label,procedure.package_name,procedure.name))
@@ -343,7 +385,7 @@ cleanup_result_panel :: proc(a:^Editor,rect:gfx.Rectangle) {
     if verdict:=cleanup_reset_verdict(v); verdict!="" { row(ctx,22); ui.text(ctx,verdict) }
     if v.only>=0 {
         row(ctx,22); ui.label(ctx,fmt.tprintf("Following allocation   %s",v.index.allocations[v.only].site.label))
-        row(ctx); if button(ctx,"Show all allocations and references") { select_cleanup_reset(v,v.reset) }
+        row(ctx); if button(ctx,"Show all allocations and references") { request_cleanup_reset(v,v.reset); return }
     }
     if v.result.limited { row(ctx); ui.text(ctx,"Partial results. The call search reached its limit.") }
     if len(v.result.items)==0 { row(ctx); ui.text(ctx,"No matching allocation or reference was traced."); return }
@@ -425,7 +467,7 @@ cleanup_evidence_inspector :: proc(a:^Editor,w,h:f32) {
         tracking_site_note(a,site.source,false)
         if v.site_reset>=0 && v.site_reset<len(v.index.resets) {
             row(ctx); if button(ctx,"Review this reset") {
-                select_cleanup_reset(v,v.site_reset,v.subject.index if v.subject.kind==.Allocation else -1); v.page=.Resets
+                request_cleanup_reset(v,v.site_reset,v.subject.index if v.subject.kind==.Allocation else -1); v.page=.Resets
             }
         }
         memory_outcome_table(a)
@@ -441,7 +483,7 @@ cleanup_evidence_inspector :: proc(a:^Editor,w,h:f32) {
     if v.finding>=0 {
         finding:=v.result.items[v.finding]
         if finding.allocation>=0 && finding.allocation!=v.only {
-            row(ctx); if button(ctx,"Follow this allocation") { select_cleanup_reset(v,v.reset,finding.allocation) }
+            row(ctx); if button(ctx,"Follow this allocation") { request_cleanup_reset(v,v.reset,finding.allocation) }
         }
         row(ctx); if button(ctx,"Inspect reset statement") { v.finding= -1 }
     }
@@ -456,7 +498,7 @@ memory_page_tabs :: proc(a:^Editor) {
     if choice<0 || pages[choice]==v.page { return }
     v.page=pages[choice]
     if v.page==.Map { memory_map_pick(a,v.map_pick) }
-    if v.page==.Resets && v.reset<0 && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
+    if v.page==.Resets && v.reset<0 && len(v.index.resets)>0 { request_cleanup_reset(v,0) }
 }
 memory_site_place :: proc(a:^Editor,site:e.Cleanup_Site,mark_outside_scope:=true) -> string {
     context.allocator=context.temp_allocator
@@ -1197,7 +1239,7 @@ cleanup_review_ui :: proc(a:^Editor,w,h:f32) {
         memory_overview_panel(a,upper)
     } else {
         v:=&a.cleanup_review
-        if v.reset<0 && len(v.index.resets)>0 { select_cleanup_reset(v,0) }
+        if v.reset<0 && len(v.index.resets)>0 { request_cleanup_reset(v,0) }
         if a.catalog!=nil { cleanup_reset_list(a,lower) }
         cleanup_result_panel(a,upper)
     }

@@ -278,3 +278,30 @@ parallel_lifetimes_match_individual_evidence :: proc(t:^testing.T) {
         }
     }
 }
+
+@test
+memory_evidence_preserves_first_parent_across_collisions_and_growth :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    q:e.Evidence_Search
+    a:=e.Evidence_Key{fact=16,guard=e.GUARD_TRUE}
+    b:=a; b.entry=1; b.order=1<<17
+    testing.expect(t,e.evidence_hash(a)==e.evidence_hash(b))
+    for pass in 0..<2 {
+        e.evidence_clear(&q.queue)
+        e.evidence_enqueue(&q,a,-1)
+        e.evidence_enqueue(&q,b,0)
+        for i in 1..=2048 {
+            key:=a; key.frame=i
+            e.evidence_enqueue(&q,key,1)
+            key.guard=e.GUARD_UNKNOWN
+            e.evidence_enqueue(&q,key,1)
+        }
+        e.evidence_enqueue(&q,a,1)
+        e.evidence_enqueue(&q,b,-1)
+        if testing.expect_value(t,len(q.nodes),4098) {
+            testing.expect(t,q.nodes[0].key==a && q.nodes[0].parent== -1)
+            testing.expect(t,q.nodes[1].key==b && q.nodes[1].parent==0)
+        }
+    }
+}

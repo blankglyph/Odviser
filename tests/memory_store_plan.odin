@@ -50,6 +50,8 @@ store_plan_preserves_calls_roles_and_budgets :: proc(t:^testing.T) {
     e.cleanup_link(&idx,11,10,31); e.cleanup_link(&idx,11,4,-30)
     e.cleanup_link(&idx,4,5,-20); e.cleanup_link(&idx,4,6,-21)
     e.cleanup_link(&idx,4,5,-20)
+    // Call 84 shares a route mask bit with 20 but has no matching return.
+    e.cleanup_link(&idx,8,3,84)
     idx.shared[9]=true; e.cleanup_link(&idx,8,9); e.cleanup_link(&idx,9,4)
     e.cleanup_link(&idx,5,7,kind=.Contains_Key)
     e.cleanup_link(&idx,6,7,kind=.Contains)

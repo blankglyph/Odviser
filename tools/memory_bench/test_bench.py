@@ -8,10 +8,24 @@ import unittest
 from datasets import SHAPES, fingerprint, generate, snapshot
 from monitor import measure, MIB
 from report import group_samples, summary
-from run import compare_cache, validate_shape
+from run import compare_cache, validate_inspection, validate_shape
 
 
 class BenchTests(unittest.TestCase):
+    def test_inspection_requires_map_coverage_and_real_selections(self):
+        report = dict(outcomes=0, warnings=0, resets=0, counts=dict(map_outcomes=0),
+                      calls=dict(map_build=1, first_lookup=1))
+        self.assertTrue(validate_inspection(report))
+        report.update(outcomes=2, warnings=1, resets=1)
+        self.assertFalse(validate_inspection(report))
+        report["calls"].update(first_outcome=1, repeat_outcome=1, first_warning=1,
+                               first_reset=1, reset_dispatch=1)
+        self.assertFalse(validate_inspection(report))
+        report["counts"]["map_outcomes"] = 2
+        self.assertTrue(validate_inspection(report))
+        for name in report["calls"]:
+            self.assertFalse(validate_inspection(dict(report, calls={**report["calls"], name: 0})))
+
     def test_recorded_samples(self):
         for name in ("self", "scaling", "graphs", "presentation"):
             log = Path(__file__).with_name("fixtures") / (name + ".jsonl")

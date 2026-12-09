@@ -16,7 +16,7 @@ from monitor import MIB, WINDOWS, measure, memory
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build/memory-bench"
 FLAGS = ["-o:speed", "-define:ODVISER_MEMORY_BENCH=true"]
-TARGET = {"engine": "tools/memory_bench", "desktop": "src/app"}
+TARGET = {"engine": "tools/memory_bench", "desktop": "src/app", "inspection": "src/app"}
 
 
 def output(*args):
@@ -41,9 +41,38 @@ def binary(mode):
 
 
 def build(mode):
-    subprocess.run(["odin", "build", TARGET[mode], *FLAGS, "-out:"+str(binary(mode))],
-                   check=True, cwd=ROOT)
-    if WINDOWS and mode == "desktop":
+    if mode == "inspection":
+        with tempfile.TemporaryDirectory(prefix="odviser-inspect-") as td:
+            root = Path(td)
+            shutil.copytree(ROOT/"src", root/"src")
+            shutil.copytree(ROOT/"tests/fixtures/memory_runtime", root/"tests/fixtures/memory_runtime")
+            app = root/"src/app"
+            main = app/"main.odin"
+            main.write_text(main.read_text(encoding="utf8").replace("main :: proc() {", "interactive_main :: proc() {"), encoding="utf8")
+            driver = (ROOT/"tools/memory_bench/main.odin").read_text().replace("../../src/engine", "../engine")
+            start = driver.index("        if !hit {")
+            end = driver.index("        if e.count_changed_sources", start)
+            driver = driver[:start]+"""        lookup:e.Memory_Evidence_Index
+        if hit {
+            lookup=e.memory_evidence_index(&idx,&overview)
+        } else {
+            idx=e.build_cleanup_index(&c)
+            overview=e.memory_overview(&idx,&c,prepared=&lookup)
+        }
+        lookup.index=&idx; lookup.overview=&overview
+        clock:=e.bench_now()
+        model:=build_memory_map(&idx,&overview)
+        e.bench_end(.map_build,clock)
+        e.bench_add(.map_outcomes,model.total)
+"""+driver[end:]
+            emit = driver.index("        e.bench_emit")
+            driver = driver[:emit]+"        inspection_queries(&c,&idx,&overview,lookup)\n"+driver[emit:]
+            (app/"inspect.odin").write_text(driver+"\n"+(ROOT/"tools/memory_bench/inspection.odin.in").read_text())
+            subprocess.run(["odin", "build", TARGET[mode], *FLAGS, "-out:"+str(binary(mode))], check=True, cwd=root)
+    else:
+        subprocess.run(["odin", "build", TARGET[mode], *FLAGS, "-out:"+str(binary(mode))],
+                       check=True, cwd=ROOT)
+    if WINDOWS and mode != "engine":
         vendor = Path(output("odin", "root")) / "vendor/sdl3"
         for dll in ("SDL3.dll", "ttf/SDL3_ttf.dll"):
             shutil.copy2(vendor / dll, BUILD)
@@ -73,7 +102,7 @@ def cases(args):
 def run_one(mode, folder, warm, args):
     work, source = folder / "work", folder / "source"
     profile = folder / ("warm.json" if warm else "cold.json")
-    cmd = [binary(mode), source, work] if mode == "engine" else [
+    cmd = [binary(mode), source, work] if mode != "desktop" else [
         binary(mode), "--explore", source, "--profile-memory", "--profile-frames", "4",
         "--profile-output", profile]
     available = memory()[1]
@@ -95,6 +124,8 @@ def run_one(mode, folder, warm, args):
                 row["status"] = "unexpected_cache"
             if not report["files"] or not report["complete_ns"] or report["errors"]:
                 row["status"] = "invalid_catalog"
+            if mode == "inspection" and not validate_inspection(report):
+                row["status"] = "missing_inspection"
             if mode == "desktop":
                 if profile.exists():
                     row["ui"] = json.loads(profile.read_text())["memory"]
@@ -108,6 +139,19 @@ def run_one(mode, folder, warm, args):
         with (folder / "output.log").open(errors="replace") as log:
             print(log.read(300), flush=True)
     return row
+
+
+def validate_inspection(report):
+    calls = report["calls"]
+    required = ["map_build", "first_lookup"]
+    if report["outcomes"]:
+        required += ["first_outcome", "repeat_outcome"]
+    if report["warnings"]:
+        required.append("first_warning")
+    if report["resets"]:
+        required += ["first_reset", "reset_dispatch"]
+    return (report["counts"].get("map_outcomes") == report["outcomes"]
+            and all(calls.get(name) == 1 for name in required))
 
 
 def validate_shape(shape, lines, engine):

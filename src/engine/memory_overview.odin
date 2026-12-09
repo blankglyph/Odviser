@@ -471,7 +471,7 @@ memory_prepare_store_searches :: proc(s:^Cleanup_Search,inputs:^Memory_Search_In
     return ordered
 }
 
-memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER_WORK_LIMIT,progress:^Memory_Progress=nil) -> Memory_Overview {
+memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER_WORK_LIMIT,progress:^Memory_Progress=nil,prepared:^Memory_Evidence_Index=nil) -> Memory_Overview {
     if cleanup_stopping(idx) { return {limited=true,interrupted=true} }
     overview_clock:=bench_now(); defer bench_end(.overview,overview_clock)
     phase_clock:=overview_clock
@@ -790,8 +790,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for &g in groups {
         if g.index<0 { continue }
         g.effects=make(map[int]Memory_Release_Effect)
-        local:=slice.clone(allocator_effects)
-        changed:=false
+        local:[]Memory_Release_Effect
         a:=&o.allocators[g.index]; a.free_mode=g.mode
         a.seeds=slice.clone(g.seeds[:],out); a.effects=make(map[int]Memory_Release_Effect,out)
         a.releases=make([dynamic]int,out)
@@ -805,14 +804,17 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
                 if !g.strict[ri] || g.uses[ri] && (used_by[ri]==1 || same) { effect=.Effective }
             }
             if o.release_routes[ri]!=.Normal { effect=allocator_effects[ri] }
-            local[ri]=effect; changed=changed || effect!=allocator_effects[ri]
+            if g.mode!=.Bulk_Only && effect!=allocator_effects[ri] {
+                if local==nil { local=slice.clone(allocator_effects) }
+                local[ri]=effect
+            }
+            a.effects[ri]=effect
             if effect==.Effective && release.guard!=GUARD_TRUE { effect=.Possible }
             g.effects[ri]=effect
-            a.effects[ri]=local[ri]
             if effect==.Effective && release.evidence!=0 { append(&a.releases,ri) }
         }
         g.released,g.possible=released,possible
-        if changed && g.mode!=.Bulk_Only { g.released,g.possible=memory_release_origins(&s,local,allocation_facts,from_allocation) }
+        if local!=nil { g.released,g.possible=memory_release_origins(&s,local,allocation_facts,from_allocation) }
     }
 
     bench_lap(.release_resolution,&phase_clock)
@@ -990,10 +992,14 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     // of the same value. Values are bindings: reassigning the variable gives
     // it a new value, so `free(p); p = nil` is not followed by a use of p.
     reads_in:=make(map[int][dynamic]int); releases_in:=make(map[int][dynamic]int)
-    for use,i in idx.reads { list:=reads_in[use.site.entry]; append(&list,i); reads_in[use.site.entry]=list }
     for release,i in idx.releases {
         if allocator_effects[i]!=.Effective { continue }
         list:=releases_in[release.site.entry]; append(&list,i); releases_in[release.site.entry]=list
+    }
+    for &use,i in idx.reads {
+        if use.site.entry not_in releases_in || use.kind==.Descriptor || idx.pointer_transfers[i] { continue }
+        _,list,_,_:=map_entry(&reads_in,use.site.entry)
+        append(list,i)
     }
     Hazard_Key :: struct { location:Memory_Loop_Key, kind:Memory_Warning_Kind }
     reported:=make(map[Hazard_Key]int)
@@ -1008,14 +1014,46 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     }
     for _,list in releases_in {
         if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
+        uses:=reads_in[idx.releases[list[0]].site.entry]
+        // Only simple values can be filtered by origin. Carry loop and
+        // backing alternatives through the original guarded target checks.
+        simple:map[int][dynamic]int
+        special,merged:[dynamic]int
+        indexed:=len(list)>1 && len(uses)>64
+        if indexed {
+            for ui in uses {
+                use:=&idx.reads[ui]
+                v:=use.value
+                if v in idx.loop_choices || v in idx.loop_headers || use.kind==.Backing && v in idx.backing_choices {
+                    append(&special,ui)
+                } else {
+                    if origin,ok:=idx.field_origin[v]; ok { v=origin }
+                    _,row,_,_:=map_entry(&simple,v)
+                    append(row,ui)
+                }
+            }
+        }
         for ri in list {
             release:=idx.releases[ri]
             if release.value==0 { continue }
-            uses:=reads_in[release.site.entry]
-            bench_add(.local_use_pairs,len(uses)); bench_add(.local_release_pairs,len(list))
-            for ui in uses {
+            candidates:=uses[:]
+            if indexed && release.value not_in idx.loop_choices && release.value not_in idx.backing_choices {
+                v:=release.value
+                if origin,ok:=idx.field_origin[v]; ok { v=origin }
+                same:=simple[v]
+                clear(&merged)
+                j:=0
+                for ui in same {
+                    for j<len(special) && special[j]<ui { append(&merged,special[j]); j+=1 }
+                    append(&merged,ui)
+                }
+                append(&merged,..special[j:])
+                candidates=merged[:]
+            }
+            bench_add(.local_use_pairs,len(candidates)); bench_add(.local_release_pairs,len(list))
+            local_clock:=bench_now()
+            for ui in candidates {
                 use:=idx.reads[ui]
-                if use.kind==.Descriptor || idx.pointer_transfers[ui] { continue }
                 guard:=memory_target_guard(idx,release,use.value,use.site.label,use.kind==.Backing,&backing_matches)
                 prior:=false
                 if guard==GUARD_FALSE || !memory_runs_after(idx,release.site,use.site) {
@@ -1028,6 +1066,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
                 possible:=prior || loop_optional_site(idx,use.site) || cleanup_and(&idx.conditions,use.site.guard,-guard)!=GUARD_FALSE
                 report(idx,&o,&reported,Memory_Warning{kind=.Use_After_Free,prior_iteration=prior,possible=possible,backing_access=use.kind==.Backing,site=use.site,related=release.site,has_related=true,owner=-1,allocator=-1,allocation=-1,earlier_release=ri,condition=active})
             }
+            bench_lap(.local_reads,&local_clock)
             for rj in list {
                 other:=idx.releases[rj]
                 guard:=memory_target_guard(idx,release,other.value,other.site.label,true,&backing_matches)
@@ -1042,15 +1081,16 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
                 possible:=prior || loop_optional_site(idx,other.site) || cleanup_and(&idx.conditions,other.site.guard,-guard)!=GUARD_FALSE || cleanup_and(&idx.conditions,other.site.guard,-other.guard)!=GUARD_FALSE
                 report(idx,&o,&reported,Memory_Warning{kind=.Double_Free,prior_iteration=prior,possible=possible,site=other.site,related=release.site,has_related=true,owner=-1,allocator=-1,allocation=-1,earlier_release=ri,second_release=rj,condition=active})
             }
+            bench_end(.local_duplicates,local_clock)
         }
     }
 
 
     bench_lap(.local_hazards,&phase_clock)
-    memory_order_hazards(idx,&o,out,order_budget,from_allocation)
+    memory_order_hazards(idx,&o,out,order_budget,from_allocation,callers)
     if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     bench_lap(.order,&phase_clock)
-    memory_async_lifetimes(idx,&o,out)
+    memory_async_lifetimes(idx,&o,out,callers)
     bench_lap(.async_lifetime,&phase_clock)
     memory_borrow_lifetimes(idx,&o,out)
 
@@ -1082,8 +1122,9 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     }
     o.async_limited=len(partial_async)
     bt_allocator_lifetimes:=bench_now()
-    memory_collect_allocator_lifetimes(idx,&o)
+    memory_collect_allocator_lifetimes(idx,&o,prepared,out)
     bench_end(.allocator_lifetimes,bt_allocator_lifetimes)
+    row_clock:=bench_now()
     for alloc,i in idx.allocations {
         p:=procedure(&o,&by_entry,alloc.site.entry,out); append(&p.allocations,i)
         if .Temp in o.allocations[i].allocators { p.uses_temp=true }
@@ -1123,6 +1164,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             append(&o.warnings,Memory_Warning{kind=.Context_Result,site=site,owner=-1,allocator=context_index,allocation=-1})
         }
     }
+    bench_lap(.summary_rows,&row_clock)
     slice.sort_by(o.warnings[:],proc(a,b:Memory_Warning)->bool {
         if a.kind!=b.kind { return a.kind<b.kind }
         if a.site.source.file!=b.site.source.file { return a.site.source.file<b.site.source.file }
@@ -1131,6 +1173,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         if a.ordered_call!=b.ordered_call { return a.ordered_call<b.ordered_call }
         return a.allocation<b.allocation
     })
+    bench_lap(.warning_sort,&row_clock)
     sources:=make(map[Source_Location]bool)
     for &a in o.allocators {
         clear(&sources); for i in a.allocations { sources[idx.allocations[i].site.source]=true }; a.site_count=len(sources)
@@ -1144,6 +1187,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     o.interrupted=cleanup_stopping(idx)
     o.limited=o.limited || idx.conditions.limited || o.interrupted
     memory_count_partial_rows(idx,&o)
+    bench_end(.summary_counts,row_clock)
     bench_end(.summaries,phase_clock)
     return o
 }

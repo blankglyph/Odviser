@@ -19,11 +19,18 @@ Cleanup_Store_Plan :: struct {
     seeds:map[int]i32,
     calls:map[[2]i32]i32, // (callee entry row, call site) -> positive route ID
     sites:[dynamic]i32,
+    routes:[]Store_Frame_Routes,
     frames:int,
     ready:bool,
 }
 
+// A closed frame can only return to one of its own call sites. A single
+// route is exact. For multiple routes the mask only rejects absent sites,
+// and every possible match still goes through the complete pair index.
+Store_Frame_Routes :: struct { single:i32, sites:u64 }
+
 cleanup_destroy_store_plan :: proc(p:^Cleanup_Store_Plan) {
+    delete(p.routes,runtime.heap_allocator())
     delete(p.nodes); delete(p.edges); delete(p.seeds); delete(p.calls); delete(p.sites)
     p^={}
 }
@@ -90,6 +97,12 @@ cleanup_compile_stores :: proc(idx:^Cleanup_Index,seeds:[]int,roles:[]u8,facts:m
             }
         }
     }
+    p.routes=make([]Store_Frame_Routes,p.frames+1)
+    for key,id in p.calls {
+        route:=&p.routes[p.nodes[key[0]].frame]
+        route.single=id if route.single==0 else -1
+        route.sites|=u64(1)<<uint(key[1]&63)
+    }
     append(&p.nodes,{first=i32(len(p.edges))})
     bench_add(.store_plan_rows,len(p.nodes)-2)
     bench_add(.store_plan_edges,len(p.edges))
@@ -142,7 +155,7 @@ store_enqueue :: #force_inline proc(w:^Store_Walk,entry,id:i32) {
 // at 4096 and observations already enqueued when the budget expires. Calls
 // and exits rendezvous only on the exact (callee entry, call site) pair.
 cleanup_store_origins :: proc(idx:^Cleanup_Index,p:^Cleanup_Store_Plan,seeds:[]int,use_common:bool,
-                              limit:=CLEANUP_FLOW_LIMIT)->(out:Cleanup_Origins,limited:bool,visited:int) {
+                              limit:=CLEANUP_FLOW_LIMIT,reuse:^[dynamic][2]i32=nil)->(out:Cleanup_Origins,limited:bool,visited:int) {
     start:=bench_now(); defer bench_end(.flow_tasks,start)
     allocator:=context.allocator
     heap:=runtime.heap_allocator()
@@ -150,9 +163,14 @@ cleanup_store_origins :: proc(idx:^Cleanup_Index,p:^Cleanup_Store_Plan,seeds:[]i
     mem.dynamic_arena_init(&scratch,heap,heap)
     defer mem.dynamic_arena_destroy(&scratch)
     context.allocator=mem.dynamic_arena_allocator(&scratch)
-    w:=Store_Walk{plan=p,use_common=use_common,queue=make([dynamic][2]i32,heap)}
+    w:=Store_Walk{plan=p,use_common=use_common}
+    if reuse!=nil { w.queue=reuse^; clear(&w.queue) }
+    else { w.queue.allocator=heap }
     cleanup_state_set_init(&w.overflow,heap)
-    defer { delete(w.queue); cleanup_state_set_destroy(&w.overflow) }
+    defer {
+        if reuse!=nil { reuse^=w.queue } else { delete(w.queue) }
+        cleanup_state_set_destroy(&w.overflow)
+    }
     for seed in seeds {
         id:=p.seeds[seed]; if id==0 { continue }
         if w.open==nil {
@@ -198,8 +216,15 @@ cleanup_store_origins :: proc(idx:^Cleanup_Index,p:^Cleanup_Store_Plan,seeds:[]i
             else {
                 // An exit without a corresponding entry edge anywhere in
                 // this slice can never resume a closed invocation.
-                route:=p.calls[{entry,-call}]
-                if route==0 { continue }
+                routes:=p.routes[p.nodes[entry].frame]
+                route:=routes.single
+                if route>0 {
+                    if p.sites[route]!= -call { continue }
+                } else {
+                    if routes.sites & (u64(1)<<uint((-call)&63))==0 { continue }
+                    route=p.calls[{entry,-call}]
+                    if route==0 { continue }
+                }
                 if pairs[route]==nil { pairs[route]=new(Pair) }
                 pair:=pairs[route]
                 append(&pair.exits,target)
@@ -207,6 +232,7 @@ cleanup_store_origins :: proc(idx:^Cleanup_Index,p:^Cleanup_Store_Plan,seeds:[]i
             }
         }
     }
+    collect:=bench_now(); defer bench_end(.store_collect,collect)
     visited=len(w.queue)
     out.frames=make(map[int][dynamic]int,allocator)
     out.parents=make(map[int][]Cleanup_Caller,allocator)

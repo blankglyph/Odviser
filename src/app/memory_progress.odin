@@ -21,6 +21,7 @@ memory_progress_label :: proc(stage:e.Memory_Stage) -> string {
 project_loading_progress :: proc(a:^Editor) -> (label:string,completed,total:int) {
     if job:=a.cleanup_review.pending; job!=nil && catalog_syntax_ready(a) {
         if sync.atomic_load(&job.stop) { return "Stopping memory analysis…",0,0 }
+        if job.selecting_reset { return "Tracing reset references…",0,0 }
         p:=e.memory_progress_snapshot(&job.progress)
         return memory_progress_label(p.stage),p.completed,p.total
     }

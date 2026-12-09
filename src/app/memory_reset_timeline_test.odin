@@ -214,3 +214,30 @@ memory_reset_timeline_resizes_and_scrolls_overflowing_text :: proc(t:^testing.T)
     testing.expect_value(t,a.reset_label_width,v.reset_timelines[.All].label_extent)
     testing.expect(t,labels.w==a.reset_label_width && chart.w>=180)
 }
+
+@test
+reset_selection_publishes_after_worker_and_discards_cancelled_results :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    a:=path_test_editor("tests/fixtures/cleanup_review",ready=false); defer path_test_close(a)
+    await_memory_review(a)
+    v:=&a.cleanup_review
+    if !testing.expect(t,v.ready && len(v.index.resets)>0) { return }
+    testing.expect(t,v.lookup.index==&v.index && v.lookup.overview==&v.overview)
+    expected:=e.cleanup_findings(&v.index,0)
+    request_cleanup_reset(v,0)
+    prepare_cleanup_review(a)
+    if !testing.expect(t,!v.ready && v.pending!=nil && v.pending.selecting_reset && v.reset_requested) { return }
+    testing.expect(t,len(v.result.items)==0)
+    await_memory_review(a)
+    testing.expect(t,v.ready && !v.reset_requested && v.index.stop==nil)
+    testing.expect_value(t,v.result.limited,expected.limited)
+    if testing.expect_value(t,len(v.result.items),len(expected.items)) {
+        for item,i in expected.items { testing.expect(t,v.result.items[i]==item) }
+    }
+    request_cleanup_reset(v,0)
+    prepare_cleanup_review(a)
+    dismiss_cleanup_review(v)
+    await_memory_review(a)
+    testing.expect(t,v.ready && v.pending==nil && !v.reset_requested && len(v.result.items)==0)
+}

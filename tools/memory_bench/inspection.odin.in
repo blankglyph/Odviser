@@ -1,0 +1,58 @@
+// Headless first access using production map construction and path caching.
+// The ready timestamp precedes all selections. No GUI or project writes.
+import "core:thread"
+
+inspection_queries :: proc(c:^e.Catalog,idx:^e.Cleanup_Index,o:^e.Memory_Overview,lookup:e.Memory_Evidence_Index) {
+    v:=Cleanup_Review_View{index=idx^,overview=o^,lookup=lookup}
+    mem.dynamic_arena_init(&v.index_arena)
+    defer mem.dynamic_arena_destroy(&v.index_arena)
+    context.allocator=mem.dynamic_arena_allocator(&v.index_arena)
+    clock:=e.bench_now()
+    if v.lookup.index==nil { v.lookup=e.memory_evidence_index(&v.index,&v.overview) }
+    else { v.lookup.index=&v.index; v.lookup.overview=&v.overview }
+    e.bench_end(.first_lookup,clock)
+    choice:Memory_Path_Choice
+    for a,i in o.allocations {
+        for x,j in a.outcomes {
+            if !choice.valid || e.memory_managed_fate(x.fate) && !x.limited {
+                choice={true,{.Outcome,i,j}}
+            }
+            if e.memory_managed_fate(x.fate) && !x.limited { break }
+        }
+        if choice.valid && e.memory_managed_fate(o.allocations[choice.selection.index].outcomes[choice.selection.outcome].fate) &&
+           !o.allocations[choice.selection.index].outcomes[choice.selection.outcome].limited { break }
+    }
+    if choice.valid {
+        clock=e.bench_now()
+        path:=memory_selected_path(&v,choice)
+        e.bench_lap(.first_outcome,&clock)
+        again:=memory_selected_path(&v,choice)
+        e.bench_end(.repeat_outcome,clock)
+        assert(path.stop==again.stop && len(path.steps)==len(again.steps))
+        e.bench_add(.probe_steps,len(path.steps))
+    }
+    if len(o.warnings)>0 {
+        clock=e.bench_now()
+        path:=memory_selected_path(&v,{true,{.Warning,0,0}})
+        e.bench_end(.first_warning,clock)
+        e.bench_add(.probe_steps,len(path.steps))
+    }
+    if len(idx.resets)>0 {
+        a:=new(Editor)
+        a.catalog=c
+        view:=&a.cleanup_review
+        view.index=idx^; view.catalog=c; view.ready=true
+        mem.dynamic_arena_init(&view.result_arena)
+        defer mem.dynamic_arena_destroy(&view.result_arena)
+        clock=e.bench_now()
+        request_cleanup_reset(view,0)
+        prepare_cleanup_review(a)
+        e.bench_end(.reset_dispatch,clock)
+        assert(view.pending!=nil && view.pending.selecting_reset)
+        thread.join(view.pending.worker)
+        prepare_cleanup_review(a)
+        assert(view.ready && !view.reset_requested)
+        e.bench_end(.first_reset,clock)
+        e.bench_add(.probe_findings,len(view.result.items))
+    }
+}

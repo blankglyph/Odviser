@@ -147,6 +147,43 @@ evidence_has_site :: proc(link:Evidence_Link) -> bool {
     return link.site!=nil && link.site.source.file!=""
 }
 Evidence_Node :: struct { using key:Evidence_Key, parent,outer_call,binding_call:int, edge:Evidence_Link }
+// Keys already live in the FIFO. Use one-based node offsets as the
+// collision table and check the full key, including guard and call frame.
+Evidence_Queue :: struct { nodes:[dynamic]Evidence_Node, seen:[dynamic]int }
+
+evidence_hash :: #force_inline proc(k:Evidence_Key)->u64 {
+    h:=u64(k.fact)*0x9e3779b97f4a7c15 + u64(k.frame)
+    h=(h~(u64(k.entry)<<17)~u64(k.order))*0xbf58476d1ce4e5b9 + u64(k.guard)
+    h~=h>>32; h*=0x94d049bb133111eb
+    return h~(h>>31)
+}
+
+evidence_clear :: proc(q:^Evidence_Queue) {
+    clear(&q.nodes)
+    for &slot in q.seen { slot=0 }
+}
+
+evidence_insert :: proc(q:^Evidence_Queue,key:Evidence_Key)->bool {
+    if (len(q.nodes)+1)*3>2*len(q.seen) {
+        resize(&q.seen,max(16,2*len(q.seen)))
+        for &slot in q.seen { slot=0 }
+        mask:=len(q.seen)-1
+        for &node,i in q.nodes {
+            slot:=int(evidence_hash(node.key)&u64(mask))
+            for q.seen[slot]!=0 { slot=(slot+1)&mask }
+            q.seen[slot]=i+1
+        }
+    }
+    mask:=len(q.seen)-1
+    slot:=int(evidence_hash(key)&u64(mask))
+    for q.seen[slot]!=0 {
+        if q.nodes[q.seen[slot]-1].key==key { return false }
+        slot=(slot+1)&mask
+    }
+    q.seen[slot]=len(q.nodes)+1
+    return true
+}
+
 Evidence_Search :: struct {
     e:^Memory_Evidence_Index, result:^Memory_Evidence,
     budget:int, limited:bool, closed:bool, async_stop:int,
@@ -160,7 +197,7 @@ Evidence_Search :: struct {
     // Predicates are translated into query-local call frames. Building a
     // witness never mutates the overview's condition table.
     conditions:Cleanup_Conditions, predicates:map[[2]int]Cleanup_Predicate,
-    nodes:[dynamic]Evidence_Node, seen:map[Evidence_Key]bool,
+    using queue:Evidence_Queue,
 }
 evidence_charge :: proc(q:^Evidence_Search) -> bool {
     if q.result.work>=q.budget { q.limited=true; return false }
@@ -230,8 +267,8 @@ evidence_enqueue :: proc(q:^Evidence_Search,key:Evidence_Key,parent:int,edge:=Ev
             return
         } else if !batch.relevant_states[identity] { return }
     }
-    if key.guard==GUARD_FALSE || q.seen[key] { return }
-    q.seen[key]=true; append(&q.nodes,Evidence_Node{key,parent,outer_call,binding_call,edge})
+    if key.guard==GUARD_FALSE || !evidence_insert(&q.queue,key) { return }
+    append(&q.nodes,Evidence_Node{key,parent,outer_call,binding_call,edge})
 }
 evidence_bindings :: proc(q:^Evidence_Search,step:Memory_Evidence_Step,scope:int,until:=max(int)) {
     // Local copies can share a flow node. Only follow the assignments used by
@@ -399,7 +436,7 @@ Evidence_Hit :: struct {
     stop_reason:string,
 }
 evidence_start :: proc(q:^Evidence_Search,value,layer,entry,order,frame:int,guard:Cleanup_Predicate) {
-    clear(&q.nodes); clear(&q.seen)
+    evidence_clear(&q.queue)
     evidence_enqueue(q,{cleanup_fact(value,layer),frame,entry,order,guard},-1)
 }
 
@@ -585,6 +622,7 @@ Evidence_Reset_Site :: struct { site:Cleanup_Site, possible:bool }
 Evidence_Reset :: struct { boundary,operation:Memory_Evidence_Step, guard:Cleanup_Predicate, caller,reset:int, conditional:bool }
 evidence_reset :: proc(q:^Evidence_Search,at,frame:int,a:Cleanup_Allocation) -> Evidence_Reset {
     idx:=q.e.index
+    reset_clock:=bench_now(); defer bench_end(.lifetime_resets,reset_clock)
     best:=Evidence_Reset{}; best_depth:= -1
     for i:=at;i>=0;i=q.nodes[i].parent {
         n:=q.nodes[i]; if n.fact%CLEANUP_LAYERS!=0 { continue }
@@ -729,6 +767,8 @@ evidence_for_outcome :: proc(q:^Evidence_Search,ai,oi:int,other_branch:=false) {
     guard:=evidence_guard(q,a.site.guard,frame)
     reset:=Evidence_Reset{}
     if x.allocator>=0 && !q.limited {
+        origin_clock:=bench_now()
+        defer { bench_end(.lifetime_origins,origin_clock); bench_add(.lifetime_origin_work,r.work); bench_add(.lifetime_origin_nodes,len(q.nodes)) }
         evidence_start(q,a.arena,0,a.site.entry,a.site.order,frame,guard)
         hit,ok:=evidence_origin(q,true)
         // The allocator may be inherited from above the call that distinguishes
@@ -782,7 +822,9 @@ evidence_for_outcome :: proc(q:^Evidence_Search,ai,oi:int,other_branch:=false) {
             if q.frames[cursor].call==x.call { receiver_frame=q.frames[cursor].outer; break }
         }
     }
+    path_clock:=bench_now()
     hit:=evidence_outcome(q,x,receiver_frame,reset.boundary.site)
+    bench_end(.lifetime_paths,path_clock); bench_add(.lifetime_path_nodes,len(q.nodes))
     if x.fate==.Possibly_Released && !q.limited {
         origin:=guard
         for f:=frame;f>0 && evidence_charge(q);f=q.frames[f].outer {
@@ -1133,21 +1175,31 @@ memory_evidence :: proc(e:^Memory_Evidence_Index,selection:Memory_Evidence_Selec
 
 // Summarize the same full-budget path opened by the inspector. Retain only its
 // endpoint in the background overview/cache, never thousands of full step lists.
-memory_collect_allocator_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview) {
+memory_collect_allocator_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview,prepared:^Memory_Evidence_Index=nil,out:=context.allocator) {
     jobs:[dynamic]Memory_Evidence_Selection
     for &allocation,i in o.allocations {
         for &outcome,j in allocation.outcomes {
             if memory_managed_fate(outcome.fate) { append(&jobs,{.Outcome,i,j}) }
         }
     }
-    if len(jobs)==0 || cleanup_stopping(idx) { return }
+    if len(jobs)==0 && prepared==nil || cleanup_stopping(idx) { return }
     Batch :: struct {
         lookup:Memory_Evidence_Index,
         jobs:[]Memory_Evidence_Selection,
         results:[]Memory_Lifetime_Evidence,
         next:int,
     }
-    batch:=Batch{lookup=memory_evidence_index(idx,o),jobs=jobs[:],results=make([]Memory_Lifetime_Evidence,len(jobs))}
+    lookup_clock:=bench_now()
+    lookup:Memory_Evidence_Index
+    if prepared!=nil {
+        // Only immutable facts belong to the published index. The overview
+        // is returned by value, so its final owner must bind both pointers.
+        context.allocator=out
+        lookup=memory_evidence_index(idx,o)
+        prepared^=lookup; prepared.index=nil; prepared.overview=nil
+    } else { lookup=memory_evidence_index(idx,o) }
+    batch:=Batch{lookup=lookup,jobs=jobs[:],results=make([]Memory_Lifetime_Evidence,len(jobs))}
+    bench_end(.lifetime_index,lookup_clock)
     run :: proc(b:^Batch) {
         context.allocator=runtime.heap_allocator()
         for !cleanup_stopping(b.lookup.index) {

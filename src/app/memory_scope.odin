@@ -43,6 +43,9 @@ memory_scope_prepare :: proc(a:^Editor) {
     s.graph=e.memory_scope_graph(&v.index)
     s.full=v.overview; s.full_map=v.map_model; s.full_types=v.index.type_memory
     s.full_claims=v.index.ownership_by_slot
+    if v.lookup.index!=nil {
+        s.lookup=v.lookup; s.lookup.index=&v.index; s.lookup.overview=&s.full
+    }
     s.projection.reach=e.memory_reach(&v.index,a.catalog,&s.graph,{})
     heap:=runtime.heap_allocator()
     s.arena=new(mem.Dynamic_Arena,heap); mem.dynamic_arena_init(s.arena,heap,heap)
@@ -169,7 +172,7 @@ service_memory_scope :: proc(a:^Editor) {
         memory_scope_end(v,b)
         if ready { p.applying=false; s.show_uncertain=false; close_popup(a); return }
     }
-    if !p.applying { return }
+    if !p.applying || v.pending!=nil { return }
     if p.pick==s.projection.reach.scope { close_popup(a); return }
     context.allocator=runtime.heap_allocator()
     b:=memory_scope_begin(a,p.pick)

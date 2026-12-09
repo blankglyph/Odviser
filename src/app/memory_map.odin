@@ -150,9 +150,11 @@ build_memory_map :: proc(index:^e.Cleanup_Index,o:^e.Memory_Overview) -> (m:Memo
                 append(&m.sources,Memory_Map_Source{unresolved=true})
             }
             s:=&m.sources[card]
-            if last_instance[card]!=ai+1 { last_instance[card]=ai+1; s.instances+=1 }
-            key:=struct {card:int, site:e.Source_Location}{card,site.source}
-            if key not_in by_source { by_source[key]=true; s.sites+=1 }
+            if last_instance[card]!=ai+1 {
+                last_instance[card]=ai+1; s.instances+=1
+                key:=struct {card:int, site:e.Source_Location}{card,site.source}
+                if key not_in by_source { by_source[key]=true; s.sites+=1 }
+            }
             ref:=Memory_Outcome_Ref{ai,oi}
             append(&s.refs[x.fate],ref)
             s.outcomes+=1; m.fates[x.fate]+=1; m.total+=1
@@ -191,8 +193,8 @@ build_memory_map :: proc(index:^e.Cleanup_Index,o:^e.Memory_Overview) -> (m:Memo
                 if seen[card]==si+1 { continue }
                 seen[card]=si+1
                 key:=[2]int{card,bucket}
-                if key not_in m.store_links { m.store_links[key]=make([dynamic]Memory_Map_Store) }
-                append(&m.store_links[key],Memory_Map_Store{owner.owner,si,ai})
+                _,links,_,_:=map_entry(&m.store_links,key)
+                append(links,Memory_Map_Store{owner.owner,si,ai})
             }
         }
     }

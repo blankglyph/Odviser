@@ -481,7 +481,8 @@ cleanup_window :: proc(s:^Cleanup_Search,reset:^Cleanup_Reset) -> map[int]bool {
     }
     return window
 }
-cleanup_query :: proc(idx:^Cleanup_Index,reset:^Cleanup_Reset,only_allocation:int,observation:^Cleanup_Observation=nil) -> Cleanup_Findings {
+cleanup_query :: proc(idx:^Cleanup_Index,reset:^Cleanup_Reset,only_allocation:int,observation:^Cleanup_Observation=nil,
+                      caller_reads:[]int=nil,projected:=false) -> Cleanup_Findings {
     result:Cleanup_Findings
     if reset.arena==0 { return result }
     result.items.allocator=context.allocator
@@ -526,6 +527,7 @@ cleanup_query :: proc(idx:^Cleanup_Index,reset:^Cleanup_Reset,only_allocation:in
     calls_to_reset:map[int]bool
     allocates:=make(map[int][dynamic]int)
     for alloc,i in idx.allocations {
+        if i%256==0 && cleanup_stopping(idx) { result.limited=true; return result }
         if only_allocation>=0 && i!=only_allocation || observation!=nil && !observation.origins[i] { continue }
         if !cleanup_reached_at(arenas,alloc.arena,0) && !cleanup_reached_at(arenas,allocator_storage(idx,alloc.arena),0) { continue }
         if reset.scoped {
@@ -612,12 +614,18 @@ cleanup_query :: proc(idx:^Cleanup_Index,reset:^Cleanup_Reset,only_allocation:in
     for _,binding in reset.bindings {
         if cleanup_reached(values,binding.value) { append(&result.items,Cleanup_Finding{.At_Reset,binding.site,-1}) }
     }
-    for store in idx.stores {
-        if store.site.entry==reset.site.entry || !cleanup_reached(values,store.value) { continue }
-        if binding,overwritten:=reset.bindings[store.slot]; overwritten && !cleanup_reached(values,binding.value) { continue }
-        append(&result.items,Cleanup_Finding{.External_Store,store.site,-1})
+    // Caller projections consume only local bindings, reads and allocations.
+    // External stores from a different entry are discarded by the merge.
+    if !projected {
+        for store in idx.stores {
+            if store.site.entry==reset.site.entry || !cleanup_reached(values,store.value) { continue }
+            if binding,overwritten:=reset.bindings[store.slot]; overwritten && !cleanup_reached(values,binding.value) { continue }
+            append(&result.items,Cleanup_Finding{.External_Store,store.site,-1})
+        }
     }
-    for use in idx.reads {
+    count:=len(caller_reads) if projected else len(idx.reads)
+    for i in 0..<count {
+        use:=&idx.reads[caller_reads[i] if projected else i]
         if use.site.entry!=reset.site.entry || use.site.order<=reset.site.order || !cleanup_compatible(idx,reset.site.path,use.site.path) { continue }
         if !cleanup_reached(values,use.value) && !(use.unknown && use.contents!=0 && cleanup_reached(values,use.contents)) { continue }
         kind:=Cleanup_Kind.Unknown_Call if use.unknown else Cleanup_Kind.Later_Read
@@ -640,7 +648,21 @@ cleanup_findings :: proc(idx:^Cleanup_Index,reset_index:int,only_allocation: int
     }
     caller_match:=Cleanup_Reset_Match.None
     observed_caller:=false
+    reads:map[int][dynamic]int
+    if observation==nil && len(reset.callers)>0 {
+        for projection in reset.callers {
+            entry:=idx.call_sites[projection.call].entry
+            if entry!=reset.site.entry && projection.guard!=GUARD_FALSE { reads[entry]=nil }
+        }
+        if len(reads)>0 {
+            for &use,i in idx.reads {
+                if i%4096==0 && cleanup_stopping(idx) { result.limited=true; return result }
+                if list:=&reads[use.site.entry]; list!=nil { append(list,i) }
+            }
+        }
+    }
     for projection in reset.callers {
+        if cleanup_stopping(idx) { result.limited=true; return result }
         call:=projection.call
         site:=idx.call_sites[call]; if site.entry==reset.site.entry { continue }
         if observation!=nil && observation.site.entry!=site.entry { continue }
@@ -648,7 +670,8 @@ cleanup_findings :: proc(idx:^Cleanup_Index,reset_index:int,only_allocation: int
         site.guard=projection.guard
         if site.guard==GUARD_FALSE { continue }
         caller:=Cleanup_Reset{site=site,arena=projection.arena,bindings=idx.call_bindings[call],allocator_cleanup=reset.allocator_cleanup}
-        local:=cleanup_query(idx,&caller,only_allocation,observation)
+        local_reads:=reads[site.entry]
+        local:=cleanup_query(idx,&caller,only_allocation,observation,local_reads[:],true)
         result.limited=result.limited || local.limited
         if observation!=nil { caller_match=max(caller_match,local.match); continue }
         for item in local.items {
@@ -727,6 +750,7 @@ memory_reset_evidence :: proc(idx:^Cleanup_Index,o:^Memory_Overview,subject:Memo
         }
     }
     for candidate,ri in candidates {
+        if cleanup_stopping(idx) { result.limited=true; return result }
         if !candidate { continue }
         findings:=cleanup_findings(idx,ri,observation=&observation)
         result.limited=result.limited || findings.limited
