@@ -3429,27 +3429,35 @@ cleanup_filter_resets :: proc(idx:^Cleanup_Index,scratch:mem.Allocator) {
 // same type stay apart.
 // A safety bound on (node, object) pairs in the object search.
 CLEANUP_POINTS_LIMIT :: 6_000_000
-cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
+cleanup_point_add :: proc(has:^Cleanup_State_Set,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,node,fact:int) {
+    if node==0 || !cleanup_state_insert(has,node,fact) { return }
+    _,row,_,_:=map_entry(pts,node)
+    row.allocator=pts^.allocator
+    append(row,fact)
+    append(queue,[2]int{node,fact})
+}
+
+cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,storage:map[int]Cleanup_Field_Storage) {
     bench_begin:=bench_now()
     idx:=b.index
-    has:=make(map[[2]int]bool,b.scratch); pts:=make(map[int][dynamic]int,b.scratch)
-    queue:=make([dynamic][2]int,b.scratch)
-    add :: proc(has:^map[[2]int]bool,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,node,object:int) {
-        if node==0 || has^[{node,object}] { return }
-        has^[{node,object}]=true
-        list:=pts^[node]; append(&list,object); pts^[node]=list
-        append(queue,[2]int{node,object})
-    }
+    // Keep discovery in FIFO order. Only membership is packed. The
+    // ordered rows remain available to callable and field analysis.
+    heap:=runtime.heap_allocator()
+    has:Cleanup_State_Set
+    cleanup_state_set_init(&has,heap)
+    queue:=make([dynamic][2]int,heap)
+    defer { cleanup_state_set_destroy(&has); delete(queue) }
+    pts=make(map[int][dynamic]int,b.scratch)
     // Add an edge and carry the objects already at its source across it.
-    link :: proc(idx:^Cleanup_Index,has:^map[[2]int]bool,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,from,to:int,call:=0) {
+    link :: proc(idx:^Cleanup_Index,has:^Cleanup_State_Set,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,from,to:int,call:=0) {
         if from==0 || to==0 { return }
         cleanup_link(idx,from,to,call)
         objects:=pts^[from]
-        for object in objects { add(has,pts,queue,to,object) }
+        for object in objects { cleanup_point_add(has,pts,queue,to,object) }
     }
     // The type-level slot T.f, and the node that writes to every T's f.
     type_in:=make(map[int]int,b.scratch)
-    type_slots :: proc(idx:^Cleanup_Index,type_in:^map[int]int,has:^map[[2]int]bool,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,field:Cleanup_Field) -> (out,into:int) {
+    type_slots :: proc(idx:^Cleanup_Index,type_in:^map[int]int,has:^Cleanup_State_Set,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,field:Cleanup_Field) -> (out,into:int) {
         out=idx.field_slot[field.node]
         if existing,ok:=type_in^[out]; ok { return out,existing }
         into=cleanup_named(idx,cat(field.record,".",field.name,"#in")); type_in^[out]=into
@@ -3463,8 +3471,12 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
     resolved_calls:=make(map[[2]int]bool,b.scratch) // {indirect call, entry}
     by_base:=make(map[int][dynamic]int,b.scratch)
     for field,i in idx.fields { list:=by_base[field.base]; append(&list,i); by_base[field.base]=list }
-    resolved:=make(map[[2]int]bool,b.scratch) // {field access, object}
-    has_object:=make(map[int]bool,b.scratch)  // field accesses with any object
+    // A fact normally enters once. Callback discovery can requeue a
+    // procedure fact, so keep the access/object replay guard.
+    resolved:Cleanup_State_Set
+    cleanup_state_set_init(&resolved,heap)
+    defer cleanup_state_set_destroy(&resolved)
+    has_object:=make([]bool,len(idx.fields),b.scratch)  // field accesses with any object
     // An unbound external callback argument has its own unknown receiver.
     // Its fields cannot supply evidence about every project object of its type.
     external_roots:=make(map[int]int,b.scratch)
@@ -3475,14 +3487,14 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
     // Receiver discovery also needs the contents of the returned record.
     // The ordered field pass links their versions after this fixpoint.
     result_aliases :: proc(b:^Cleanup_Builder,call:int,edges:^map[int][dynamic]int,
-            has:^map[[2]int]bool,pts:^map[int][dynamic]int,queue:^[dynamic][2]int) {
+            has:^Cleanup_State_Set,pts:^map[int][dynamic]int,queue:^[dynamic][2]int) {
         objects:=b.fresh_results[call]; members:=b.record_fields[b.index.objects[call]]
         for object in objects { for member in members {
             from:=cleanup_named(b.index,fmt.aprintf("@%d.%s",object,member.name))
             to:=cleanup_named(b.index,fmt.aprintf("@%d.%s",call,member.name))
             links:=edges^[from]; if slice.contains(links[:],to) { continue }
             links.allocator=b.scratch; append(&links,to); edges^[from]=links
-            existing:=pts^[from]; for fact in existing { add(has,pts,queue,to,fact) }
+            existing:=pts^[from]; for fact in existing { cleanup_point_add(has,pts,queue,to,fact) }
         } }
     }
     borrowed:=cleanup_borrowed_receivers(b)
@@ -3490,31 +3502,35 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
         list:=alias_edges[actual]; append(&list,call); alias_edges[actual]=list
     }
     for call in b.fresh_results { result_aliases(b,call,&alias_edges,&has,&pts,&queue) }
-    storage:=make(map[int]Cleanup_Field_Storage,b.scratch)
+    storage=make(map[int]Cleanup_Field_Storage,b.scratch)
     // Object identity follows the same container roles as allocation flow.
     // An object inside a map is a field receiver only after extracting it.
     // The worklist determines indirect target and first-witness order.
     seeds:=make([dynamic]int,0,len(idx.objects),b.scratch)
     for object in idx.objects { append(&seeds,object) }
     slice.sort(seeds[:])
-    for object in seeds { add(&has,&pts,&queue,object,cleanup_fact(object,1)) }
+    for object in seeds { cleanup_point_add(&has,&pts,&queue,object,cleanup_fact(object,1)) }
     unknown:=cleanup_id(idx)
-    open_fields:=make(map[int]bool,b.scratch)
+    open_fields:=make([]bool,len(idx.fields),b.scratch)
     seeded_open:=false
     head:=0
+    edge_count,alias_count,access_checks:=0,0,0
+    bench_end(.point_setup,bench_begin)
     for {
+        wave:=bench_now()
         for ;head<len(queue);head+=1 {
             if head%1024==0 && cleanup_stopping(idx) { return }
             if head>=CLEANUP_POINTS_LIMIT { idx.points_limited=true; break }
             node,fact:=queue[head][0],queue[head][1]
             object,layer:=cleanup_fact_value(fact),fact%CLEANUP_LAYERS
             external:=external_roots[object]
-            accesses:=by_base[node]
+            accesses:=by_base[node] if layer==1 else nil
+            when MEMORY_BENCH { access_checks+=len(accesses) }
             for fi in accesses {
                 field:=idx.fields[fi]
-                if layer==1 && object==unknown { open_fields[fi]=true; continue }
-                if layer!=1 || external==0 && idx.objects[object]!=field.record || resolved[{fi,object}] { continue }
-                resolved[{fi,object}]=true; has_object[fi]=true
+                if object==unknown { open_fields[fi]=true; continue }
+                if external==0 && idx.objects[object]!=field.record || !cleanup_state_insert(&resolved,fi,object) { continue }
+                has_object[fi]=true
                 out,into,slot:int
                 if external!=0 {
                     declaration:=idx.field_slot[field.node]
@@ -3523,7 +3539,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
                         key:=[2]int{external,declaration}
                         child:=external_children[key]
                         if child==0 { child=cleanup_id(idx); external_children[key]=child; external_roots[child]=external }
-                        add(&has,&pts,&queue,field.node,cleanup_fact(child,1))
+                        cleanup_point_add(&has,&pts,&queue,field.node,cleanup_fact(child,1))
                     }
                 } else {
                     out,into=type_slots(idx,&type_in,&has,&pts,&queue,field)
@@ -3540,7 +3556,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
                 if field.write { from,to=to,from }
                 links:=alias_edges[from]; links.allocator=b.scratch; append(&links,to); alias_edges[from]=links
                 objects:=pts[from]
-                for candidate in objects { add(&has,&pts,&queue,to,candidate) }
+                for candidate in objects { cleanup_point_add(&has,&pts,&queue,to,candidate) }
             }
             if entry,procedure:=idx.proc_objects[object]; layer==1 && procedure {
                 if supplied,escapes:=b.callback_inputs[node]; escapes {
@@ -3548,7 +3564,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
                     for param,j in info.params {
                         if j<supplied { continue }
                         external_roots[param]=param
-                        add(&has,&pts,&queue,param,cleanup_fact(param,1))
+                        cleanup_point_add(&has,&pts,&queue,param,cleanup_fact(param,1))
                     }
                 }
                 calls:=by_callee[node]
@@ -3559,7 +3575,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
                     result_aliases(b,idx.indirect[ci].call,&alias_edges,&has,&pts,&queue)
                 }
             }
-            if layer==1 && (idx.objects[object]=="#external_proc" || idx.objects[object]=="#runtime_proc" || idx.objects[object]=="#caller_proc" || external!=0 || object==unknown) {
+            if layer==1 && node in by_callee && (idx.objects[object]=="#external_proc" || idx.objects[object]=="#runtime_proc" || idx.objects[object]=="#caller_proc" || external!=0 || object==unknown) {
                 calls:=by_callee[node]
                 for ci in calls {
                     call:=&idx.indirect[ci]; call.possible_external=true; open_external[call.call]=true
@@ -3580,12 +3596,19 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
                 // A returned fresh record gets a receiver identity per call.
                 // Its pointer flow is retained for allocation/release queries.
                 if edge.call<0 && (edge.to in borrowed || edge.to== -edge.call && edge.to in b.fresh_results && node in idx.results) { continue }
+                if edge.kind==.Flow {
+                    cleanup_point_add(&has,&pts,&queue,edge.to,fact)
+                    continue
+                }
                 layers,count:=cleanup_layers_after(edge.kind,layer,false)
-                for k in 0..<count { add(&has,&pts,&queue,edge.to,cleanup_fact(object,layers[k])) }
+                for k in 0..<count { cleanup_point_add(&has,&pts,&queue,edge.to,cleanup_fact(object,layers[k])) }
             }
             aliases:=alias_edges[node]
-            for to in aliases { add(&has,&pts,&queue,to,fact) }
+            when MEMORY_BENCH { edge_count+=len(edges); alias_count+=len(aliases) }
+            for to in aliases { cleanup_point_add(&has,&pts,&queue,to,fact) }
         }
+        bench_lap(.point_wave,&wave)
+        defer bench_end(.point_fallback,wave)
         // Arguments to an unresolved registrar can themselves be procedures.
         // Mark their external inputs before falling back from an unknown
         // receiver to every project instance of its type.
@@ -3622,7 +3645,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
             for key in b.call_operands {
                 actual:=key[2]
                 if receiver_params[key[1]] && actual!=0 && len(pts[actual])==0 && len(pts[key[1]])>0 {
-                    add(&has,&pts,&queue,actual,cleanup_fact(unknown,1))
+                    cleanup_point_add(&has,&pts,&queue,actual,cleanup_fact(unknown,1))
                 }
             }
             joins:=make(map[int]bool,b.scratch)
@@ -3638,7 +3661,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
                 if len(incoming)<2 { continue }
                 for arc in incoming {
                     edge:=cleanup_expand(arc)
-                    if edge.kind==.Flow && len(pts[edge.to])==0 { add(&has,&pts,&queue,edge.to,cleanup_fact(unknown,1)) }
+                    if edge.kind==.Flow && len(pts[edge.to])==0 { cleanup_point_add(&has,&pts,&queue,edge.to,cleanup_fact(unknown,1)) }
                 }
             }
             if head<len(queue) { continue }
@@ -3659,7 +3682,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
             if field.write { from,to=field.node,into }
             links:=alias_edges[from]; links.allocator=b.scratch; append(&links,to); alias_edges[from]=links
             objects:=pts[from]
-            for candidate in objects { add(&has,&pts,&queue,to,candidate) }
+            for candidate in objects { cleanup_point_add(&has,&pts,&queue,to,candidate) }
         }
         if idx.points_limited { break }
         if !changed && head>=len(queue) {
@@ -3672,7 +3695,7 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
             for param in b.callable_formals {
                 if len(pts[param])!=0 || len(cleanup_edges(idx.backward,param))!=0 { continue }
                 idx.objects[param]="#caller_proc"
-                add(&has,&pts,&queue,param,cleanup_fact(param,1))
+                cleanup_point_add(&has,&pts,&queue,param,cleanup_fact(param,1))
             }
             if head>=len(queue) { break }
         }
@@ -3687,15 +3710,25 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
             if field.write { cleanup_link(idx,field.node,into) } else { cleanup_link(idx,out,field.node) }
         }
     }
-    for fi in open_fields { if has_object[fi] { idx.mixed_receiver[idx.fields[fi].node]=true } }
+    for open,fi in open_fields { if open && has_object[fi] { idx.mixed_receiver[idx.fields[fi].node]=true } }
     open_calls:=make(map[int]bool,b.scratch)
     for record in idx.indirect {
         if record.possible_external || idx.points_limited || len(idx.call_targets[record.call])==0 { open_calls[record.call]=true }
     }
     for item in b.ownership.opaque { if open_calls[item[0]] { cleanup_link(idx,item[1],item[2]) } }
     bench_end(.points_to,bench_begin)
+    bench_add(.point_edges,edge_count); bench_add(.point_aliases,alias_count)
+    bench_add(.point_access_checks,access_checks); bench_add(.point_nodes,len(pts)); bench_add(.point_pairs,has.count+len(has.wide))
     bench_add(.point_items,head); bench_add(.point_pending,len(queue)-head)
     bench_add(.slots,len(storage)); bench_add(.field_accesses,len(idx.fields))
+    return
+}
+
+cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
+    idx:=b.index
+    // Release the queue and membership sets before allocating field versions.
+    pts,storage:=cleanup_discover_fields(b)
+    if cleanup_stopping(idx) { return }
     bt_field_emit:=bench_now()
     cleanup_link_field_values(b,storage,pts)
     bench_end(.field_emit,bt_field_emit)
@@ -3709,20 +3742,15 @@ cleanup_solve_fields :: proc(b:^Cleanup_Builder) {
 }
 // Link a call through a procedure value to one procedure it may be, as a
 // direct call would be linked, carrying known objects across new edges.
-cleanup_resolve_call :: proc(b:^Cleanup_Builder,ci,entry:int,has:^map[[2]int]bool,pts:^map[int][dynamic]int,queue:^[dynamic][2]int) {
+cleanup_resolve_call :: proc(b:^Cleanup_Builder,ci,entry:int,has:^Cleanup_State_Set,pts:^map[int][dynamic]int,queue:^[dynamic][2]int) {
     idx:=b.index
     info,ok:=b.procs[entry]; if !ok { return }
     record:=&idx.indirect[ci]; call:=record.call
-    flow :: proc(idx:^Cleanup_Index,has:^map[[2]int]bool,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,from,to,call:int,event:=0) {
+    flow :: proc(idx:^Cleanup_Index,has:^Cleanup_State_Set,pts:^map[int][dynamic]int,queue:^[dynamic][2]int,from,to,call:int,event:=0) {
         if from==0 || to==0 { return }
         cleanup_link(idx,from,to,call,evidence=event)
         objects:=pts^[from]
-        for object in objects {
-            if from==0 || has^[{to,object}] { continue }
-            has^[{to,object}]=true
-            list:=pts^[to]; append(&list,object); pts^[to]=list
-            append(queue,[2]int{to,object})
-        }
+        for object in objects { cleanup_point_add(has,pts,queue,to,object) }
     }
     for arg,i in record.args {
         backing,ok:=b.descriptor_args[{call,arg}]; if !ok { continue }
@@ -3779,10 +3807,7 @@ cleanup_resolve_call :: proc(b:^Cleanup_Builder,ci,entry:int,has:^map[[2]int]boo
                 // new descriptor/record instance at this invocation.
                 cleanup_link(idx,info.results[0],call,-call)
                 object:=cleanup_fact(call,1)
-                if !has^[{call,object}] {
-                    has^[{call,object}]=true; list:=pts^[call]; append(&list,object); pts^[call]=list
-                    append(queue,[2]int{call,object})
-                }
+                cleanup_point_add(has,pts,queue,call,object)
             } else { flow(idx,has,pts,queue,info.results[0],call,-call) }
         }
         for value,k in record.results { if k+1<len(info.results) { flow(idx,has,pts,queue,info.results[k+1],value,-call) } }

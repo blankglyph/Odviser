@@ -361,7 +361,7 @@ cleanup_returned_member :: proc(b:^Cleanup_Builder,object,slot:int) -> int {
     value:=cleanup_id(b.index); b.returned_members[key]=value; return value
 }
 
-Cleanup_Field_Summary :: struct { input,output,receiver:int, written:bool, accesses:[dynamic]int }
+Cleanup_Field_Summary :: struct { input,output,receiver:int, written:bool, accesses:[dynamic]int, changes:bool }
 
 // Build value flow for one concrete object's field. Each procedure that
 // accesses it, or calls such a procedure, takes its current value as an
@@ -369,6 +369,7 @@ Cleanup_Field_Summary :: struct { input,output,receiver:int, written:bool, acces
 // use the same matched-call search as ordinary parameters and results.
 cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Field_Storage,points:map[int][dynamic]int) {
     idx:=b.index
+    prepare:=bench_now()
     idx.receiver_edges=make(map[[2]int]Cleanup_Receiver_Edge)
     targets:=idx.call_targets
     open_calls:=make(map[int]bool,b.scratch)
@@ -432,15 +433,20 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
     actuals:=cleanup_receiver_operands(b)
     formals:=make(map[int]bool,b.scratch)
     for _,proc_info in b.procs { for p in proc_info.params { formals[p]=true } }
+    published:=make(map[int]bool,b.scratch)
+    for _,object in b.returned_objects { published[object]=true }
+    incoming:=make(map[int][dynamic]Cleanup_Field_Cursor,b.scratch)
+    births:=make(map[int][dynamic]Cleanup_Field_Cursor,b.scratch)
     largest:=0
     for entry,events in b.field_events {
         largest=max(largest,len(events))
-        // Every field follows the same branches and calls. A straight run
-        // of observations of other fields leaves this field's value intact.
+        // Always replay branch changes and both referenced cursors. An
+        // unrelated birth or call on a straight run leaves the value intact.
+        // Index those by the object born and by each possible callee.
         keep:=make([]bool,len(events)+1,b.scratch)
         for event,i in events {
             cursor:=i+1
-            if event.kind!=.Access { keep[cursor]=true }
+            if event.kind==.Exit || event.kind==.Join { keep[cursor]=true }
             if event.previous!=i { keep[cursor]=true; keep[event.previous]=true }
             if event.kind==.Join { keep[event.id]=true }
             if event.kind==.Birth || event.kind==.Call && event.id in b.fresh_results { available[{event.id,entry}]=true }
@@ -452,7 +458,22 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
             }
         }
         cursors:=make([dynamic]int,b.scratch)
-        for cursor in 1..<len(keep) { if keep[cursor] { append(&cursors,cursor) } }
+        for event,i in events {
+            cursor:=i+1
+            if keep[cursor] { append(&cursors,cursor) }
+            call:=event.kind==.Call || event.kind==.Async_Call
+            if event.kind==.Birth || call && event.id in b.fresh_results {
+                _,row,_,_:=map_entry(&births,event.id)
+                row.allocator=b.scratch; append(row,{entry,cursor})
+            }
+            if call {
+                callees:=targets[event.id]
+                for target in callees {
+                    _,row,_,_:=map_entry(&incoming,target)
+                    row.allocator=b.scratch; append(row,{entry,cursor})
+                }
+            }
+        }
         control_cursors[entry]=cursors[:]
     }
     for _,field in storage { for fi in field.accesses { target_count[fi]+=1 } }
@@ -461,7 +482,12 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
     mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
     defer mem.dynamic_arena_destroy(&scratch)
     temp:=mem.dynamic_arena_allocator(&scratch)
-    pass:=Cleanup_Field_Pass{b,targets,parents,open_calls,available,access_entry,access_cursor,target_count,versions,control_cursors,actuals,formals,points}
+    pass:=Cleanup_Field_Pass{
+        builder=b,targets=targets,parents=parents,open_calls=open_calls,available=available,
+        access_entry=access_entry,access_cursor=access_cursor,target_count=target_count,
+        versions=versions,control_cursors=control_cursors,actuals=actuals,formals=formals,points=points,
+        incoming=incoming,births=births,published=published,receivers=make(map[int]Cleanup_Field_Receivers,b.scratch),
+    }
     // Allocate field versions in source-stable order, including when a
     // bounded evidence query can only visit a prefix of their edges.
     Field_Key :: struct { object:int, name:string, slot:int }
@@ -475,6 +501,8 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
     batch:=Cleanup_Edge_Batch{links=make([dynamic]Cleanup_Buffered_Link,b.scratch),rows=make([dynamic]^Cleanup_Adjacency,b.scratch)}
     idx.batch=&batch
     defer { idx.batch=nil }
+    bench_end(.field_prepare,prepare)
+    base_id:=idx.next
     versions_clock:=bench_now()
     for key in ordered {
         if cleanup_stopping(idx) { return }
@@ -482,7 +510,10 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
         mem.dynamic_arena_reset(&scratch)
         cleanup_link_field(&pass,field,temp)
     }
+    flush:=bench_now()
     cleanup_flush_edges(idx)
+    bench_end(.field_flush,flush)
+    bench_add(.field_ids,idx.next-base_id); bench_add(.field_scanned,pass.scanned)
     bench_end(.field_versions,versions_clock)
     bt_field_origins:=bench_now()
     cleanup_field_origins(idx,b.scratch)
@@ -499,7 +530,59 @@ Cleanup_Field_Pass :: struct {
     actuals:map[[2]int]int,
     formals:map[int]bool,
     points:map[int][dynamic]int,
+    incoming,births:map[int][dynamic]Cleanup_Field_Cursor,
+    published:map[int]bool,
+    receivers:map[int]Cleanup_Field_Receivers,
+    scanned:int,
 }
+
+// The layer-one projection is immutable after the points-to fixpoint.
+// Each fact occurs once per row. Preserve unknown alternatives separately
+// so an absent object can only be excluded by a nonempty closed set.
+Cleanup_Field_Receivers :: struct { objects:[]int, unknown:bool }
+
+cleanup_field_match :: proc(pass:^Cleanup_Field_Pass,actual,object:int)->(excluded,ambiguous:bool) {
+    idx:=pass.builder.index
+    open:=idx.points_limited || idx.fallback[actual]
+    facts:=pass.points[actual]
+    matched,unknown:=false,false
+    count:=0
+    if len(facts)<16 {
+        when MEMORY_BENCH { pass.scanned+=len(facts) }
+        for fact in facts {
+            if fact%CLEANUP_LAYERS!=1 { continue }
+            id:=cleanup_fact_value(fact)
+            count+=1
+            if id==object { matched=true }
+            else if id not_in idx.objects { unknown=true }
+        }
+    } else {
+        row,found:=pass.receivers[actual]
+        if !found {
+            context.allocator=pass.builder.scratch
+            when MEMORY_BENCH { pass.scanned+=len(facts) }
+            ids:=make([]int,len(facts))
+            n:=0
+            for fact in facts {
+                if fact%CLEANUP_LAYERS!=1 { continue }
+                id:=cleanup_fact_value(fact)
+                if id not_in idx.objects { row.unknown=true }
+                ids[n]=id; n+=1
+            }
+            row.objects=ids[:n]
+            slice.sort(row.objects)
+            pass.receivers[actual]=row
+        }
+        _,matched=slice.binary_search(row.objects,object)
+        count=len(row.objects); unknown=row.unknown
+    }
+    // A matching external identity alone was never an extra alternative.
+    if matched { return false,open || count>1 }
+    return count>0 && !unknown && !open,true
+}
+
+Cleanup_Field_Cursor :: struct { entry,cursor:int }
+
 
 // If every direct or nested access to this field goes through one formal,
 // its input and output apply only to the object bound at this invocation.
@@ -547,6 +630,8 @@ cleanup_link_field :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,
         }
         return
     }
+    timer:=bench_now()
+    parent_checks:=0
     summaries:=make(map[int]Cleanup_Field_Summary,temp)
     queue:=make([dynamic]int,temp)
     if field.object in pass.builder.fresh_results {
@@ -573,6 +658,7 @@ cleanup_link_field :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,
     for head:=0;head<len(queue);head+=1 {
         entry:=queue[head]; writes:=summaries[entry].written
         callers:=pass.parents[entry]
+        when MEMORY_BENCH { parent_checks+=len(callers) }
         for parent in callers {
             if !pass.available[{field.object,parent}] { continue }
             info,seen:=summaries[parent]
@@ -590,13 +676,35 @@ cleanup_link_field :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,
         info.input=cleanup_id(idx); idx.order_field_inputs[info.input]=field.object
         if info.written { info.output=cleanup_id(idx) }
     }
+    bench_add(.field_parents,parent_checks); bench_add(.field_summaries,len(entries))
+    bench_lap(.field_closure,&timer)
     for entry in entries { _=cleanup_field_receiver(pass,summaries,entry) }
+    bench_lap(.field_receivers,&timer)
+    // Receiver inference needs the access-only lists. Once it finishes,
+    // reuse their storage to merge the relevant calls and births in source
+    // order. Multiple eligible targets still execute a single call event.
+    schedule :: proc(summaries:map[int]Cleanup_Field_Summary,sites:[]Cleanup_Field_Cursor,changes:bool,temp:mem.Allocator) {
+        for site in sites {
+            if site.entry not_in summaries { continue }
+            info:=&summaries[site.entry]
+            info.changes=info.changes || changes
+            info.accesses.allocator=temp
+            append(&info.accesses,site.cursor)
+        }
+    }
+    schedule(summaries,pass.births[field.object][:],true,temp)
+    for entry in entries { schedule(summaries,pass.incoming[entry][:],summaries[entry].written,temp) }
+    publishes:=field.object in pass.published
+    bench_lap(.field_schedule,&timer)
+    defer bench_end(.field_bodies,timer)
     for entry in entries {
-        cleanup_field_procedure(pass,field,summaries,entry,summaries[entry])
+        info:=summaries[entry]
+        slice.sort(info.accesses[:])
+        cleanup_field_procedure(pass,field,summaries,entry,info,publishes)
     }
 }
 
-cleanup_field_procedure :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,summaries:map[int]Cleanup_Field_Summary,entry:int,info:Cleanup_Field_Summary) {
+cleanup_field_procedure :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,summaries:map[int]Cleanup_Field_Summary,entry:int,info:Cleanup_Field_Summary,publishes:bool) {
     idx:=pass.builder.index; versions:=pass.versions
     slot:=idx.field_slot[idx.fields[field.accesses[0]].node]
     callers:=pass.parents[entry]
@@ -616,18 +724,37 @@ cleanup_field_procedure :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Sto
     cleanup_link(idx,info.output,field.type_out)
     versions[0]=info.input
     events:=pass.builder.field_events[entry]
-    controls:=pass.control_cursors[entry]
+    // A read-only body with no birth, writing target or published result
+    // has one invariant value. Calls and reads still emit their own edges.
+    invariant:=!info.written && !info.changes && !publishes
+    controls:=pass.control_cursors[entry] if !invariant else nil
+    calls,targets,matches_count,fact_count:=0,0,0,0
+    when MEMORY_BENCH {
+        defer {
+            bench_add(.field_controls,len(controls)); bench_add(.field_calls,calls)
+            bench_add(.field_targets,targets); bench_add(.field_matches,matches_count); bench_add(.field_facts,fact_count)
+        }
+    }
     a,c:=0,0
     value:=info.input
     for a<len(info.accesses) || c<len(controls) {
         cursor:=len(events)+1
         if c<len(controls) { cursor=controls[c] }
         if a<len(info.accesses) { cursor=min(cursor,info.accesses[a]) }
-        own_access:=a<len(info.accesses) && info.accesses[a]==cursor
-        if own_access { a+=1 }
+        scheduled:=a<len(info.accesses) && info.accesses[a]==cursor
+        if scheduled { a+=1 }
         if c<len(controls) && controls[c]==cursor { c+=1 }
         event:=events[cursor-1]
-        if event.previous!=cursor-1 { value=versions[event.previous] }
+        if event.kind!=.Access {
+            for a<len(info.accesses) && info.accesses[a]==cursor { a+=1 }
+        }
+        if !invariant && event.previous!=cursor-1 { value=versions[event.previous] }
+        // A control predecessor can itself be an irrelevant call, birth
+        // or field access. Preserve its cursor without resolving the event.
+        if !scheduled && event.kind!=.Join && event.kind!=.Exit {
+            versions[cursor]=value
+            continue
+        }
         switch event.kind {
         case .Birth:
             if event.id==field.object { value=cleanup_id(idx) }
@@ -638,7 +765,7 @@ cleanup_field_procedure :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Sto
                 if event.guards[1]!=GUARD_TRUE { idx.order_guards[{other,value}]=event.guards[1] }
             }
         case .Exit:
-            for returning in event.returning {
+            for returning in (event.returning if publishes else nil) {
                 if object,ok:=pass.builder.returned_objects[returning]; !ok || object!=field.object { continue }
                 published:=cleanup_returned_member(pass.builder,field.object,slot)
                 step:=idx.evidence[returning-1]
@@ -660,37 +787,36 @@ cleanup_field_procedure :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Sto
                 }
             }
         case .Access:
-            if own_access {
-                access:=idx.fields[event.id]
-                unknown:=field.may_write[event.id] || field.object!=0 && idx.fallback[access.node] && info.receiver!=access.base
-                exact:=field.object==0 || !unknown && (pass.target_count[event.id]==1 || info.receiver==access.base)
-                if access.write {
-                    if exact && access.replace { value=access.node }
-                    else {
-                        previous:=value; value=cleanup_field_merge(idx,previous,access.node)
-                        if guard,assigned:=pass.builder.field_write_guards[event.id]; assigned && previous!=value {
-                            idx.order_guards[{access.node,value}]=guard
-                            if exact { idx.order_guards[{previous,value}]= -guard }
-                        }
-                        if unknown && value!=previous {
-                            idx.uncertain_receiver[value]=true
-                            idx.order_guards[{access.node,value}]=GUARD_UNKNOWN
-                            if access.replace { idx.order_guards[{previous,value}]=GUARD_UNKNOWN }
-                        } else if !exact && value!=previous {
-                            if idx.variable_index[access.base] { idx.uncertain_receiver[value]=true }
-                            idx.receiver_edges[{access.node,value}]={access.base,field.object,false}
-                            if access.replace { idx.receiver_edges[{previous,value}]={access.base,field.object,true} }
-                        }
+            access:=idx.fields[event.id]
+            unknown:=field.may_write[event.id] || field.object!=0 && idx.fallback[access.node] && info.receiver!=access.base
+            exact:=field.object==0 || !unknown && (pass.target_count[event.id]==1 || info.receiver==access.base)
+            if access.write {
+                if exact && access.replace { value=access.node }
+                else {
+                    previous:=value; value=cleanup_field_merge(idx,previous,access.node)
+                    if guard,assigned:=pass.builder.field_write_guards[event.id]; assigned && previous!=value {
+                        idx.order_guards[{access.node,value}]=guard
+                        if exact { idx.order_guards[{previous,value}]= -guard }
                     }
-                } else {
-                    cleanup_link(idx,value,access.node)
-                    if idx.variable_index[access.base] { idx.uncertain_receiver[access.node]=true }
-                    if pass.target_count[event.id]==1 && !unknown { idx.field_origin[access.node]=value }
-                    else { idx.receiver_edges[{value,access.node}]={access.base,field.object,false} }
+                    if unknown && value!=previous {
+                        idx.uncertain_receiver[value]=true
+                        idx.order_guards[{access.node,value}]=GUARD_UNKNOWN
+                        if access.replace { idx.order_guards[{previous,value}]=GUARD_UNKNOWN }
+                    } else if !exact && value!=previous {
+                        if idx.variable_index[access.base] { idx.uncertain_receiver[value]=true }
+                        idx.receiver_edges[{access.node,value}]={access.base,field.object,false}
+                        if access.replace { idx.receiver_edges[{previous,value}]={access.base,field.object,true} }
+                    }
                 }
+            } else {
+                cleanup_link(idx,value,access.node)
+                if idx.variable_index[access.base] { idx.uncertain_receiver[access.node]=true }
+                if pass.target_count[event.id]==1 && !unknown { idx.field_origin[access.node]=value }
+                else { idx.receiver_edges[{value,access.node}]={access.base,field.object,false} }
             }
         case .Call,.Async_Call:
-            if originals,born:=pass.builder.fresh_results[event.id]; born && event.id==field.object {
+            if event.id==field.object && event.id in pass.builder.fresh_results {
+                originals:=pass.builder.fresh_results[event.id]
                 value=cleanup_id(idx)
                 for object in originals {
                     from:=cleanup_returned_member(pass.builder,object,slot)
@@ -700,24 +826,17 @@ cleanup_field_procedure :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Sto
                 break
             }
             entries:=pass.targets[event.id]; after:=0; keeps_input:=event.kind==.Async_Call || pass.open_calls[event.id]
+            when MEMORY_BENCH { calls+=1; targets+=len(entries) }
             for target in entries {
                 callee,uses:=summaries[target]
                 ambiguous:=false
                 if uses && callee.receiver>0 && field.object!=0 {
                     actual:=pass.actuals[{event.id,callee.receiver}]
                     if actual!=info.receiver || info.receiver<=0 {
-                        facts:=pass.points[actual]
-                        matches,other:=false,false
-                        open:=idx.points_limited || idx.fallback[actual]
-                        for fact in facts {
-                            if fact%CLEANUP_LAYERS!=1 { continue }
-                            object:=cleanup_fact_value(fact)
-                            if object==field.object { matches=true }
-                            else if _,known:=idx.objects[object]; known { other=true }
-                            else { open=true }
-                        }
-                        if other && !matches && !open { keeps_input=true; continue }
-                        ambiguous=open || !matches || other
+                        when MEMORY_BENCH { matches_count+=1; fact_count+=len(pass.points[actual]) }
+                        excluded:bool
+                        excluded,ambiguous=cleanup_field_match(pass,actual,field.object)
+                        if excluded { keeps_input=true; continue }
                         if ambiguous { keeps_input=true }
                     }
                 }

@@ -51,6 +51,14 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(compare_cache(counts, dict(counts, cache_hit=True)), [])
         self.assertEqual(compare_cache(counts, dict(counts, warnings=1)), ["warnings"])
 
+    def test_receiver_shape_needs_object_flow_and_versions(self):
+        counts = dict(allocations=166, releases=166, fields=332,
+                      counts=dict(point_items=498, slots=166, field_summaries=166))
+        self.assertTrue(validate_shape("receivers", 1000, counts))
+        for key in counts["counts"]:
+            empty = dict(counts["counts"], **{key: 0})
+            self.assertFalse(validate_shape("receivers", 1000, dict(counts, counts=empty)))
+
     def test_caller_shape_needs_distinct_results(self):
         counts = dict(allocations=2, outcomes=332, releases=221)
         self.assertTrue(validate_shape("callers", 1000, counts))

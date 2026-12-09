@@ -12,6 +12,7 @@ MEMORY_BENCH :: #config(ODVISER_MEMORY_BENCH, false)
 Bench_Time :: enum {
     catalog, discovery, parse_waves, syntax_tasks, deferred_syntax, index_load, index_save,
     index, declarations, procedures, linking, points_to, field_versions, field_emit, field_origins,
+    point_setup, point_wave, point_fallback, field_prepare, field_closure, field_receivers, field_schedule, field_bodies, field_flush,
     overview, preparation, allocator_search, allocator_merge, allocator_followup,
     release_resolution, release_effects, release_origins, store_escape_origins, outcomes,
     named_results, name_probe, name_slice, name_project, name_flow, owner_setup, owner_releases, owner_release_origins, store_prepare,
@@ -22,6 +23,8 @@ Bench_Time :: enum {
 }
 Bench_Count :: enum {
     cached_files, procedures, point_items, point_pending, slots, field_accesses,
+    point_edges, point_aliases, point_access_checks, point_nodes, point_pairs,
+    field_parents, field_summaries, field_controls, field_calls, field_targets, field_matches, field_facts, field_scanned, field_ids,
     flow_states, flow_edges, flow_limits, duplicate_seed_queries, summary_hits,
     name_ids, name_slice_values, name_probe_states, name_flow_states, name_flow_limits,
     trace_guards, trace_paths, trace_groups, trace_states, trace_limits, frame_comparisons, parent_edges, owner_stores,

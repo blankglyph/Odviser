@@ -1,0 +1,69 @@
+package engine
+
+import "core:fmt"
+import "core:mem"
+import "core:slice"
+
+// Only in the single-threaded differential driver. Compare each field's
+// ordered links before graph batching. A second 22M-edge graph would
+// overwhelm the reference machine's memory reserve.
+check_links:[dynamic]struct { from:int, edge:Cleanup_Edge }
+check_steps:[dynamic]Memory_Evidence_Step
+check_active:bool
+check_cursor:int
+check_total:int
+
+reference_cleanup_link :: proc(idx:^Cleanup_Index,from,to:int,call:=0,path:=0,kind:=Cleanup_Edge_Kind.Flow,evidence:=0) {
+    if from==0 || to==0 || from==to { return }
+    append(&check_links,{from,{to,call,path,kind,evidence}})
+}
+
+reference_memory_add_evidence :: proc(idx:^Cleanup_Index,kind:Memory_Evidence_Kind,site:Cleanup_Site,call:=0)->int {
+    append(&check_steps,{kind,site,call})
+    return len(idx.evidence)+len(check_steps)
+}
+
+// Unfiltered controls from the pinned algorithm, including all calls and births.
+check_controls :: proc(b:^Cleanup_Builder)->map[int][]int {
+    original:=make(map[int][]int)
+    for entry,events in b.field_events {
+        keep:=make([]bool,len(events)+1)
+        for event,i in events {
+            cursor:=i+1
+            if event.kind!=.Access { keep[cursor]=true }
+            if event.previous!=i { keep[cursor]=true; keep[event.previous]=true }
+            if event.kind==.Join { keep[event.id]=true }
+        }
+        cursors:[dynamic]int
+        for cursor in 1..<len(keep) { if keep[cursor] { append(&cursors,cursor) } }
+        original[entry]=cursors[:]
+    }
+    return original
+}
+
+check_one_field :: proc(pass,reference:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,temp:mem.Allocator) {
+    actual:=pass.builder.index
+    expected:=actual^
+    reference.builder.index=&expected
+    defer reference.builder.index=nil
+    before:=len(actual.evidence)
+    check_links=nil; check_steps=nil
+    {
+        context.allocator=temp
+        // RESET_MAPS
+        expected.other_exit_guards=nil
+        reference_cleanup_link_field(reference,field,temp)
+    }
+    // EXPECTED_SIZES
+    check_active=true; check_cursor=0
+    cleanup_link_field(pass,field,temp)
+    check_active=false
+    assert(check_cursor==len(check_links))
+    check_total+=check_cursor
+    assert(expected.next==actual.next)
+    assert(slice.equal(check_steps[:],actual.evidence[before:]))
+    // CHECK_MAPS
+    for key,guards in expected.other_exit_guards {
+        assert(slice.equal(guards[:],actual.other_exit_guards[key][:]))
+    }
+}

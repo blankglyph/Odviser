@@ -190,7 +190,7 @@ After all bodies are walked (stage `Linking`, [L3130](../src/engine/cleanup_revi
 
 | Procedure | What it adds |
 | --- | --- |
-| `cleanup_solve_fields` ([L3258](../src/engine/cleanup_review.odin#L3258)) | A points-to fixpoint that links each field access `x.f` to the slot of every object `x` may refer to, falling back to a type-level slot `T.f` for unknown receivers. Bounded by `CLEANUP_POINTS_LIMIT`; hitting it sets `idx.points_limited`. |
+| [`cleanup_solve_fields`](../src/engine/cleanup_review.odin) and field version scheduling | A points-to fixpoint that links each field access `x.f` to the slot of every object `x` may refer to, falling back to a type-level slot `T.f` for unknown receivers. Bounded by `CLEANUP_POINTS_LIMIT`; hitting it sets `idx.points_limited`. |
 | `allocator_resolve_interfaces` | Resolves custom allocator procedures and what they dispatch to. |
 | `cleanup_filter_resets` ([L3209](../src/engine/cleanup_review.odin#L3209)) | Drops `free_all(x)` sites that no arena can actually reach; sorts resets by file and offset. Sets `idx.reset_flow_limited` if its search hit the limit. |
 | `cleanup_index_retirements` ([L3167](../src/engine/cleanup_review.odin#L3167)) | `idx.retirements[entry]`: the resets in each procedure, plus full resets projected onto the caller when a callee resets an allocator it was passed. |

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 SIZES = (10000, 50000, 100000, 250000, 500000, 1000000)
-SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores", "callers")
+SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores", "callers", "receivers")
 
 
 def generate(root, shape, lines):
@@ -12,6 +12,21 @@ def generate(root, shape, lines):
         raise ValueError("expected a known shape and a positive multiple of 1000 lines")
     for file in range(lines // 1000):
         rows = ["package corpus"]
+        if shape == "receivers":
+            # Every actual has its own object. Two helpers share many
+            # callers, with a conditional write to an unrelated member.
+            rows.extend([f"Cell_{file} :: struct {{ p: ^int, count: int }}",
+                         f"put_{file} :: proc(c: ^Cell_{file}, p: ^int) {{ c.p = p }}",
+                         f"forward_{file} :: proc(c: ^Cell_{file}, p: ^int) {{ put_{file}(c, p) }}"])
+            for i in range(166):
+                rows.extend([f"use_{file}_{i} :: proc(flag: bool) {{",
+                             f"    c: Cell_{file}",
+                             f"    forward_{file}(&c, new(int))",
+                             "    if flag { c.count += 1 }",
+                             "    free(c.p)", "}"])
+            assert len(rows) == 1000
+            (root / f"part_{file:04}.odin").write_bytes(("\n".join(rows)+"\n").encode())
+            continue
         if shape == "callers":
             # Many callers of one factory. Both pointers see cleanup,
             # discarded results and distinct named receivers.
