@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 SIZES = (10000, 50000, 100000, 250000, 500000, 1000000)
-SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores", "callers", "receivers")
+SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores", "callers", "receivers", "allocators")
 
 
 def generate(root, shape, lines):
@@ -12,6 +12,28 @@ def generate(root, shape, lines):
         raise ValueError("expected a known shape and a positive multiple of 1000 lines")
     for file in range(lines // 1000):
         rows = ["package corpus"]
+        if shape == "allocators":
+            # One shared factory per file. Explicit allocator arguments
+            # and inherited context both cross the same call boundary.
+            rows.extend(['import "core:mem"',
+                         f"factory_{file} :: proc(a: mem.Allocator) -> ^int {{",
+                         "    buf := make([dynamic]int, 0, 8, a)",
+                         "    delete(buf)",
+                         "    return new(int)",
+                         "}",
+                         f"relay_{file} :: proc(a: mem.Allocator) -> ^int {{ return factory_{file}(a) }}",
+                         "", ""])
+            for i in range(15):
+                rows.extend([f"run_{file}_{i} :: proc() {{", "    arena: mem.Dynamic_Arena",
+                             "    mem.dynamic_arena_init(&arena)", "    defer mem.dynamic_arena_destroy(&arena)",
+                             "    context.allocator = mem.dynamic_arena_allocator(&arena)"])
+                for j in range(30):
+                    arg = "context.temp_allocator" if j % 2 else "context.allocator"
+                    rows.extend([f"    p{j} := relay_{file}({arg})", f"    p{j}^ = {j}"])
+                rows.append("}")
+            assert len(rows) == 1000
+            (root / f"part_{file:04}.odin").write_bytes(("\n".join(rows)+"\n").encode())
+            continue
         if shape == "receivers":
             # Every actual has its own object. Two helpers share many
             # callers, with a conditional write to an unrelated member.

@@ -34,6 +34,7 @@ Memory_Search_Inputs :: struct {
     allocates,strict_allocates:map[int][dynamic]int,
     allocator_facts,store_facts:map[int]int,
     to_site,strict_relevant,to_result,observed:[]bool,
+    allocator_plan:Memory_Allocator_Plan,
     store_roles:[]u8,
     common:^Cleanup_Common_Origins,
     store_plan:^Cleanup_Store_Plan,
@@ -98,13 +99,16 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
         search:=Cleanup_Search{index=idx,first_state=w.first_state}
         switch task.query {
         case .Reach:
-            r.origins=memory_origins(&search,task.seeds,inputs.allocator_facts,allocator_inputs=inputs.to_site)
+            r.origins=memory_origins(&search,task.seeds,inputs.allocator_facts,allocator_inputs=inputs.to_site,profile=.Origins,owner=task.owner)
             search.limited=false
-            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{allocates=inputs.allocates,relevant=inputs.to_site,observations=inputs.observed})
+            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{allocates=inputs.allocates,relevant=inputs.to_site,observations=inputs.observed,
+                plan=inputs.allocator_plan,mask=ALLOCATOR_SITE},profile=.Reach,owner=task.owner)
         case .Strict:
-            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{allocates=inputs.strict_allocates,relevant=inputs.strict_relevant,observations=inputs.observed})
+            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{allocates=inputs.strict_allocates,relevant=inputs.strict_relevant,observations=inputs.observed,
+                plan=inputs.allocator_plan,mask=ALLOCATOR_STRICT},profile=.Strict,owner=task.owner)
         case .Values:
-            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{relevant=inputs.to_result,observations=inputs.observed})
+            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{relevant=inputs.to_result,observations=inputs.observed,
+                plan=inputs.allocator_plan,mask=ALLOCATOR_RESULT},profile=.Values,owner=task.owner)
         case .Store:
             query:=Cleanup_Origin_Query{facts=inputs.store_facts,allocator=context.allocator}
             opts:=Cleanup_Flow_Options{backward=true,roles=inputs.store_roles,origins=&query}

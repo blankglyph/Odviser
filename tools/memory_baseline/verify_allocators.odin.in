@@ -1,0 +1,67 @@
+// Injected only into a disposable copy of cleanup_findings.odin.
+verified_searches,verified_plans,verified_limits:int
+
+cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=Cleanup_Flow_Options{},work_limit:=CLEANUP_FLOW_LIMIT,profile:=Bench_Allocation.None,owner:= -1) -> Cleanup_Reached {
+    if profile==.None { return candidate_flow(s,edges,seeds,options,work_limit,profile,owner) }
+    actual:=Cleanup_Search{index=s.index,first_state=s.first_state,record=true}
+    got:=candidate_flow(&actual,edges,seeds,options,work_limit,profile,owner)
+    defer delete(actual.queue)
+    s.limited=s.limited || actual.limited
+    scratch:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
+    defer mem.dynamic_arena_destroy(&scratch)
+    context.allocator=mem.dynamic_arena_allocator(&scratch)
+    ref:=Cleanup_Search{index=s.index,first_state=s.first_state,record=true}
+    opts:=options
+    opts.plan={}; opts.mask=0
+    query:Cleanup_Origin_Query
+    if q:=options.origins; q!=nil {
+        query={facts=q.facts,allocator=context.allocator}
+        opts.origins=&query
+    }
+    want:=reference_cleanup_flow(&ref,edges,seeds,opts,work_limit)
+    defer delete(ref.queue)
+    assert(actual.limited==ref.limited && slice.equal(actual.queue[:],ref.queue[:]))
+    assert(len(got)==len(want))
+    for k,v in want { assert(k in got && got[k]==v) }
+    if q:=options.origins; q!=nil {
+        assert(q.visited==query.visited && q.result.limited==query.result.limited)
+        assert(len(q.result.frames)==len(query.result.frames) && len(q.result.parents)==len(query.result.parents))
+        for k,v in query.result.frames { assert(k in q.result.frames && slice.equal(q.result.frames[k][:],v[:])) }
+        for k,v in query.result.parents { assert(k in q.result.parents && slice.equal(q.result.parents[k],v)) }
+    }
+    sync.atomic_add(&verified_searches,1)
+    if actual.limited { sync.atomic_add(&verified_limits,1) }
+    if options.plan.offsets!=nil { sync.atomic_add(&verified_plans,1) }
+    return got
+}
+
+// Each distinct callee entry reaches the same chain. One more leaf reached
+// from each of the first N entries gives exactly 1 + 4000*1999 + N states.
+verify_flow_boundary :: proc() {
+    #assert(CLEANUP_FLOW_LIMIT==8_000_000)
+    for extra in 3998..=4000 {
+        idx:=Cleanup_Index{next=6000}
+        idx.forward.allocator=context.allocator
+        link :: proc(idx:^Cleanup_Index,from,to:int,call:=0) {
+            cleanup_insert_edge(&idx.forward,from,cleanup_arc({to=to,call=call},context.allocator))
+        }
+        for i in 0..<4000 {
+            link(&idx,1,2+i,i+1)
+            link(&idx,2+i,4002)
+            if i<extra { link(&idx,2+i,6000) }
+        }
+        for i in 4002..<5999 { link(&idx,i,i+1) }
+        all:=make([]bool,idx.next+1)
+        for &v in all { v=true }
+        inputs:=Memory_Search_Inputs{index=&idx,to_site=all,strict_relevant=all,to_result=all}
+        plan:=memory_allocator_plan(&inputs,8)
+        defer memory_free_allocator_plan(&plan)
+        assert(plan.offsets!=nil)
+        search:=Cleanup_Search{index=&idx,first_state=make([]int,idx.next+1)}
+        result:=cleanup_flow(&search,idx.forward,[]int{cleanup_fact(1,1)},
+                             {plan=plan,mask=ALLOCATOR_STRICT,relevant=all},profile=.Strict)
+        assert(len(result)==6000 && search.limited==(extra==4000))
+        assert(bench_searches[bench_search_count-1].queued==7_996_001+extra)
+    }
+}

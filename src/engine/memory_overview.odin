@@ -188,6 +188,12 @@ memory_value_seeds :: proc(seeds:^[dynamic]int,value:int,all_layers:=true) {
 // before running the more expensive matched search over field versions.
 memory_graph_slice :: proc(edges:Cleanup_Graph,seeds:[]int,highest:int,measure_names:=false) -> []bool {
     reached:=make([]bool,highest+1)
+    memory_extend_slice(edges,seeds,reached,measure_names)
+    return reached
+}
+
+// Existing bits must already be closed under these same edges.
+memory_extend_slice :: proc(edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measure_names:=false) {
     queue:[dynamic]int
     for seed in seeds {
         if seed!=0 && !reached[seed] { reached[seed]=true; append(&queue,seed) }
@@ -200,7 +206,6 @@ memory_graph_slice :: proc(edges:Cleanup_Graph,seeds:[]int,highest:int,measure_n
         }
     }
     if measure_names { bench_add(.name_slice_values,len(queue)) }
-    return reached
 }
 
 // Ignore call matching for this inexpensive forward pass. Every real path
@@ -484,6 +489,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for key,id in idx.names { names[id]=key }
     s:=Cleanup_Search{index=idx,first_state=make([]int,idx.next+1)}
 
+    allocator_clock:=bench_now()
     // Per group: releases whose memory needs the allocating allocator back
     // (not a dynamic array, map, or Builder, which record their own), and
     // releases whose allocator argument this group's allocator reaches.
@@ -511,7 +517,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for id in idx.arena_values { if !cleanup_native_temp(idx,id) { append(&arenas,id) } }
     slice.sort(arenas[:])
     for id in arenas {
-        ancestors:=cleanup_flow(&s,idx.backward,[]int{cleanup_fact(id,0)},{backward=true})
+        ancestors:=cleanup_flow(&s,idx.backward,[]int{cleanup_fact(id,0)},{backward=true},profile=.Ancestors,owner=id)
         derived:=false
         for fact in ancestors {
             other:=cleanup_fact_value(fact)
@@ -575,6 +581,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for store in idx.stores { append(&observations,store.value) }
     for release in idx.releases { append(&observations,release.value,release.allocator) }
     for result in idx.results { append(&observations,result) }
+    bench_lap(.allocator_groups,&allocator_clock)
     to_site:=memory_graph_slice(idx.backward,observations[:],idx.next)
     observed:=make([]bool,idx.next+1)
     for value in observations { observed[value]=true }
@@ -589,7 +596,9 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for alloc in idx.allocations {
         if !alloc.owns_allocator && to_release[alloc.value] { append(&release_values,alloc.arena) }
     }
-    strict_relevant:=memory_graph_slice(idx.backward,release_values[:],idx.next)
+    strict_relevant:=slice.clone(to_release)
+    memory_extend_slice(idx.backward,release_values[:],strict_relevant)
+    bench_lap(.allocator_slices,&allocator_clock)
     callers:=memory_callers(idx)
     transitions:=Memory_Trace_Cache{allocator=context.allocator}
     // A formal with no indexed caller has a contract, but its default is
@@ -606,6 +615,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         append(&g.seeds,cleanup_fact(id,0))
     }
     from_allocation:=memory_allocation_roles(idx,origins[:])
+    bench_lap(.allocator_roles,&allocator_clock)
     // Run every group's allocator searches first, possibly on several workers,
     // then apply them in group order. A limited search makes every later
     // group repeat its search with strict allocations, as before.
@@ -613,6 +623,9 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     memory_progress_begin(progress,.Allocators,2*len(groups))
     inputs:=Memory_Search_Inputs{index=idx,allocates=allocates,strict_allocates=strict_allocates,allocator_facts=allocator_facts,
         to_site=to_site,strict_relevant=strict_relevant,to_result=to_result,observed=observed}
+    inputs.allocator_plan=memory_allocator_plan(&inputs,len(groups))
+    defer memory_free_allocator_plan(&inputs.allocator_plan)
+    bench_lap(.allocator_plan,&phase_clock)
     outputs:=make([]mem.Dynamic_Arena,memory_search_worker_count())
     for &output in outputs { mem.dynamic_arena_init(&output,runtime.heap_allocator(),runtime.heap_allocator()) }
     defer for &output in outputs { mem.dynamic_arena_destroy(&output) }
@@ -620,9 +633,13 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for g,gi in groups { tasks[gi]={owner=gi,query=.Reach,seeds=g.seeds[:],advance=true} }
     found:=memory_run_searches(&inputs,tasks,outputs,s.first_state,progress)
     bench_lap(.allocator_search,&phase_clock)
-    // Once a search is limited, the outcome of a later search no longer
-    // changes which searches run. Those can run together after this loop.
+    // Membership and caller validation depend only on Reach and Origins.
+    // Batch all mandatory follow-ups, keeping their original group order.
     deferred:[dynamic]Memory_Search_Task
+    strict:=make([]Cleanup_Reached,len(groups))
+    // Empty maps compare equal to nil in Odin. An empty strict answer
+    // must never fall back to the broader descriptor-inclusive result.
+    ran_strict:=make([]bool,len(groups))
     for &g,gi in groups {
         if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
         g.origins=found[gi].origins
@@ -659,34 +676,42 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             if release.allocator!=0 && cleanup_reached_at(reach,release.allocator,0) { g.uses[i]=true }
         }
         waiting:=len(deferred)
-        strict:=reach
-        if strict_differs && s.limited { append(&deferred,Memory_Search_Task{owner=gi,query=.Strict,seeds=g.seeds[:]}) }
-        else {
-            if strict_differs { strict=cleanup_flow(&s,idx.forward,g.seeds[:],{allocates=strict_allocates,relevant=strict_relevant,observations=observed}) }
-            for release,i in idx.releases { if cleanup_reached_at(strict,release.value,1) { g.strict[i]=true } }
-        }
+        if strict_differs { append(&deferred,Memory_Search_Task{owner=gi,query=.Strict,seeds=g.seeds[:]}) }
         // Starting at each allocation outside any call finds the procedures
         // whose own result carries the memory out.
         if g.allocator.kind==.Context && g.allocator.interface==nil {
-            if s.limited { append(&deferred,Memory_Search_Task{owner=gi,query=.Values,seeds=own_seeds[:]}) }
-            else { context_values=cleanup_flow(&s,idx.forward,own_seeds[:],{relevant=to_result,observations=observed}) }
+            append(&deferred,Memory_Search_Task{owner=gi,query=.Values,seeds=own_seeds[:]})
         }
         if len(deferred)>waiting { deferred[waiting].advance=true } else { memory_progress_advance(progress) }
     }
     bench_lap(.allocator_merge,&phase_clock)
     later:=memory_run_searches(&inputs,deferred[:],outputs,s.first_state,progress)
     if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
+    first_limit:=len(groups)
     for task,i in deferred {
-        g:=&groups[task.owner]
+        if later[i].limited { first_limit=min(first_limit,task.owner); s.limited=true }
         switch task.query {
-        case .Strict:
-            for release,ri in idx.releases { if cleanup_reached_at(later[i].reached,release.value,1) { g.strict[ri]=true } }
-        case .Values:
-            context_values=later[i].reached
+        case .Strict: strict[task.owner]=later[i].reached; ran_strict[task.owner]=true
+        case .Values: context_values=later[i].reached
         case .Reach,.Store:
         }
     }
+    // A limited follow-up forces every subsequent group to use Strict.
+    // Only groups that would otherwise reuse Reach need another search.
+    clear(&deferred)
+    for g,gi in groups {
+        if ran_strict[gi] { continue }
+        if gi>first_limit { append(&deferred,Memory_Search_Task{owner=gi,query=.Strict,seeds=g.seeds[:]}) }
+        else { strict[gi]=found[gi].reached }
+    }
+    extra:=memory_run_searches(&inputs,deferred[:],outputs,s.first_state,progress)
+    for task,i in deferred { strict[task.owner]=extra[i].reached }
+    for &g,gi in groups {
+        if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
+        for release,ri in idx.releases { if cleanup_reached_at(strict[gi],release.value,1) { g.strict[ri]=true } }
+    }
 
+    memory_free_allocator_plan(&inputs.allocator_plan)
     bench_lap(.allocator_followup,&phase_clock)
     memory_progress_begin(progress,.Resolving_Releases)
     // Keep allocators that have something to show, in a stable order.
@@ -734,7 +759,8 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     }
     memberships:=make([]int,len(idx.allocations))
     for g in groups { for ai in g.allocator.allocations { memberships[ai]+=1 } }
-    for &g in groups {
+    other_clock:=bench_now()
+    for &g,gi in groups {
         facts:=make(map[int]int)
         for ai in g.allocator.allocations {
             if memberships[ai]>1 { id:=idx.allocations[ai].arena; facts[cleanup_fact(id,0)]=id }
@@ -742,8 +768,9 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         if len(facts)==0 { continue }
         seeds:[dynamic]int
         for other in groups { if other.index!=g.index { append(&seeds,..other.seeds[:]) } }
-        g.other_origins=memory_origins(&s,seeds[:],facts,allocator_inputs=to_site)
+        g.other_origins=memory_origins(&s,seeds[:],facts,allocator_inputs=to_site,profile=.Other,owner=gi)
     }
+    bench_end(.other_origins,other_clock)
     o.release_routes=make([]Allocator_Release_Route,len(idx.releases),out)
     bt_release_effects:=bench_now()
     allocator_effects:=memory_release_effects(idx,groups[:],&o)

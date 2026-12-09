@@ -13,6 +13,7 @@ Bench_Time :: enum {
     catalog, discovery, parse_waves, syntax_tasks, deferred_syntax, index_load, index_save,
     index, declarations, procedures, linking, points_to, field_versions, field_emit, field_origins,
     point_setup, point_wave, point_fallback, field_prepare, field_closure, field_receivers, field_schedule, field_bodies, field_flush,
+    allocator_groups, allocator_slices, allocator_roles, allocator_plan, other_origins, release_seeds,
     overview, preparation, allocator_search, allocator_merge, allocator_followup,
     release_resolution, release_effects, release_origins, store_escape_origins, outcomes,
     named_results, name_probe, name_slice, name_project, name_flow, owner_setup, owner_releases, owner_release_origins, store_prepare,
@@ -33,7 +34,14 @@ Bench_Count :: enum {
     condition_node_rejections, conjunction_rejections, condition_work_rejections,
     store_summary_ready, store_plan_declined, store_plan_rows, store_plan_edges, store_plan_states, store_reused, memory_loads, memory_saves,
 }
+Bench_Allocation :: enum { None, Ancestors, Origins, Reach, Strict, Values, Other, Definite, Possible, Backward }
 when MEMORY_BENCH {
+    Bench_Search :: struct {
+        query:Bench_Allocation, owner,seeds,states,queued,edges,matches,observations,frames:int,
+        elapsed_ns,collect_ns:i64, limited:bool,
+    }
+    bench_search_count:int
+    bench_searches:[4096]Bench_Search
     bench_origin: time.Tick
     bench_times, bench_calls: [Bench_Time]i64
     bench_counts: [Bench_Count]i64
@@ -56,6 +64,7 @@ when MEMORY_BENCH {
 
     bench_emit :: proc(c: ^Catalog, idx: ^Cleanup_Index, o: ^Memory_Overview, hit: bool, first_ns, ready_ns: i64, arena:^mem.Dynamic_Arena) {
         report: struct {
+            searches:[]Bench_Search, omitted_searches:int,
             retained_rss_bytes, arena_blocks, arena_large_allocations: int,
             times_ns, calls, counts: map[string]i64,
             first_usable_ns, complete_ns: i64,
@@ -66,6 +75,8 @@ when MEMORY_BENCH {
                 order, async, ownership, borrow, outcomes, summarized_loops, summarized_containers: int,
             },
         }
+        report.searches=bench_searches[:min(bench_search_count,len(bench_searches))]
+        report.omitted_searches=bench_search_count-len(report.searches)
         report.retained_rss_bytes=bench_resident()
         report.arena_blocks=len(arena.used_blocks)+len(arena.unused_blocks)+int(arena.current_block!=nil)
         report.arena_large_allocations=len(arena.out_band_allocations)

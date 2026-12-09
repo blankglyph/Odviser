@@ -108,11 +108,11 @@ memory_frames :: proc(graph:^Cleanup_Origins,key:int) -> []int {
     return list[:]
 }
 
-memory_origins :: proc(s:^Cleanup_Search,seeds:[]int,facts:map[int]int,roles:[]u8=nil,allocator_inputs:[]bool=nil,definite_receivers:=false) -> Cleanup_Origins {
+memory_origins :: proc(s:^Cleanup_Search,seeds:[]int,facts:map[int]int,roles:[]u8=nil,allocator_inputs:[]bool=nil,definite_receivers:=false,profile:=Bench_Allocation.Backward,owner:= -1) -> Cleanup_Origins {
     q:=Cleanup_Origin_Query{facts=facts,allocator=context.allocator}
     search:=Cleanup_Search{index=s.index,first_state=s.first_state}
-    if allocator_inputs!=nil { _=cleanup_flow(&search,s.index.forward,seeds,{relevant=allocator_inputs,origins=&q}) }
-    else { _=cleanup_flow(&search,s.index.backward,seeds,{backward=true,roles=roles,origins=&q,definite_receivers=definite_receivers}) }
+    if allocator_inputs!=nil { _=cleanup_flow(&search,s.index.forward,seeds,{relevant=allocator_inputs,origins=&q},profile=profile,owner=owner) }
+    else { _=cleanup_flow(&search,s.index.backward,seeds,{backward=true,roles=roles,origins=&q,definite_receivers=definite_receivers},profile=profile,owner=owner) }
     q.result.limited=search.limited; s.limited=s.limited || search.limited
     return q.result
 }
@@ -186,11 +186,12 @@ memory_release_origins :: proc(s:^Cleanup_Search,effects:[]Memory_Release_Effect
             memory_value_seeds(&definite,alloc.value,false)
         }
     }
-    freed:=memory_origins(s,definite[:],facts,roles,definite_receivers=true)
+    bench_end(.release_seeds,bench_begin)
+    freed:=memory_origins(s,definite[:],facts,roles,definite_receivers=true,profile=.Definite)
     // Definite releases reached only through a may-write can account for a
     // possible release. A separate exact path still takes precedence.
     if len(idx.uncertain_receiver)>0 { append(&possible,..definite[:]) }
-    maybe:=memory_origins(s,possible[:],facts,roles); maybe.limited=maybe.limited || split_limited
+    maybe:=memory_origins(s,possible[:],facts,roles,profile=.Possible); maybe.limited=maybe.limited || split_limited
     return freed,maybe
 }
 

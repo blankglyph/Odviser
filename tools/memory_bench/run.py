@@ -113,6 +113,10 @@ def run_one(mode, folder, warm, args):
 def validate_shape(shape, lines, engine):
     # Check that the intended work survived discovery and lowering. Treat
     # differences as a fixture review signal, never as a performance win.
+    if shape == "allocators":
+        files = lines // 1000
+        return (engine["groups"] >= 15 * files and engine["allocations"] >= 2 * files
+                and engine["releases"] >= files and engine["outcomes"] >= 15 * files)
     if shape == "receivers":
         sites = lines // 1000 * 166
         return (engine["allocations"] == sites and engine["releases"] == sites
