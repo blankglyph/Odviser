@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 SIZES = (10000, 50000, 100000, 250000, 500000, 1000000)
-SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores")
+SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores", "callers")
 
 
 def generate(root, shape, lines):
@@ -12,6 +12,21 @@ def generate(root, shape, lines):
         raise ValueError("expected a known shape and a positive multiple of 1000 lines")
     for file in range(lines // 1000):
         rows = ["package corpus"]
+        if shape == "callers":
+            # Many callers of one factory. Both pointers see cleanup,
+            # discarded results and distinct named receivers.
+            rows.extend([f"pair_{file} :: proc() -> (^int, ^int) {{ return new(int), new(int) }}",
+                         ""])
+            for i in range(166):
+                left, right = ("_", "b") if i % 3 == 0 else ("a", "_") if i % 3 == 1 else ("a", "b")
+                rows.extend([f"use_{file}_{i} :: proc() {{",
+                             f"    {left}, {right} := pair_{file}()",
+                             "    free(a)" if left == "a" else "",
+                             "    free(b)" if right == "b" else "", "}", ""])
+            rows.append("")
+            assert len(rows) == 1000
+            (root / f"part_{file:04}.odin").write_bytes(("\n".join(rows)+"\n").encode())
+            continue
         if shape == "stores":
             # Each file has one shared source of allocations and many distinct
             # persistent destinations. Mix definite and conditional releases.

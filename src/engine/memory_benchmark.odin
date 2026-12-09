@@ -14,7 +14,7 @@ Bench_Time :: enum {
     index, declarations, procedures, linking, points_to, field_versions, field_emit, field_origins,
     overview, preparation, allocator_search, allocator_merge, allocator_followup,
     release_resolution, release_effects, release_origins, store_escape_origins, outcomes,
-    named_results, owner_setup, owner_releases, owner_release_origins, store_prepare,
+    named_results, name_probe, name_slice, name_project, name_flow, owner_setup, owner_releases, owner_release_origins, store_prepare,
     store_common, store_plan, store_batch, store_queries, owner_matching, local_hazards,
     order, order_batch, async_lifetime, borrows, summaries, allocator_lifetimes,
     map_build, verification, memory_key, memory_load, memory_save, encode, decode,
@@ -23,7 +23,8 @@ Bench_Time :: enum {
 Bench_Count :: enum {
     cached_files, procedures, point_items, point_pending, slots, field_accesses,
     flow_states, flow_edges, flow_limits, duplicate_seed_queries, summary_hits,
-    trace_states, trace_limits, frame_comparisons, parent_edges, owner_stores,
+    name_ids, name_slice_values, name_probe_states, name_flow_states, name_flow_limits,
+    trace_guards, trace_paths, trace_groups, trace_states, trace_limits, frame_comparisons, parent_edges, owner_stores,
     owner_terminal, owner_origin_reused, owner_group_checks, owner_candidates, owner_release_pairs, local_use_pairs, local_release_pairs,
     search_slots_ns, order_slots_ns, order_work, lifetime_work, lifetime_limits,
     condition_node_rejections, conjunction_rejections, condition_work_rejections,
@@ -97,6 +98,10 @@ when MEMORY_BENCH {
     }
 }
 
+bench_flow_states :: #force_inline proc()->int {
+    when MEMORY_BENCH { return int(sync.atomic_load(&bench_counts[.flow_states])) }
+    else { return 0 }
+}
 bench_now :: #force_inline proc() -> i64 {
     when MEMORY_BENCH { return i64(time.tick_since(bench_origin)) }
     else { return 0 }

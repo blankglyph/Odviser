@@ -205,11 +205,22 @@ memory_callers :: proc(idx:^Cleanup_Index) -> map[int][dynamic]int {
     return callers
 }
 
-memory_frames_at_call :: proc(frames:[]int,graph:^Cleanup_Origins,call:int) -> []int {
+memory_frames_at_call :: proc(frames:[]int,graph:^Cleanup_Origins,call:int,cache:^Memory_Trace_Cache=nil) -> []int {
     if len(frames)==0 || slice.contains(frames,0) { return frames }
     next:[dynamic]int
     for frame in frames {
         parents:=graph.parents[frame]
+        // Short contiguous rows cost less to scan than to materialize,
+        // including the common one-layer factory with many direct calls.
+        if cache!=nil && len(parents)>=192 {
+            if table:=memory_parent_index(cache,graph,frame,parents); table!=nil {
+                row:=table[call]
+                if len(row)>0 && row[0]==0 { return MEMORY_OPEN_FRAME[:] }
+                if len(frames)==1 { return row[:] }
+                for x in row { memory_append_unique(&next,x) }
+                continue
+            }
+        }
         when MEMORY_BENCH { bench_parent_edges+=len(parents) }
         for parent in parents {
             if parent.call!=call { continue }
@@ -238,7 +249,10 @@ memory_terminal_fate :: proc(frames:Memory_Trace_Frames,kind:Memory_Allocator_Ki
 }
 
 memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,entry,group:int,kind:Memory_Allocator_Kind,individual:bool,
-                              graphs:Memory_Trace_Graphs,initial:Memory_Trace_Frames,show_allocator_call:bool,retain:=mem.Allocator{},require_allocator:=false) -> []Memory_Outcome {
+                              graphs:Memory_Trace_Graphs,initial:Memory_Trace_Frames,show_allocator_call:bool,retain:=mem.Allocator{},require_allocator:=false,
+                              cache:^Memory_Trace_Cache=nil) -> []Memory_Outcome {
+    local:=Memory_Trace_Cache{allocator=context.allocator}
+    cache:=cache if cache!=nil else &local
     trace_clock:=bench_now(); defer bench_end(.trace_tasks,trace_clock)
     when MEMORY_BENCH {
         base_edges:=bench_parent_edges
@@ -246,9 +260,9 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
     }
     inspected,comparisons:=0,0
     defer { bench_add(.trace_states,inspected); bench_add(.frame_comparisons,comparisons) }
-    State :: struct { entry,call,parent,discard:int, frames:Memory_Trace_Frames, selection:Cleanup_Predicate }
-    queue:=[dynamic]State{}; append(&queue,State{entry,0,-1,0,initial,GUARD_TRUE})
-    seen:=make(map[[3]int][dynamic]Memory_Trace_Frames)
+    State :: struct { entry,call,parent,discard:int, frames:Memory_Trace_Frames, selection:Cleanup_Predicate, prior:int }
+    queue:=[dynamic]State{}; append(&queue,State{entry,0,-1,0,initial,GUARD_TRUE,0})
+    seen:=make(map[[4]int]int)
     emitted:=make(map[Memory_Outcome]bool)
     result:[dynamic]Memory_Outcome
     for head:=0;head<len(queue);head+=1 {
@@ -273,10 +287,17 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
             if !emitted[item] {
                 emitted[item]=true
                 if retain.procedure!=nil {
+                    bench_add(.trace_paths,1)
                     depth:=0
                     for i:=head;queue[i].call!=0;i=queue[i].parent {
                         if depth==MEMORY_EVIDENCE_CALL_DEPTH { item.limited=true; item.path=nil; break }
-                        frame:=new(Memory_Call_Path,retain); frame^={queue[i].call,item.path}; item.path=frame
+                        if depth==0 && queue[i].parent==0 {
+                            // A single direct call has no outer suffix to share.
+                            item.path=new(Memory_Call_Path,retain)
+                            item.path.call=queue[i].call
+                        } else {
+                            item.path=memory_trace_path(cache,queue[i].call,item.path,retain)
+                        }
                         depth+=1
                     }
                 }
@@ -284,28 +305,42 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
             }
             continue
         }
-        key:=[3]int{state.entry,int(state.selection),state.discard}; visited:=seen[key]; repeated:=false
-        for prior in visited {
-        when MEMORY_BENCH { comparisons+=1 }
+        // Bucket by the ordered role vectors. Resolve collisions against
+        // the original queue entries, never by the fingerprint alone.
+        signature:=0
+        for list in frames {
+            signature=signature*31+len(list)
+            for id in list { signature=signature*31+id }
+        }
+        key:=[4]int{state.entry,int(state.selection),state.discard,signature}
+        first:=seen[key]; repeated:=false
+        for pos:=first;pos!=0;pos=queue[pos-1].prior {
+            when MEMORY_BENCH { comparisons+=1 }
+            prior:=&queue[pos-1].frames
             equal:=true
             for trace in Memory_Fate_Trace { if !slice.equal(prior[trace],frames[trace]) { equal=false; break } }
             if equal { repeated=true; break }
         }
         if repeated { continue }
-        append(&visited,frames); seen[key]=visited
+        queue[head].prior=first; seen[key]=head+1
         incoming:=callers[state.entry]
         for call in incoming {
             selected:=state.selection
             if abs(selected)>1 {
-                memo:map[Cleanup_Predicate]Cleanup_Predicate
-                selected=cleanup_bind_guard(&s.index.conditions,s.index.boolean_args,selected,call,&memo)
-                delete(memo)
+                bench_add(.trace_guards,1)
+                selected=memory_trace_guard(cache,s.index,selected,call)
             }
             if guard,ok:=s.index.target_selection[{call,state.entry}]; ok { selected=cleanup_and(&s.index.conditions,selected,guard) }
             if selected==GUARD_FALSE { continue }
             next:Memory_Trace_Frames
-            for trace in Memory_Fate_Trace { next[trace]=memory_frames_at_call(frames[trace],graphs[trace],call) }
-            if len(next[.Allocator])==0 || len(next[.Owner])==0 { continue }
+            next[.Allocator]=memory_frames_at_call(frames[.Allocator],graphs[.Allocator],call,cache)
+            if len(next[.Allocator])==0 { continue }
+            next[.Owner]=memory_frames_at_call(frames[.Owner],graphs[.Owner],call,cache)
+            if len(next[.Owner])==0 { continue }
+            for trace in Memory_Fate_Trace {
+                if trace==.Allocator || trace==.Owner { continue }
+                next[trace]=memory_frames_at_call(frames[trace],graphs[trace],call,cache)
+            }
             discard:=state.discard
             if !slice.contains(frames[.Discard],0) && slice.contains(next[.Discard],0) {
                 if call in s.index.discarded_results { discard=call }
@@ -314,7 +349,7 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
                     for value in extra { if s.index.discarded_results[value]==call { discard=call; break } }
                 }
             }
-            append(&queue,State{s.index.call_sites[call].entry,call,head,discard,next,selected})
+            append(&queue,State{s.index.call_sites[call].entry,call,head,discard,next,selected,0})
         }
     }
     return result[:]
@@ -322,7 +357,7 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
 
 // A call can return several values, or allocate temporary memory internally.
 // Name an assignment only when that particular result carries the allocation.
-memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:[]Memory_Outcome) {
+memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:[]Memory_Outcome,ai:int,pending:^[dynamic]Memory_Name_Request) {
     bench_begin:=bench_now(); defer bench_end(.named_results,bench_begin)
     idx:=s.index
     results:[dynamic]int
@@ -339,23 +374,22 @@ memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:
     // forward probe can answer those without slicing the entire project.
     seed:=[]int{cleanup_fact(alloc.value,1)}
     probe:=Cleanup_Search{index=idx,first_state=s.first_state}
+    bench_add(.name_ids,len(results))
+    timer:=bench_now()
+    before:=bench_flow_states()
     reached:=cleanup_flow(&probe,idx.forward,seed,work_limit=4096)
+    bench_end(.name_probe,timer)
+    bench_add(.name_probe_states,bench_flow_states()-before)
     if probe.limited {
         for id in results {
             if cleanup_reached(reached,id) { continue }
-            reached=cleanup_flow(s,idx.forward,seed,{relevant=memory_graph_slice(idx.backward,results[:],idx.next)})
-            break
+            // Results were built in per-allocation scratch. Only misses
+            // need an owned seed vector until the batch is solved.
+            append(pending,Memory_Name_Request{ai,slice.clone(results[:],pending.allocator)})
+            return
         }
     }
-    for &x in outcomes {
-        if x.call==0 || x.result=="_" { continue }
-        extra:=idx.additional_results[x.call]
-        for j in 0..=len(extra) {
-            id:=x.call if j==0 else extra[j-1]
-            name:=idx.call_result_names[id]
-            if name!="" && name!="_" && cleanup_reached(reached,id) { x.result=name; break }
-        }
-    }
+    memory_apply_names(idx,outcomes,reached)
 }
 
 memory_outcome_site :: proc(idx:^Cleanup_Index,allocation:int,outcome:Memory_Outcome) -> Cleanup_Site {

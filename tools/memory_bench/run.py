@@ -77,7 +77,7 @@ def run_one(mode, folder, warm, args):
         binary(mode), "--explore", source, "--profile-memory", "--profile-frames", "4",
         "--profile-output", profile]
     available = memory()[1]
-    cap = min(args.max_mib * MIB, int(available * .55))
+    cap = min(args.max_mib * MIB, available * args.available_percent // 100)
     row = dict(mode=mode, cache="warm" if warm else "cold", cap_bytes=cap)
     if available < (args.reserve_mib + 256)*MIB or shutil.disk_usage(folder).free < 2*1024*MIB:
         return dict(row, status="preflight_guard")
@@ -113,6 +113,10 @@ def run_one(mode, folder, warm, args):
 def validate_shape(shape, lines, engine):
     # Check that the intended work survived discovery and lowering. Treat
     # differences as a fixture review signal, never as a performance win.
+    if shape == "callers":
+        files = lines // 1000
+        return (engine["allocations"] == 2 * files and engine["outcomes"] >= 300 * files
+                and engine["releases"] >= 200 * files)
     if shape == "stores":
         destinations = lines // 1000 * 99
         return (engine["owners"] >= destinations and engine["releases"] >= destinations
@@ -142,7 +146,7 @@ def execute(args, out):
         print(json.dumps(data, sort_keys=True, separators=(",", ":")), file=out, flush=True)
     record(dict(schema=1, hardware=hardware(), flags=FLAGS, unix_time=int(time.time()),
                 head=output("git", "rev-parse", "HEAD"), src=fingerprint(ROOT/"src"),
-                timeout=args.timeout, repeats=args.repeat, reserve_mib=args.reserve_mib,
+                timeout=args.timeout, repeats=args.repeat, reserve_mib=args.reserve_mib, available_percent=args.available_percent,
                 binaries={m: hashlib.sha256(binary(m).read_bytes()).hexdigest() for m in args.mode}))
     blocked = {}
     failures = 0
@@ -209,9 +213,13 @@ def main():
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--max-mib", type=int, default=8192)
     parser.add_argument("--reserve-mib", type=int, default=1536)
+    parser.add_argument("--available-percent", type=int, default=55,
+                        help="cap each sample at 1–75 percent of initially available RAM, still enforcing the absolute cap and live reserve")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--output", type=Path, default=BUILD/f"samples-{time.time_ns()}.jsonl")
     args = parser.parse_args()
+    if not 1 <= args.available_percent <= 75:
+        parser.error("--available-percent must be between 1 and 75")
     if args.all:
         args.odviser, args.sizes, args.shapes = True, SIZES, SHAPES
     if min(args.repeat, args.timeout, args.max_mib, args.reserve_mib) <= 0 or not list(cases(args)):

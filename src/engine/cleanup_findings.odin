@@ -239,7 +239,7 @@ cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=
         // narrower copies of that same fact, including ones already queued.
         // Keep all frames when preparing a union for independent stores:
         // an open path for one store cannot subsume another store's path.
-        if head==4096 && len(f.first_state)>0 && f.open==nil && options.window==nil && (options.origins==nil || options.origins.prepare_stores==nil) {
+        if head==4096 && work_limit>4096 && len(f.first_state)>0 && f.open==nil && options.window==nil && (options.origins==nil || options.origins.prepare_stores==nil) {
             f.open=make([]u16,len(f.first_state))
             for state in f.work { if state[0]==0 { f.open[cleanup_fact_value(state[1])]|=1<<uint(state[1]%CLEANUP_LAYERS) } }
         }

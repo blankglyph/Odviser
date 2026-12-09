@@ -186,7 +186,7 @@ memory_value_seeds :: proc(seeds:^[dynamic]int,value:int,all_layers:=true) {
 // A matched call path is also a path in the plain graph. Exclude values
 // that cannot occur on any path to an observation (or from an allocation)
 // before running the more expensive matched search over field versions.
-memory_graph_slice :: proc(edges:Cleanup_Graph,seeds:[]int,highest:int) -> []bool {
+memory_graph_slice :: proc(edges:Cleanup_Graph,seeds:[]int,highest:int,measure_names:=false) -> []bool {
     reached:=make([]bool,highest+1)
     queue:[dynamic]int
     for seed in seeds {
@@ -199,6 +199,7 @@ memory_graph_slice :: proc(edges:Cleanup_Graph,seeds:[]int,highest:int) -> []boo
             if !reached[to] { reached[to]=true; append(&queue,to) }
         }
     }
+    if measure_names { bench_add(.name_slice_values,len(queue)) }
     return reached
 }
 
@@ -242,14 +243,14 @@ memory_stored_release_status :: proc(has_context,missing,released,possible:bool)
 // When the first trace state is already terminal, no caller transition or
 // guard binding is necessary. Keep all other cases on the full solver.
 memory_owner_fates :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,entry,group:int,
-                           graphs:Memory_Trace_Graphs,frames:Memory_Trace_Frames)->(result:bit_set[Memory_Fate]) {
+                           graphs:Memory_Trace_Graphs,frames:Memory_Trace_Frames,cache:^Memory_Trace_Cache=nil)->(result:bit_set[Memory_Fate]) {
     if len(frames[.Allocator])==0 || len(frames[.Owner])==0 { return }
     fate,terminal:=memory_terminal_fate(frames,.Context,true)
     if terminal && (slice.contains(frames[.Allocator],0) || slice.contains(frames[.Owner],0)) {
         bench_add(.owner_terminal,1)
         return {fate}
     }
-    for x in memory_trace_outcomes(s,callers,entry,group,.Context,true,graphs,frames,false) { result+={x.fate} }
+    for x in memory_trace_outcomes(s,callers,entry,group,.Context,true,graphs,frames,false,cache=cache) { result+={x.fate} }
     return
 }
 
@@ -374,6 +375,7 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             if !attempted { store_work=min(store_work+query.visited,CLEANUP_STORE_TRIGGER_WORK) }
             bench_lap(.store_queries,&query_clock)
             bench_add(.owner_stores,1); bench_add(.owner_group_checks,len(groups_by_store[si]))
+            transitions:=Memory_Trace_Cache{allocator=temp}
             missing_store:=false
             for gi in groups_by_store[si] {
                 g:=&groups[gi]
@@ -398,7 +400,7 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
                             graphs[.Release]=&exact_releases[ri]; frames[.Release]=path.exact
                         }
                         graphs[.Possible]=&releases[ri]; frames[.Possible]=path.possible
-                        fates:=memory_owner_fates(s,callers,a.site.entry,g.index,graphs,frames)
+                        fates:=memory_owner_fates(s,callers,a.site.entry,g.index,graphs,frames,&transitions)
                         if .Released in fates {
                             if released_by[ri]!=oi+1 { append(&owner.releases,ri); released_by[ri]=oi+1 }
                             if is_context { context_effects+={.Effective} }
@@ -411,7 +413,7 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
                     if missing_store || !is_context { continue }
                     graphs[.Release]=&g.released; frames[.Release]=memory_frames(&g.released,alloc)
                     graphs[.Possible]=&g.possible; frames[.Possible]=memory_frames(&g.possible,alloc)
-                    missing_store=.Stored in memory_owner_fates(s,callers,a.site.entry,g.index,graphs,frames)
+                    missing_store=.Stored in memory_owner_fates(s,callers,a.site.entry,g.index,graphs,frames,&transitions)
                 }
             }
             bench_end(.owner_matching,query_clock)
@@ -589,6 +591,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     }
     strict_relevant:=memory_graph_slice(idx.backward,release_values[:],idx.next)
     callers:=memory_callers(idx)
+    transitions:=Memory_Trace_Cache{allocator=context.allocator}
     // A formal with no indexed caller has a contract, but its default is
     // only used when a real caller omits that argument.
     allocator_procedures:=make(map[int]bool)
@@ -637,7 +640,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             if len(idx.target_selection)>0 && !g.origins.limited && len(domain)>0 && !slice.contains(domain,0) {
                 graphs:=#partial Memory_Trace_Graphs{.Allocator=&g.origins}
                 frames:=#partial Memory_Trace_Frames{.Allocator=domain,.Owner=MEMORY_OPEN_FRAME[:]}
-                if len(memory_trace_outcomes(&s,callers,alloc.site.entry,g.index,g.allocator.kind,false,graphs,frames,false,require_allocator=true))==0 {
+                if len(memory_trace_outcomes(&s,callers,alloc.site.entry,g.index,g.allocator.kind,false,graphs,frames,false,require_allocator=true,cache=&transitions))==0 {
                     g.excluded[i]=true; continue
                 }
             }
@@ -719,6 +722,16 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     }
     // Keep the nearest caller that distinguishes this allocator. Following
     // context.allocator all the way back to main would obscure that call.
+    // Candidate membership here is by allocator origin, not just the
+    // allocation list. Preserve original group order and later exclusions.
+    groups_by_arena:=make(map[int][dynamic]int)
+    for &g,gi in groups {
+        if g.index<0 { continue }
+        for arena in g.origins.frames {
+            _,list,_,_:=map_entry(&groups_by_arena,arena)
+            append(list,gi)
+        }
+    }
     memberships:=make([]int,len(idx.allocations))
     for g in groups { for ai in g.allocator.allocations { memberships[ai]+=1 } }
     for &g in groups {
@@ -815,6 +828,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     drops:=loop_drop_sites(idx)
     handoffs:=boundary_outcome_sites(idx)
     bench_lap(.store_escape_origins,&phase_clock)
+    pending_names:=make([dynamic]Memory_Name_Request)
     memory_progress_begin(progress,.Allocations,len(idx.allocations))
     for alloc,i in idx.allocations {
         memory:=&o.allocations[i]; memory.outcomes.allocator=out
@@ -825,21 +839,23 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             graphs:=#partial Memory_Trace_Graphs{.Release=&released,.Possible=&possible,.Store=&stored,.Escape=&escapes,.Discard=&discarded}
             frames:=#partial Memory_Trace_Frames{.Owner=MEMORY_OPEN_FRAME[:],.Release=memory_frames(&released,i),.Possible=memory_frames(&possible,i),
                                          .Store=memory_frames(&stored,i),.Escape=memory_frames(&escapes,i),.Discard=memory_frames(&discarded,i)}
-            for &g in groups {
-                if g.index<0 || g.excluded[i] { continue }
-                domain,found:=g.origins.frames[alloc.arena]; if !found { continue }
-                graphs[.Allocator]=&g.origins; frames[.Allocator]=domain[:]
+            relevant_groups:=groups_by_arena[alloc.arena]
+            bench_add(.trace_groups,len(relevant_groups))
+            for gi in relevant_groups {
+                g:=&groups[gi]
+                if g.excluded[i] { continue }
+                graphs[.Allocator]=&g.origins; frames[.Allocator]=memory_frames(&g.origins,alloc.arena)
                 graphs[.Release]=&g.released; frames[.Release]=memory_frames(&g.released,i)
                 graphs[.Possible]=&g.possible; frames[.Possible]=memory_frames(&g.possible,i)
                 graphs[.Other_Allocator]=&g.other_origins; frames[.Other_Allocator]=memory_frames(&g.other_origins,alloc.arena)
                 mixed_allocator:=memberships[i]>1
-                outcomes:=memory_trace_outcomes(&s,callers,alloc.site.entry,g.index,g.allocator.kind,g.mode!=.Bulk_Only,graphs,frames,mixed_allocator,out)
+                outcomes:=memory_trace_outcomes(&s,callers,alloc.site.entry,g.index,g.allocator.kind,g.mode!=.Bulk_Only,graphs,frames,mixed_allocator,out,cache=&transitions)
                 if len(outcomes)==0 { append(&memory.outcomes,Memory_Outcome{allocator=g.index,fate=.Unresolved}) }
                 append(&memory.outcomes,..outcomes)
             }
             if memory.allocators=={} {
                 frames[.Allocator]=[]int{0}
-                outcomes:=memory_trace_outcomes(&s,callers,alloc.site.entry,-1,.Context,true,graphs,frames,false,out)
+                outcomes:=memory_trace_outcomes(&s,callers,alloc.site.entry,-1,.Context,true,graphs,frames,false,out,cache=&transitions)
                 if len(outcomes)==0 { append(&memory.outcomes,Memory_Outcome{allocator= -1,fate=.Unresolved}) }
                 for &x in outcomes { if x.fate==.Unreleased { x.fate=.Unresolved } }
                 append(&memory.outcomes,..outcomes)
@@ -870,8 +886,15 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         }
         if memory.fate==.Mixed {
             context.allocator=mem.dynamic_arena_allocator(&work)
-            memory_name_results(&s,alloc,memory.outcomes[:])
+            memory_name_results(&s,alloc,memory.outcomes[:],i,&pending_names)
         }
+    }
+    memory_name_retries(&s,&o,pending_names[:],&work)
+    // Keep the original allocation and outcome order. Warning labels use
+    // the selected return slot, so emit them only after all names are known.
+    for alloc,i in idx.allocations {
+        if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
+        memory:=&o.allocations[i]
         reported_origin:=false
         for outcome,oi in memory.outcomes {
             if outcome.fate!=.Unreleased || outcome.allocator<0 || o.allocators[outcome.allocator].kind not_in (bit_set[Memory_Allocator_Kind]{.Context,.External}) { continue }

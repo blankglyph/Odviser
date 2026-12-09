@@ -414,7 +414,7 @@ This loop produces `o.allocations[i].outcomes` and `o.allocations[i].fate`, whic
 * `graphs[trace]`: the `Cleanup_Origins` for that question (`g.origins`, `g.other_origins`, `g.released`, `g.possible`, `stored`, `escapes`, `discarded`).
 * `frames[trace]`: the frames in which allocation `i` (or its arena, for `Allocator`) appears in that graph. `Owner` starts as the open frame `{0}`.
 
-Then it calls **`memory_trace_outcomes`** ([memory_fates.odin:205](../src/engine/memory_fates.odin#L205)). If an allocation is reached by no group at all, it runs once with `allocator=-1` and turns `Unreleased` into `Unresolved`.
+The allocation loop indexes groups by their allocator origin keys, preserving group order and exclusions. It calls **`memory_trace_outcomes`** ([memory_fates.odin](../src/engine/memory_fates.odin)) for each candidate. If an allocation is reached by no group at all, it runs once with `allocator=-1` and turns `Unreleased` into `Unresolved`.
 
 #### `memory_trace_outcomes`: walking up the call stack
 
@@ -437,7 +437,9 @@ for each state:
         enqueue {entry = caller's procedure, call, frames = next}
 ```
 
-`memory_frames_at_call` ([L174](../src/engine/memory_fates.odin#L174)) keeps only the parent frames entered through that specific call. If any frame is open (0), the result is the open frame. So at each level, all eight questions are answered **for the same concrete call stack**.
+Each trace indexes nonterminal states by entry, selected predicate, discarded call and a fingerprint of the role vectors. It checks every vector for equality on a hash collision. Queue offsets link colliding states and preserve the first witness. See the indexing and sharing rules.
+
+`memory_frames_at_call` ([transition indexes](../src/engine/memory_transitions.odin)) keeps only the parent frames entered through that specific call. If any frame is open (0), the result is the open frame. So at each level, all eight questions are answered **for the same concrete call stack**.
 
 `memory_terminal_fate` ([L191](../src/engine/memory_fates.odin#L191)) picks the fate by priority. "Terminal" means the deciding graph contains frame 0, so the answer holds for every remaining caller:
 
@@ -462,7 +464,7 @@ Each emitted outcome is a `Memory_Outcome{allocator, call, fate, result, path, l
 * **Boundary splits** (`boundary_split_outcomes`, [memory_boundaries.odin:266](../src/engine/memory_boundaries.odin#L266)): a single `Handed_Off` outcome passed to an external API is split per API alternative. An ownership transfer becomes `Transferred`.
 * **Sort** outcomes by allocator, fate, call, boundary.
 * **Summary fate**: `memory.fate` is the common fate of all outcomes, or `Mixed` if they differ, or `Unresolved` if there are none.
-* **Name results** (`memory_name_results`, [L281](../src/engine/memory_fates.odin#L281)): for `Mixed` allocations, find which named result variable at the receiving call carries the memory (a short 4096-step forward probe first, full search if needed), so the row reads `x` rather than the call text.
+* **Name results** for `Mixed` allocations using `memory_name_results`. A limited 4,096-step probe with missing results queues a [full retry](../src/engine/memory_name_slices.odin). Up to 64 requests share a plain backward traversal. Each uses its own slice and matched search to choose a receiving variable. Warnings follow naming in allocation order.
 * **`Unreleased` warnings**: for each `Unreleased` outcome under a `Context` or `External` allocator, append a `Memory_Warning{kind=.Unreleased}`. For a non-mixed allocation only the first one is reported, at the allocation site. For a `Mixed` allocation each is reported at its call site (`memory_outcome_site`). The warning is marked `possible` when another outcome at the same call has a different fate, or the site is inside an optional loop visit.
 
 ### 5.9 I. Owners ([L807–L847](../src/engine/memory_overview.odin#L807))

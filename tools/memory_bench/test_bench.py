@@ -51,6 +51,12 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(compare_cache(counts, dict(counts, cache_hit=True)), [])
         self.assertEqual(compare_cache(counts, dict(counts, warnings=1)), ["warnings"])
 
+    def test_caller_shape_needs_distinct_results(self):
+        counts = dict(allocations=2, outcomes=332, releases=221)
+        self.assertTrue(validate_shape("callers", 1000, counts))
+        for key in counts:
+            self.assertFalse(validate_shape("callers", 1000, dict(counts, **{key: counts[key] // 2})))
+
     def test_store_shape_needs_persistent_owners(self):
         counts = dict(stores=198, releases=99, owners=99, allocations=99)
         self.assertTrue(validate_shape("stores", 1000, counts))
