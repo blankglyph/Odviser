@@ -11,7 +11,8 @@ Cleanup_Library :: struct {
     opaque_params:map[int]bool,
     guarded:bool, fresh_guard,release_guard:Cleanup_Predicate, variables:map[int]int,
     alias_source,release_source:Source_Location,
-    allocation_expr:^ast.Node,
+    allocation_expr:^ast.Node `memory_cache:"transient"`,
+    allocation_text:string, // survives procedure replay without syntax pointers
     alias:int, alias_name:string, // one-based position of a returned argument
 }
 Cleanup_Library_Origin :: struct {
@@ -47,6 +48,7 @@ cleanup_library_contract :: proc(name:string) -> (fresh:bool,alias:int) {
 // element writes through a pointer leave the identity of that pointer intact.
 // Unsupported statements/expressions supply no evidence of fresh storage.
 cleanup_library_model :: proc(b:^Cleanup_Builder,entry:int,api:string) -> Cleanup_Library {
+    when MEMORY_GROUPS { memory_group_read(b,entry) }
     if model,ok:=b.library_models[entry]; ok { return model }
     // A recursive return needs evidence outside the recursive call.
     b.library_models[entry]={position= -1}
@@ -55,6 +57,7 @@ cleanup_library_model :: proc(b:^Cleanup_Builder,entry:int,api:string) -> Cleanu
         if i>=info.position { break }
         if strings.has_prefix(param.type_name,"..") { info.named_allocator=true; break }
     }
+    if info.allocation_expr!=nil { info.allocation_text=source_slice(b.catalog.entries[entry].file,info.allocation_expr) }
     b.library_models[entry]=info
     return info
 }

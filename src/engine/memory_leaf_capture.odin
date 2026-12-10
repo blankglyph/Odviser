@@ -18,11 +18,11 @@ memory_leaf_mark :: proc(idx:^Cleanup_Index,b:^Cleanup_Builder)->Memory_Leaf_Mar
 
 leaf_local_value :: proc(c:^Memory_Leaf_Capture,v:int)->int {
     if v==0 { return 0 }
-    if v==c.param { return LEAF_PARAM }
+    if v<=c.start { for id,i in c.params { if v==id { return LEAF_PARAM-i } } }
     if v==c.result { return LEAF_RESULT }
     if v==c.ambient { return LEAF_AMBIENT }
     if v==c.temp { return LEAF_TEMP }
-    if v<=c.start || v-c.start>=LEAF_TEMP { c.failed=true; return 0 }
+    if v<=c.start || v-c.start>LEAF_PARAM-len(c.params) { c.failed=true; return 0 }
     return v-c.start
 }
 
@@ -70,7 +70,7 @@ memory_leaf_capture :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Ca
        len(events)!=1 || events[0].kind!=.Exit || events[0].previous!=0 || events[0].id!=0 ||
        events[0].guards!=([2]Cleanup_Predicate{GUARD_TRUE,GUARD_TRUE}) || len(events[0].returning)!=0 { return {},false }
     leaf:=Memory_Leaf{identity=id,values=idx.next-c.start,exit_order=events[0].order}
-    if leaf.values>=LEAF_TEMP || now.allocations-m.allocations!=now.contexts-m.contexts ||
+    if leaf.values>LEAF_PARAM-len(c.params) || now.allocations-m.allocations!=now.contexts-m.contexts ||
        now.allocated-m.allocated!=now.allocations-m.allocations { return {},false }
     context.allocator=b.scratch
     leaf.links=c.links[:]

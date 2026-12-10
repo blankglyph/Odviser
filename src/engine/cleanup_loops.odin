@@ -318,7 +318,8 @@ cleanup_loop :: proc(r:^Cleanup_Reader,stmt,init:^ast.Stmt,test:^ast.Expr,post,b
         if summary {
             info.summarized=true
             written:=loop_written_slots(&path,body,post)
-            for slot,&b in path.values {
+            for slot in cleanup_ordered_slots(path.values,r.b.scratch) {
+                b:=&path.values[slot]
                 previous:=initial.values[slot].value
                 if written[slot] || previous.integer!=b.value.integer || previous.integer_choice!=b.value.integer_choice {
                     b.value.integer={}; b.value.integer_choice={}
@@ -343,7 +344,8 @@ cleanup_loop :: proc(r:^Cleanup_Reader,stmt,init:^ast.Stmt,test:^ast.Expr,post,b
         if path.terminated { break }
         if summary {
             idx.iterations[visit].back_guard=path.guard
-            for slot,phi in header {
+            for slot in cleanup_ordered_slots(header,r.b.scratch) {
+                phi:=header[slot]
                 back:=path.values[slot].value.id; idx.loop_headers[phi]={idx.loop_headers[phi][0],back}; cleanup_link(idx,back,phi)
             }
             // A conditionless loop only exits through an actual break. For a

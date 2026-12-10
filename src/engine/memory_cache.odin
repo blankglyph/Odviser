@@ -9,7 +9,7 @@ import "core:sync"
 // A static overview and its query index form one snapshot. Their integer IDs
 // refer to each other and to catalog entries in this exact order. Bump the
 // revision for changes to analyzer semantics or the on-disk representation.
-MEMORY_CACHE_REVISION :: 23 // Relocatable procedure contributions.
+MEMORY_CACHE_REVISION :: 27 when MEMORY_GROUPS else 25 // Relocatable procedure contributions.
 MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
 
@@ -65,6 +65,7 @@ Memory_Wire_Type :: struct {
 Memory_Wire_Object :: struct { data:rawptr, plan:^Memory_Wire_Type }
 Memory_Wire :: struct {
     reading,failed:bool, stop:^bool, budget:int,
+    local_group:bool, // bounded in-memory procedure payload, no partition I/O
     reader:Cache_Reader, writer:Cache_Writer,
     storage:Memory_Part_Storage, window:[]u8, unread:int,
     strings:[dynamic]string, object_ids:map[rawptr]int, objects:[dynamic]Memory_Wire_Object,
@@ -76,7 +77,7 @@ memory_wire_plan :: proc(w:^Memory_Wire,info:^runtime.Type_Info) -> ^Memory_Wire
     // Packed accesses contain only eight consecutive u16 values. Transfer
     // the slice with exactly the same bytes as the element-wise codec.
     if info.id==Memory_Leaf_Access { plan.kind=.Scalar; return plan }
-    if info.id==Cleanup_Graph { plan.kind=.Graph; return plan }
+    if info.id==Cleanup_Graph { plan.kind=.Record if w.local_group else .Graph; return plan }
     #partial switch t in runtime.type_info_base(info).variant {
     case ^runtime.Type_Info_Integer when RTTI_POINTER_VARIANTS else runtime.Type_Info_Integer,
          ^runtime.Type_Info_Enum when RTTI_POINTER_VARIANTS else runtime.Type_Info_Enum:
@@ -141,6 +142,12 @@ MEMORY_WIRE_WINDOW :: mem.Megabyte
 memory_wire_flush :: proc(w:^Memory_Wire) {
     bytes:=w.writer.body[:]
     if memory_wire_stopped(w) || len(bytes)==0 { return }
+    if w.local_group {
+        if cap(w.writer.body)>=MEMORY_GROUP_BYTES { w.failed=true; return }
+        reserve(&w.writer.body,min(MEMORY_GROUP_BYTES,2*cap(w.writer.body)))
+        if cap(w.writer.body)-len(bytes)<10 { w.failed=true }
+        return
+    }
     if !memory_store_part(w,bytes) { w.failed=true; return }
     clear(&w.writer.body)
 }

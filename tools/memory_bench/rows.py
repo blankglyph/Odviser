@@ -17,7 +17,7 @@ CASES = {"scale": 100000, "early": 100000, "connected": 2000,
          "recursive": 2000, "aliases": 2000, "ui": 0, "engine": 0}
 
 
-def build(folder, revision, check=False):
+def build(folder, revision, check=False, groups=None, resident=True, probe=False):
     if revision and revision != "clean":
         path = folder/"previous.zip"
         subprocess.run(["git","archive","--format=zip","-o",path,revision,"src"],check=True,cwd=ROOT)
@@ -28,7 +28,7 @@ def build(folder, revision, check=False):
     driver = folder/"tools/rows"
     driver.mkdir(parents=True)
     code = (HERE/"rows.odin.in").read_text(encoding="utf8")
-    if not revision:
+    if not revision and resident:
         for key, replacement in {
             "IMAGES":"previous,current:^e.Memory_Row_Image",
             "INPUT":",previous_rows=previous,rows=current",
@@ -39,6 +39,18 @@ def build(folder, revision, check=False):
             code = code.replace(f"/* {key} */",replacement)
     else:
         code = code.replace("work:string, /* IMAGES */", "work:string")
+    if probe:
+        # This path exists only in the private benchmark tree. An incomplete
+        # index is never presented as an overview or stored in an app cache.
+        source = folder/"src/engine/cleanup_review.odin"
+        text = source.read_text(encoding="utf8")
+        mark = "    bench_lap(.procedures,&phase_clock)"
+        assert text.count(mark)==1
+        source.write_text(text.replace(mark,mark+"\n    if probe_bodies { return idx }")+
+                          "\nprobe_bodies:bool\n",encoding="utf8")
+        code = code.replace('    root,work:=', '    e.probe_bodies=len(os.args)>2\n    root,work:=')
+        code = code.replace('    overview=e.memory_overview(&idx,&c)',
+                            '    if !e.probe_bodies { overview=e.memory_overview(&idx,&c) }')
     if revision == "clean":
         # Each generation uses a fresh catalog and a normal index without
         # incremental cache inputs or resident rows. Keep validation and saving.
@@ -49,6 +61,8 @@ def build(folder, revision, check=False):
     (driver/"main.odin").write_text(code,encoding="utf8")
     exe = folder/("rows.exe" if WINDOWS else "rows")
     cmd = ["odin","check" if check else "build","tools/rows",*FLAGS]
+    if groups:
+        cmd.append(f"-define:ODVISER_{groups}_GROUPS=true")
     subprocess.run([x for x in cmd if not x.startswith('-o:')] if check else [*cmd,"-out:"+str(exe)],cwd=folder,check=True)
     return exe
 
@@ -76,14 +90,14 @@ def populate(folder, shape):
     return target,original
 
 
-def run(exe, folder, target, original):
+def run(exe, folder, target, original, prelink=False):
     target.write_bytes(original)
     work = folder/"work"
     work.mkdir()
     cap = min(6144*MIB, int(memory()[1]*0.72))
     if cap<512*MIB or shutil.disk_usage(folder).free<2*1024*MIB:
         raise RuntimeError("insufficient headroom")
-    observation = measure([exe,target.name],folder,240,cap,1700*MIB)
+    observation = measure([exe,target.name]+(["prelink"] if prelink else []),folder,240,cap,1700*MIB)
     lines = (folder/"output.log").read_text(errors="replace").splitlines()
     if observation["status"]!="ok":
         raise RuntimeError(f"{observation}: {str(lines[-2:])[-350:]}")
@@ -102,12 +116,21 @@ def main():
     p.add_argument("--reference",default="e5676a2",help="Git revision or clean for current code without any replay")
     p.add_argument("--repeat",type=int,default=3)
     p.add_argument("--cases",nargs="+",choices=CASES,default=list(CASES)[:-1])
+    p.add_argument("--probe",action="store_true",help="Include separately labelled pre-link pairs before the full engine run")
+    p.add_argument("--plain",action="store_true",help="Compare group modes with resident row images disabled, as in ordinary release builds")
+    p.add_argument("--groups",choices=["VERIFY","MEMORY"],help="Compare the same working tree with group replay disabled and verification or replay enabled")
     p.add_argument("--output",type=Path,required=True)
     args = p.parse_args()
+    if args.probe and not args.plain:
+        p.error("--probe requires --plain")
+    if args.plain and not args.groups:
+        p.error("--plain requires --groups")
     if args.repeat<1:
         p.error("positive repeat required")
     BUILD.mkdir(exist_ok=True,parents=True)
-    ref = "clean" if args.reference == "clean" else output("git","rev-parse","--verify","--end-of-options",args.reference+"^{commit}")
+    ref = None
+    if not args.groups:
+        ref = "clean" if args.reference == "clean" else output("git","rev-parse","--verify","--end-of-options",args.reference+"^{commit}")
     differences = []
     with (BUILD/"runner.lock").open("w+b") as lock, tempfile.TemporaryDirectory(prefix="odviser-rows-") as tmp:
         lock_file(lock)
@@ -116,11 +139,14 @@ def main():
         for label,revision in [("previous",ref),("candidate",None)]:
             sub = root/label
             sub.mkdir()
-            binaries[label]=build(sub,revision)
+            binaries[label]=build(sub,revision,groups=args.groups if label=="candidate" else None,resident=not args.plain,probe=args.probe)
         with args.output.open("x") as log:
-            print(json.dumps(dict(reference=ref,flags=FLAGS,hardware=hardware(),candidate=fingerprint(ROOT/"src"),
+            print(json.dumps(dict(reference=ref,groups=args.groups,resident=not args.plain,flags=FLAGS,hardware=hardware(),candidate=fingerprint(ROOT/"src"),
                                   binaries={k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in binaries.items()})),file=log)
-            for shape in args.cases:
+            plans = [(s,False) for s in args.cases]
+            if args.probe:
+                plans = [(s,True) for s in args.cases]+plans
+            for shape,prelink in plans:
                 for rep in range(args.repeat):
                     with tempfile.TemporaryDirectory(dir=root) as folder:
                         folder=Path(folder)
@@ -128,12 +154,12 @@ def main():
                         dataset=fingerprint(folder/"source")
                         pair=[]
                         for label in list(binaries)[::1 if rep%2==0 else -1]:
-                            row=run(binaries[label],folder,target,original)
+                            row=run(binaries[label],folder,target,original,prelink=prelink)
                             (folder/"work").rename(folder/label)
-                            row.update(shape=shape,repeat=rep,variant=label,dataset=dataset,after=fingerprint(folder/"source"))
+                            row.update(shape=shape,prelink=prelink,repeat=rep,variant=label,dataset=dataset,after=fingerprint(folder/"source"))
                             print(json.dumps(row,separators=(",",":")),file=log,flush=True)
                             pair.append(row)
-                            print(shape,rep,label,round(row["published_ns"][1]/1e6),flush=True)
+                            print("prelink" if prelink else "full",shape,rep,label,round(row["published_ns"][1]/1e6),flush=True)
                         assert pair[0]["after"]==pair[1]["after"]
                         for key in ("initial","edited"):
                             drift=compare_cache(pair[0][key],pair[1][key])

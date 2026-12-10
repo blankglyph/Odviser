@@ -16,6 +16,7 @@ Memory_Dependencies :: struct {
     bodies:[dynamic]Memory_Body_Summary,
     leaf_revision:int,
     leaves:[dynamic]Memory_Leaf,
+    group:Memory_Procedure_Group `memory_cache:"transient"`,
 }
 Memory_Solved_Walk :: struct {
     query, dependencies:u64,
@@ -30,6 +31,9 @@ Memory_Increment :: struct {
     traces,trace_hits,body_hits:int,
     old_leaves:[]Memory_Leaf,
     recording:^Memory_Leaf_Capture,
+    prior_group:Memory_Procedure_Group,
+    group_capture:^Memory_Group_Capture,
+    group_hits,group_checked,group_leaves:int,
     walked,replayed,verified,leaf_bytes,replayed_links:int,
     bodies:map[u64]^Memory_Body_Summary,
     by_entry:map[int]int,
@@ -45,6 +49,7 @@ memory_finish_increment :: proc(inc:^Memory_Increment) {
 
 memory_wire_dependencies :: proc(w:^Memory_Wire,data:^Memory_Dependencies) {
     memory_wire_value(w,data,memory_wire_plan(w,type_info_of(Memory_Dependencies)),0)
+    when MEMORY_GROUPS { memory_wire_value(w,&data.group,memory_wire_plan(w,type_info_of(Memory_Procedure_Group)),0) }
 }
 
 // Preserve every byte through the final source line containing code.
@@ -116,7 +121,7 @@ memory_prepare_increment :: proc(inc:^Memory_Increment,c:^Catalog,tests:bool,pat
         memory_wire_dependencies(&w,&prior)
         if memory_wire_stopped(&w) || memory_wire_remaining(&w)!=0 || prior.exact!=old ||
            prior.configuration!=inc.current.configuration { return false }
-        if prior.leaf_revision==MEMORY_LEAF_REVISION { inc.old_leaves=prior.leaves[:] }
+        if prior.leaf_revision==MEMORY_LEAF_REVISION { inc.old_leaves=prior.leaves[:]; inc.prior_group=prior.group }
         for &body in prior.bodies { inc.bodies[body.identity]=&body }
         for &row in prior.walks { inc.prior[row.query]=&row }
         for &answer in prior.procedures { inc.answers[answer.input]=&answer }

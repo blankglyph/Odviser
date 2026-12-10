@@ -296,42 +296,27 @@ Cleanup_Context :: struct { ambient,temp:int }
 Cleanup_Proc :: struct { params,results,outs:[dynamic]int, defaults:[dynamic]string, using context_values:Cleanup_Context, thread_temp,result:int, has_cleanup:bool }
 Cleanup_Descriptor_Call :: struct { before,after:int, outputs:[dynamic]int }
 Cleanup_Descriptor_Growth :: struct { before:int, allocation:Cleanup_Allocation }
-Cleanup_Builder :: struct {
+// All shared body effects needed after a procedure boundary. Generation-local
+// syntax, lookup caches and per-reader scratch stay on Cleanup_Builder.
+Memory_Body_Effects :: struct {
     allocated_values:map[int]bool,
     channel_sites:map[Source_Location]Handoff_Operation,
     container_states:map[int]Container_State,
     container_inputs:map[int]Memory_Stored_Input,
     literal_writes:map[int][dynamic]int,
     container_queries:[dynamic]Container_Query,
-    map_presence:map[Container_Presence]Cleanup_Predicate,
-    key_literals:map[string]int, key_tests:map[[2]Container_Key]Cleanup_Predicate,
+    key_literals:map[string]int,
     local_scopes:map[int]Memory_Stack_Address, address_scopes:map[int]bool, next_scope:int,
     ownership:Ownership_Builder,
-    index:^Cleanup_Index, catalog:^Catalog,
-    procs:map[int]Cleanup_Proc, targets:map[string]int, calls:map[Source_Location]int,
-    declarations:map[string]int, // unique active declaration + 1, or -1 if ambiguous
-    forwarded_callees:map[string]Cleanup_Callee, // constant procedure aliases and singleton groups
     selected_groups:map[Source_Location]string, // original group at calls with a uniquely selected member
     return_offsets:map[int]Cleanup_Displacement, // return evidence -> displacement
     literal_counts:map[[2]int]int, // {direct call, formal position} -> nonnegative integer
     call_offsets:map[[2]int]Cleanup_Displacement, // {call, formal} for shifted operands
     call_operands:map[[3]int]int, // {call, formal value, actual value} -> source argument position
-    library_calls:map[Source_Location]int, library_models:map[int]Cleanup_Library,
+    library_models:map[int]Cleanup_Library,
     boolean_args:map[[2]int]Cleanup_Predicate, // (call, formal) -> predicate in the caller
-    imports:map[^ast.File]map[string]string,
-    packages:map[^ast.File]map[string]string, field_types:map[string]string, types:map[string]bool,
-    field_text:map[string]string, // declared type text of every project record field
-    field_identities:map[string]string,
     type_identities:map[int]string,
-    parameter_identities:map[^Catalog_Entry][]string,
-    foreign_apis:map[^Catalog_Entry]string,
-    record_aliases:map[string]string,
-    runtime_allocator_key,string_builder_key:string,
-    record_fields:map[string][dynamic]Cleanup_Record_Member,
     member_slots:map[[2]string]int,
-    record_declarations:map[string]^Catalog_Entry,
-    collection_types:map[string]^Catalog_Entry,
-    integer_constants:map[string]Loop_Integer,
     return_projections:[dynamic]Cleanup_Return_Projection,
     copied_results:map[int]int, // caller-local record copy -> call result node
     field_bindings:map[[2]int]int,
@@ -351,30 +336,54 @@ Cleanup_Builder :: struct {
     descriptor_unchanged:map[int]int,
     zero_arrays,post_call_arrays:map[int]bool,
     descriptor_growth:[dynamic]Cleanup_Descriptor_Growth,
-    owns:map[string]bool,         // record types with a field that can hold memory
     default_procs:map[int]int, // formal -> procedure value supplied only when its argument is omitted
     opaque_arguments:[dynamic]Cleanup_Callback_Argument,
-    inactive_procs:map[string]int,
     external_values:map[int]int, // procedure object -> dependency or foreign declaration
     proc_values:map[int]int,      // catalog entry -> its procedure value object
     indirect_at:map[Source_Location]int, // call expression -> index in idx.indirect
+    callback_inputs:map[int]int, // escaped callable value -> leading callback parameters supplied by contract
+    open_callable_writes:[dynamic][3]int, // open invocation, unknown procedure, field or result
+    callable_formals:map[int]bool,
+    thread_contexts:[dynamic]Cleanup_Thread_Context,
+    default_temp_procs:map[int]bool,
+    optional_contexts:map[int]bool, // parameter or local slot declared Maybe(runtime.Context)
+}
+Cleanup_Builder :: struct {
+    using effects:Memory_Body_Effects,
+    replay_positions:map[[2]int]int, // signature-based positions of named indirect arguments
+    map_presence:map[Container_Presence]Cleanup_Predicate,
+    key_tests:map[[2]Container_Key]Cleanup_Predicate,
+    index:^Cleanup_Index, catalog:^Catalog,
+    calls:map[Source_Location]int,
+    procs:map[int]Cleanup_Proc, targets:map[string]int,
+    declarations:map[string]int, // unique active declaration + 1, or -1 if ambiguous
+    forwarded_callees:map[string]Cleanup_Callee, // constant procedure aliases and singleton groups
+    library_calls:map[Source_Location]int,
+    imports:map[^ast.File]map[string]string,
+    packages:map[^ast.File]map[string]string, field_types:map[string]string, types:map[string]bool,
+    field_text:map[string]string, // declared type text of every project record field
+    field_identities:map[string]string,
+    parameter_identities:map[^Catalog_Entry][]string,
+    foreign_apis:map[^Catalog_Entry]string,
+    record_aliases:map[string]string,
+    runtime_allocator_key,string_builder_key:string,
+    record_fields:map[string][dynamic]Cleanup_Record_Member,
+    record_declarations:map[string]^Catalog_Entry,
+    collection_types:map[string]^Catalog_Entry,
+    integer_constants:map[string]Loop_Integer,
+    owns:map[string]bool,         // record types with a field that can hold memory
+    inactive_procs:map[string]int,
     // Slots are unique across branches. Keep one map header per procedure so
     // writes by child readers share the current length and backing storage.
     slot_types:map[int]string,
     local_groups:map[int]Cleanup_Local_Group,
-    callback_inputs:map[int]int, // escaped callable value -> leading callback parameters supplied by contract
     external_procs:map[string]int,
     callable_fields:map[string][dynamic]string,
     signature_scopes:map[^ast.Proc_Type]^Catalog_Entry,
-    open_callable_writes:[dynamic][3]int, // open invocation, unknown procedure, field or result
-    callable_formals:map[int]bool,
     signatures:map[string]^ast.Proc_Type, // named procedure types and callable fields
     globals:map[string]int,
     constants:map[string]bool,
     global_records:map[int]Cleanup_Value,
-    thread_contexts:[dynamic]Cleanup_Thread_Context,
-    default_temp_procs:map[int]bool,
-    optional_contexts:map[int]bool, // parameter or local slot declared Maybe(runtime.Context)
     absent_context:int, // empty optional value, with no allocator fields of its own
     scratch,work:mem.Allocator, // per-body scratch and builder-lifetime metadata
 }
@@ -415,6 +424,11 @@ cleanup_link :: proc(idx:^Cleanup_Index,from,to:int,call:=0,path:=0,kind:=Cleanu
     if from==0 || to==0 || from==to { return }
     if inc:=idx.increment; inc!=nil && inc.recording!=nil {
         memory_leaf_link(inc.recording,from,to,call,path,kind,evidence)
+    }
+    when MEMORY_GROUPS {
+        if inc:=idx.increment; inc!=nil && inc.group_capture!=nil {
+            memory_group_link(inc.group_capture,from,{to,call,path,kind,evidence})
+        }
     }
     if rows:=idx.row_build; rows!=nil {
         append(&rows.out.sources,from)
@@ -1889,9 +1903,9 @@ cleanup_call :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,hint:string,additional:[
             allocator_event(r,.Allocate,site,arena,"context.temp_allocator" if temp_alloc || arena==r.temp && arena!=r.ambient else "context.allocator")
         }
         if library.guarded && library.alias!=0 { site.guard=cleanup_and(&idx.conditions,r.guard,fresh_guard) }
-        if library.allocation_expr!=nil {
+        if library.allocation_expr!=nil || library.allocation_text!="" {
             decl:=&r.b.catalog.entries[library_entry]
-            idx.dependency_allocations[site.source]={entry=library_entry,source=library.source,text=source_slice(decl.file,library.allocation_expr),label=decl.name,guard=site.guard}
+            idx.dependency_allocations[site.source]={entry=library_entry,source=library.source,text=library.allocation_text,label=decl.name,guard=site.guard}
         }
         id:=cleanup_id(idx); value:=Cleanup_Value{id=id}
         owns:=library_alloc && library.owns
@@ -2582,6 +2596,16 @@ cleanup_assign :: proc(r:^Cleanup_Reader,n:^ast.Stmt,lhs,rhs:[]^ast.Expr,declare
         if v.dynamic_array && v.empty { r.b.zero_arrays[v.id]=true }
     }
 }
+// Slot traversal allocates dense IDs and predicate variables. Map iteration
+// order would change later evidence IDs even with identical source.
+cleanup_ordered_slots :: proc(values:map[int]$T,allocator:mem.Allocator)->[]int {
+    ids:=make([]int,len(values),allocator)
+    i:=0
+    for id in values { ids[i]=id; i+=1 }
+    slice.sort(ids)
+    return ids
+}
+
 cleanup_join :: proc(r,a,b:^Cleanup_Reader) {
     r.cursor=a.cursor; r.epoch=a.epoch
     if a.cursor!=b.cursor {
@@ -2596,7 +2620,8 @@ cleanup_join :: proc(r,a,b:^Cleanup_Reader) {
     if b.terminated { cleanup_child_done(r,a); return }
     r.guard=loop_widen_guard(r,cleanup_or(&r.b.index.conditions,a.guard,b.guard))
     for side in ([2]^Cleanup_Reader{a,b}) {
-        for k,binding in side.values {
+        for k in cleanup_ordered_slots(side.values,r.b.scratch) {
+            binding:=side.values[k]
             if _,visited:=a.values[k]; side==b && visited { continue }
             if !cleanup_visible(r,k,binding) { continue }
             va,oca:=a.values[k]; vb,ocb:=b.values[k]
@@ -3295,12 +3320,16 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         if v.members!="" || v.element_type!="" || v.channel_element!="" { b.global_records[slot]=v }
     }
     bench_lap(.declarations,&phase_clock)
+    group:Memory_Group_Capture
+    when MEMORY_GROUPS { memory_group_begin(&b,&group) }
+    defer { when MEMORY_GROUPS { if idx.increment!=nil { idx.increment.group_capture=nil } } }
     memory_progress_begin(progress,.Procedures,len(b.procs))
     bench_add(.procedures,len(b.procs))
     for &e,i in c.entries {
         info,ok:=b.procs[i]; if !ok { continue }
         if cleanup_stopping(&idx) { return idx }
         defer memory_progress_advance(progress)
+        when MEMORY_GROUPS { if memory_group_step(&b,&group,i) { continue } }
         memory_rows_owner(&idx,.Body,&e)
         if e.nested_literal && b.proc_values[i]==0 { continue }
         if e.nested_literal { cleanup_default_callables(&b,&e,i,info.params[:]) }
@@ -3377,7 +3406,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         if inc:=idx.increment; inc!=nil {
             prior_links:=0
             for leaf in inc.old_leaves { prior_links+=len(leaf.links) }
-            bench_add(.body_invalidated,len(inc.old_leaves)-inc.replayed-inc.verified)
+            bench_add(.body_invalidated,len(inc.old_leaves)-inc.replayed-inc.verified-inc.group_leaves)
             bench_add(.body_invalidated_links,prior_links-inc.replayed_links)
         }
     }
@@ -3880,7 +3909,7 @@ cleanup_resolve_call :: proc(b:^Cleanup_Builder,ci,entry:int,has:^Cleanup_State_
     for arg,i in record.args {
         backing,ok:=b.descriptor_args[{call,arg}]; if !ok { continue }
         pos:=i
-        if record.mode==.Call { pos=cleanup_argument_position(b.catalog.entries[entry].params[:],record.signature,i,record.arg_names[i]) }
+        if record.mode==.Call { pos=memory_indirect_position(b,record,entry,i) }
         if pos>=0 && pos<len(info.params) {
             input:=cleanup_descriptor_input(b,info.params[pos])
             b.call_operands[{call,input,backing}]=i
@@ -3896,7 +3925,7 @@ cleanup_resolve_call :: proc(b:^Cleanup_Builder,ci,entry:int,has:^Cleanup_State_
     case .Call:
         given:=make([]bool,len(info.params),b.scratch)
         for arg,i in record.args {
-            pos:=cleanup_argument_position(b.catalog.entries[entry].params[:],record.signature,i,record.arg_names[i])
+            pos:=memory_indirect_position(b,record,entry,i)
             if pos<0 || pos>=len(info.params) { continue }
             given[pos]=true
             formal:=b.catalog.entries[entry].params[pos].type_name

@@ -18,6 +18,12 @@ leaf_graph_equal :: proc(t:^testing.T,a,b:e.Cleanup_Graph,n:int) {
 
 @test
 memory_leaf_relocation :: proc(t:^testing.T) {
+    leaf_relocation_case(t,"")
+    leaf_relocation_case(t,"combine :: proc(a,b,c: int) -> int { p:=new(int); defer free(p); p^=a+b; return p^*c }\n")
+    leaf_relocation_case(t,"pick :: proc(unused: int, value: ^int, last: int) -> ^int { return value }\n")
+}
+
+leaf_relocation_case :: proc(t:^testing.T,multi:string) {
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
@@ -41,6 +47,9 @@ memory_leaf_relocation :: proc(t:^testing.T) {
         {header+give+drop+leaf+pass,header+complex+late},
         {header+give+drop+leaf+pass,header+complex+"free :: proc(p: ^int) {}\n"},
     }) {
+        files:=files
+        // The same three formals move across declaration and file boundaries.
+        files[i%2]=e.cat(files[i%2],multi)
         for file,j in ([]string{"a.odin","z.odin"}) {
             testing.expect(t,os.write_entire_file(e.join_path(root,file),transmute([]u8)files[j])==nil)
         }
@@ -69,6 +78,10 @@ memory_leaf_relocation :: proc(t:^testing.T) {
         previous=owned
         when e.MEMORY_LEAVES || e.VERIFY_LEAVES {
             hits,records:=[5]int{0,5,4,3,0},[5]int{5,6,4,5,0}
+            if multi!="" && i<4 {
+                records[i]+=1
+                if i>0 { hits[i]+=1 }
+            }
             expected:=hits[i]
             testing.expect_value(t,inc.replayed+inc.verified,expected)
             testing.expect_value(t,inc.walked+inc.replayed,len(inc.current.bodies))

@@ -36,6 +36,8 @@ def stage(root, folder):
         patch(views, 'emit("execution","hit",hit,', 'emit("execution","hit",hit,"bodies",len(inc.current.bodies),"body_hits",inc.body_hits,"traces",inc.traces,"trace_hits",inc.trace_hits,"reused",inc.hits,"candidates",inc.candidates,"saved_states",inc.saved,"trivia",inc.trivia,')
         if (engine/"memory_leaf.odin").exists():
             patch(views, '"bodies",len(inc.current.bodies)', '"walked",inc.walked,"replayed",inc.replayed,"verified",inc.verified,"captured",len(inc.current.leaves),"bodies",len(inc.current.bodies)')
+        if (engine/"memory_group.odin").exists():
+            patch(views, '"verified",inc.verified', '"verified",inc.verified,"group_hits",inc.group_hits,"group_checked",inc.group_checked')
         if (engine/"memory_rows.odin").exists():
             patch(views, "main :: proc() {", (HERE/"rolling.odin.in").read_text(encoding="utf8"))
             patch(views, "    a:=new(Editor)", """    if workers>0 { e.eq_workers=workers; e.eq_seed=seed }
@@ -83,6 +85,10 @@ def build(root, folder):
     stage(root, folder)
     exe = folder / ("capture.exe" if os.name == "nt" else "capture")
     flags = []
+    if (folder/"src/engine/memory_group.odin").exists():
+        for option in ("ODVISER_VERIFY_GROUPS", "ODVISER_MEMORY_GROUPS"):
+            if os.environ.get(option) == "1":
+                flags.append(f"-define:{option}=true")
     if (folder/"src/engine/memory_leaf.odin").exists():
         if os.environ.get("ODVISER_VERIFY_LEAVES") == "1":
             flags.append("-define:ODVISER_VERIFY_LEAVES=true")

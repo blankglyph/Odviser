@@ -9,7 +9,7 @@ import "core:reflect"
 // Unsupported procedures still enter cleanup_statement in catalog order.
 MEMORY_LEAVES :: #config(ODVISER_MEMORY_LEAVES,true)
 VERIFY_LEAVES :: #config(ODVISER_VERIFY_LEAVES,false)
-MEMORY_LEAF_REVISION :: 2
+MEMORY_LEAF_REVISION :: 3
 LEAF_SPACE :: 32*mem.Megabyte
 
 Memory_Leaf :: struct {
@@ -33,12 +33,14 @@ Memory_Leaf :: struct {
 // The admission check rejects overflow before conversion. No graph ID is
 // narrowed. A parameter has its own tag and local values are one-based.
 Memory_Leaf_Access :: distinct [8]u16
-LEAF_PARAM :: 65535
+// Formal i occupies LEAF_PARAM-i. Decline capture if that would overlap local IDs.
+LEAF_PARAM :: 65532
 LEAF_RESULT :: 65534
 LEAF_AMBIENT :: 65533
-LEAF_TEMP :: 65532
+LEAF_TEMP :: 65535
 Memory_Leaf_Capture :: struct {
-    start,proof,param,result,ambient,temp,entry,scope,borrow:int,
+    start,proof,result,ambient,temp,entry,scope,borrow:int,
+    params:[]int,
     source:Source_Location,
     links:[dynamic][3]int,
     failed:bool,
@@ -65,15 +67,17 @@ memory_leaf_deref :: proc(x:^ast.Expr,pointer:string)->bool {
     return ok && name_of(d.expr)==pointer
 }
 
-memory_leaf_integer :: proc(x:^ast.Expr,pointer,param:string,depth:=0)->bool {
+memory_leaf_integer :: proc(x:^ast.Expr,pointer:string,params:[]Parameter,depth:=0)->bool {
     if x==nil || depth>16 { return false }
     x:=ast.unparen_expr(x)
-    if memory_leaf_deref(x,pointer) || param!="" && name_of(x)==param { return true }
+    if memory_leaf_deref(x,pointer) { return true }
+    name:=name_of(x)
+    if name!="" { for p in params { if name==p.name && p.type_name=="int" { return true } } }
     #partial switch n in x.derived {
     case ^ast.Basic_Lit: return n.tok.kind==.Integer
     case ^ast.Binary_Expr:
         if n.op.text!="*" && n.op.text!="~" && n.op.text!="+" { return false }
-        return memory_leaf_integer(n.left,pointer,param,depth+1) && memory_leaf_integer(n.right,pointer,param,depth+1)
+        return memory_leaf_integer(n.left,pointer,params,depth+1) && memory_leaf_integer(n.right,pointer,params,depth+1)
     }
     return false
 }
@@ -82,10 +86,11 @@ memory_leaf_integer :: proc(x:^ast.Expr,pointer,param:string,depth:=0)->bool {
 memory_leaf_shape :: proc(e:^Catalog_Entry)->bool {
     block,ok:=e.body.derived.(^ast.Block_Stmt)
     if !ok || block.label!=nil || len(block.stmts)==0 || len(block.stmts)>512 { return false }
-    pointer,param,result:string
-    if len(e.params)==1 {
-        p:=e.params[0]
-        if p.type_name=="int" { param=p.name } else if p.type_name=="^int" { pointer=p.name } else { return false }
+    pointer,result:string
+    for p in e.params {
+        if p.type_name=="int" { continue }
+        if p.type_name!="^int" || pointer!="" { return false }
+        pointer=p.name
     }
     if len(e.results)==1 {
         result=e.results[0].type_name
@@ -103,10 +108,11 @@ memory_leaf_shape :: proc(e:^Catalog_Entry)->bool {
                 alias=true
             } else if i!=0 || !memory_leaf_builtin(e,n.values[0],"new","int") { return false }
             pointer=name_of(n.names[0])
-            if pointer=="" || pointer=="_" || pointer==param || pointer=="context" || pointer=="free" || pointer=="new" || pointer=="int" { return false }
+            for p in e.params { if p.name==pointer { return false } }
+            if pointer=="" || pointer=="_" || pointer=="context" || pointer=="free" || pointer=="new" || pointer=="int" { return false }
         case ^ast.Assign_Stmt:
             if formal_pointer || n.op.text!="=" || len(n.lhs)!=1 || len(n.rhs)!=1 || !memory_leaf_deref(n.lhs[0],pointer) ||
-               !memory_leaf_integer(n.rhs[0],pointer,param) { return false }
+               !memory_leaf_integer(n.rhs[0],pointer,e.params[:]) { return false }
         case ^ast.Defer_Stmt:
             if alias || pointer=="" || n.stmt==nil { return false }
             call,valid:=n.stmt.derived.(^ast.Expr_Stmt)
@@ -119,7 +125,7 @@ memory_leaf_shape :: proc(e:^Catalog_Entry)->bool {
             if i!=len(block.stmts)-1 || len(n.results)!=1 { return false }
             value:=n.results[0]
             if result=="int" {
-                if formal_pointer || !memory_leaf_integer(value,pointer,param) { return false }
+                if formal_pointer || !memory_leaf_integer(value,pointer,e.params[:]) { return false }
             } else if result!="^int" || !(pointer!="" && name_of(value)==pointer || memory_leaf_builtin(e,value,"new","int")) { return false }
             returned=true
         case: return false
@@ -129,10 +135,15 @@ memory_leaf_shape :: proc(e:^Catalog_Entry)->bool {
 }
 
 memory_leaf_eligible :: proc(r:^Cleanup_Reader,e:^Catalog_Entry)->bool {
-    if e.conditional || e.nested_literal || !e.callable || r.guard!=GUARD_TRUE || len(e.params)>1 || len(e.results)>1 ||
+    if e.conditional || e.nested_literal || !e.callable || r.guard!=GUARD_TRUE || len(e.params)>LEAF_PARAM || len(e.results)>1 ||
        len(e.results)==1 && !body_unnamed_result(e.results[0].name) { return false }
-    if len(e.params)==1 {
-        name:=e.params[0].name
+    seen:map[string]bool
+    if len(e.params)>16 { seen=make(map[string]bool,r.b.scratch) }
+    for p,i in e.params {
+        name:=p.name
+        if len(e.params)>16 { if seen[name] { return false }; seen[name]=true }
+        if len(e.params)>1 && p.type_name!="int" && p.type_name!="^int" { return false }
+        if len(e.params)<=16 { for prev in e.params[:i] { if prev.name==name { return false } } }
         if name=="_" || name=="" || name=="int" || name=="free" || name=="new" || name=="context" { return false }
     }
     b:=r.b
@@ -160,9 +171,9 @@ memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc)->
     }
     c:=Memory_Leaf_Capture{start=idx.next,proof=len(idx.evidence),source=location(e.body),entry=r.entry,
                            scope=b.next_scope,result=info.result,ambient=info.ambient,temp=info.temp,borrow=len(idx.backing_borrows)}
-    if len(info.params)>0 { c.param=info.params[0] }
+    c.params=info.params[:]
     if old!=nil && !memory_leaf_valid(old,&c,e) { old=nil }
-    if old!=nil && !VERIFY_LEAVES {
+    if old!=nil && !VERIFY_LEAVES && !(VERIFY_GROUPS && inc.group_capture!=nil) {
         memory_leaf_replay(r,e,&c,old)
         inc.replayed+=1; inc.replayed_links+=len(old.links)
         bench_add(.body_replays,1); bench_add(.body_replay_links,len(old.links))

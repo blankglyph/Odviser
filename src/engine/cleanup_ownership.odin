@@ -138,10 +138,12 @@ ownership_discover :: proc(b:^Cleanup_Builder) {
         fields:=b.record_fields[rule.record]
         append(&fields,Cleanup_Record_Member{rule.version,"",true}); b.record_fields[rule.record]=fields
     }
-    for entry,info in b.procs {
-        decl:=&b.catalog.entries[entry]
+    // These non-nil facts take dense value IDs before any body runs.
+    // Bind them in declaration order so a new map seed cannot change slots.
+    for &decl,entry in b.catalog.entries {
+        info,active:=b.procs[entry]; if !active { continue }
         for p,j in decl.params {
-            if len(p.type_name)>0 && p.type_name[0]=='^' && len(b.ownership.by_record[cleanup_type_key(b,decl,p.type_name)])>0 {
+            if len(p.type_name)>0 && p.type_name[0]=='^' && len(b.ownership.by_record[cleanup_type_key(b,&decl,p.type_name)])>0 {
                 b.ownership.nonnil[info.params[j]]=cleanup_id(b.index)
             }
         }

@@ -210,14 +210,19 @@ def main():
                 if meta["hit"] != (label in ("unchanged","trailing_comment")):
                     raise SystemExit(f"unexpected cache behavior at {step} {label}: {meta}")
                 totals[row["status"]] += 1
-                for field in ("forward_rows","backward_rows","link_hits","walked","replayed","verified","captured","body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
+                for field in ("forward_rows","backward_rows","link_hits","group_hits","group_checked","walked","replayed","verified","captured","body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
                     totals[field]+=meta[field]
                 print(step,label,row["status"],meta["trace_hits"],meta["reused"],meta["replayed"],meta["verified"],meta["captured"],flush=True)
                 if not meta["hit"]:
-                    if meta["walked"] + meta["replayed"] != meta["bodies"]:
+                    if meta["walked"] + meta["replayed"] + meta.get("group_hits",0) != meta["bodies"]:
                         raise SystemExit(f"unaccounted procedure at {step} {label}")
-                    if step and not (meta["replayed"] or meta["verified"]):
-                        raise SystemExit(f"no leaf coverage at {step} {label}")
+                    if step and not (meta["replayed"] or meta["verified"] or meta["group_hits"]):
+                        raise SystemExit(f"no procedure coverage at {step} {label}")
+    if not (totals["replayed"] or totals["verified"]):
+        raise SystemExit("no independent leaf coverage")
+    for flag,field in (("ODVISER_MEMORY_GROUPS","group_hits"), ("ODVISER_VERIFY_GROUPS","group_checked")):
+        if os.environ.get(flag) == "1" and not totals[field]:
+            raise SystemExit("no "+field)
     if not min(totals[k] for k in ("forward_rows","backward_rows","link_hits")):
         raise SystemExit("no physical row reuse")
     if not totals["body_hits"] or not totals["trace_hits"] or not totals["reused"] or not totals["trivia"]:

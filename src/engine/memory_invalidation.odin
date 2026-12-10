@@ -34,6 +34,17 @@ invalidation_snapshot :: proc(r:^Cleanup_Reader,site:Cleanup_Site) {
             }
         }
     }
+    // Live bindings come from a seeded map. Establish the same evidence
+    // order before either walking on or checkpointing a procedure.
+    if len(refs)>1 {
+        slice.sort_by(refs[:],proc(a,b:Invalidation_Binding)->bool {
+            if a.evidence!=b.evidence { return a.evidence<b.evidence }
+            if a.access!=b.access { return a.access<b.access }
+            if a.input.storage!=b.input.storage { return a.input.storage<b.input.storage }
+            if a.input.link!=b.input.link { return a.input.link<b.input.link }
+            return a.guard<b.guard
+        })
+    }
     if len(refs)>0 { r.b.index.invalidation_snapshots[{site.entry,site.order}]=refs[:] }
 }
 

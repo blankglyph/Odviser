@@ -16,8 +16,8 @@ Handoff_Transition :: struct {
 }
 Handoff_Route :: struct { channel,element:string, transitions:[dynamic]Handoff_Transition, related:[dynamic]int }
 Handoff_Operation :: struct {
-    kind:Handoff_Kind, call:^ast.Call_Expr, site:Cleanup_Site,
-    key,label,element:string, payload:^ast.Expr,
+    kind:Handoff_Kind, call:^ast.Call_Expr `memory_cache:"transient"`, site:Cleanup_Site,
+    key,label,element:string, payload:^ast.Expr `memory_cache:"transient"`,
 }
 
 handoff_record_channel :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,api:string,args:[]Cleanup_Value) {

@@ -229,6 +229,7 @@ cleanup_copy_result :: proc(r:^Cleanup_Reader,v:Cleanup_Value,entry:= -1,args:[]
         if r.b.owns[field.embedded] {
             ctor:=Cleanup_Constructor{}
             if entry>=0 {
+                when MEMORY_GROUPS { memory_group_read(r.b,entry) }
                 body,block:=r.b.catalog.entries[entry].body.derived.(^ast.Block_Stmt)
                 if block && len(body.stmts)==1 {
                     ret,returned:=body.stmts[0].derived.(^ast.Return_Stmt)

@@ -8,11 +8,11 @@ import "core:strings"
 memory_leaf_valid :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,e:^Catalog_Entry)->bool {
     n:=c.source.end_offset-c.source.offset
     if n<=0 || c.source.offset<0 || c.source.end_offset>len(e.file.src) ||
-       x.values<0 || x.values>=LEAF_TEMP || x.values>max(int)-c.start ||
+       x.values<0 || x.values>LEAF_PARAM-len(c.params) || x.values>max(int)-c.start ||
        len(x.evidence)>max(int)-c.proof || x.exit_order<0 || len(x.snapshots)!=0 && len(x.snapshots)!=len(x.releases) ||
        len(x.explicit)!=0 && len(x.explicit)!=len(x.allocations) || len(x.aliases)>max(int)-c.borrow { return false }
     value :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,id:int)->bool {
-        return id>=0 && id<=x.values || id==LEAF_PARAM && c.param>0 ||
+        return id>=0 && id<=x.values || id<=LEAF_PARAM && id>LEAF_PARAM-len(c.params) && c.params[LEAF_PARAM-id]>0 ||
                id==LEAF_RESULT && c.result>0 || id==LEAF_AMBIENT && c.ambient>0 || id==LEAF_TEMP && c.temp>0
     }
     proof :: proc(x:^Memory_Leaf,id:int)->bool { return id>=0 && id<=len(x.evidence) }
@@ -56,11 +56,11 @@ memory_leaf_valid :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,e:^Catalog_Entry
 leaf_value :: proc(c:^Memory_Leaf_Capture,id:int)->int {
     switch id {
     case 0: return 0
-    case LEAF_PARAM: return c.param
     case LEAF_RESULT: return c.result
     case LEAF_AMBIENT: return c.ambient
     case LEAF_TEMP: return c.temp
     }
+    if id>LEAF_PARAM-len(c.params) { return c.params[LEAF_PARAM-id] }
     return c.start+id
 }
 
