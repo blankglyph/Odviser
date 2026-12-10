@@ -1,0 +1,99 @@
+package main
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import e "../../src/engine"
+
+verify :: proc(c:^e.Catalog) {
+    t:=e.bench_now()
+    if e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
+                               imported_directories=c.imported_directories[:])!=0 { os.exit(4) }
+    e.bench_end(.verification,t)
+}
+
+generation :: proc(root,work:string,previous,current:^e.Memory_Row_Image,restore:bool) {
+    e.bench_times={}; e.bench_counts={}; e.bench_calls={}
+    e.bench_search_count=0; e.bench_storage={}; e.bench_recent={}; e.diag={}
+    e.bench_start()
+    heap:=context.allocator
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    c:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT},cache_path=e.index_cache_path(work))
+    first:=e.bench_now()
+    key:=e.memory_cache_key(&c,false)
+    path:=e.memory_cache_path(work,false)
+    inc:e.Memory_Increment
+    idx:e.Cleanup_Index
+    overview:e.Memory_Overview
+    hit:=e.load_memory_cache(path,key,&idx,&overview)
+    if hit!=restore { os.exit(3) }
+    if !hit {
+        t:=e.bench_now()
+        if e.memory_prepare_increment(&inc,&c,false,path,key,&idx,&overview) { os.exit(6) }
+        e.diag.dependencies=int(e.bench_now()-t)
+        idx=e.build_cleanup_index(&c,increment=&inc,previous_rows=previous,rows=current)
+        e.diag.after_index=e.bench_resident()
+        overview=e.memory_overview(&idx,&c)
+    }
+    verify(&c)
+    checked:=e.bench_times[.verification]
+    ready:=e.bench_now()
+    if !hit && !e.save_memory_cache(path,key,&idx,&overview) { os.exit(5) }
+    idx.increment=nil
+    t:=e.bench_now()
+    e.memory_finish_increment(&inc)
+    e.diag.finish=int(e.bench_now()-t)
+    e.diag.before_drop=e.bench_resident()
+    if previous!=nil { e.memory_rows_destroy(previous) }
+    published:=e.bench_now()
+    if current!=nil {
+        e.diag.stream=cap(current.sources)*size_of(int)
+        e.diag.producers=len(current.producers)
+        for p in current.producers {
+            if p.key.kind==.Linker { e.diag.synthetic+=p.links }
+            if p.key.kind==.Body { e.diag.body_edges+=p.links }
+        }
+        for dir in current.pages { for page in dir { if page!=nil { e.diag.directory+=size_of(e.Memory_Row_Page) } } }
+    }
+    // Editor retained-result freshness check, isolated from rebuild and restore.
+    start:=e.bench_now()
+    verify(&c)
+    e.diag.recheck=int(e.bench_now()-start)
+    e.bench_times[.verification]=checked
+    fmt.println("PUBLISHED",published)
+    e.bench_emit(&c,&idx,&overview,hit,first,ready,&arena)
+    t=e.bench_now()
+    context.allocator=heap
+    mem.dynamic_arena_destroy(&arena)
+    e.diag.arena_drop=int(e.bench_now()-t)
+    e.diag.after_drop=e.bench_resident()
+}
+
+emit :: proc() {
+    data,err:=json.marshal(e.diag)
+    if err!=nil { os.exit(7) }
+    fmt.println("DIAG",string(data))
+    delete(data)
+}
+
+main :: proc() {
+    root,work:=e.absolute_path("source"),e.absolute_path("work")
+    target:=e.join_path(root,os.args[1])
+    e.variant=os.args[2]
+    old,current:e.Memory_Row_Image
+    a,b:^e.Memory_Row_Image
+    if e.variant!="plain" && e.variant!="walk" { a=&old; b=&current }
+    generation(root,work,nil,a,false)
+    emit()
+    change,err:=os.read_entire_file("replacement",context.allocator)
+    if err!=nil || os.write_entire_file(target,change)!=nil { os.exit(8) }
+    delete(change)
+    generation(root,work,a,b,false)
+    if b!=nil { e.memory_rows_destroy(b) }
+    emit()
+    generation(root,work,nil,nil,true)
+    emit()
+}

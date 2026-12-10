@@ -1,0 +1,87 @@
+// Storage-only experiment. A trusted dirty mask is supplied by the fixture.
+// No semantic omission or dependency validation is implemented here.
+package main
+
+import "core:fmt"
+import "core:mem"
+import "core:sync"
+import "core:time"
+
+Arc :: struct { to,call:int }
+Row :: [4]Arc
+Block :: struct { refs:int, rows:[]Row }
+Mode :: enum { Compare, Copy, Attach, Per_Row, Per_Block, Linear, Indirect, Scattered }
+N :: 1<<20
+WIDTH :: 1024
+B :: N/WIDTH
+
+
+exercise :: #force_no_inline proc(mode:Mode, dirty:int, src,dst:[]Row,old,fresh,view:[]Block,order:[]int)->(sum:int) {
+    switch mode {
+    case .Linear:
+        for &row in src { for a in row { sum+=a.to+a.call } }
+    case .Indirect,.Scattered:
+        for i in 0..<N {
+            j:=order[i] if mode==.Scattered else i
+            for a in old[j/WIDTH].rows[j%WIDTH] { sum+=a.to+a.call }
+        }
+    case .Per_Row,.Per_Block:
+        for &block in old {
+            for _ in 0..<(WIDTH if mode==.Per_Row else 1) { sync.atomic_add(&block.refs,1) }
+        }
+        for &block in old {
+            for _ in 0..<(WIDTH if mode==.Per_Row else 1) { sync.atomic_sub(&block.refs,1) }
+        }
+    case .Compare,.Copy,.Attach:
+        for &blk,i in old {
+            changed:=i<dirty
+            if mode==.Compare {
+                // Both inputs are materialized. Test all arcs without early exits.
+                for &row,j in blk.rows {
+                    for a,k in row { if a!=fresh[i].rows[j][k] { sum+=1 } }
+                }
+            }
+            if mode==.Copy || changed {
+                rows:=dst[i*WIDTH:][:WIDTH]
+                copy(rows,fresh[i].rows)
+                view[i]={1,rows}
+            } else { view[i]=blk }
+        }
+    }
+    return
+}
+
+main :: proc() {
+    src:=make([]Row,N); defer delete(src)
+    dst:=make([]Row,N); defer delete(dst)
+    alt:=make([]Row,N); defer delete(alt)
+    order:=make([]int,N); defer delete(order)
+    old,fresh,view:[B]Block
+    expected:=0
+    for &row,i in src {
+        order[i]=(i*65537+i/16*32)&(N-1)
+        for &a,k in row { a={i+1,k}; expected+=a.to+a.call }
+    }
+    for i in 0..<B {
+        old[i]={1,src[i*WIDTH:][:WIDTH]}
+        fresh[i]={1,alt[i*WIDTH:][:WIDTH]}
+    }
+    for dirty in ([]int{1,B/2}) {
+        copy(alt,src)
+        for i in 0..<dirty { alt[i*WIDTH][1].call+=1 }
+        for rep in 0..<7 {
+            for j in 0..<8 {
+                m:=Mode((rep+j)%8)
+                tick:=time.tick_now()
+                result:=exercise(m,dirty,src,dst,old[:],fresh[:],view[:],order)
+                ns:=i64(time.tick_since(tick))
+                if m==.Compare { assert(result==dirty) }
+                if m<=.Attach {
+                    for &v,i in view { assert(mem.compare(mem.slice_to_bytes(v.rows),mem.slice_to_bytes(fresh[i].rows))==0) }
+                } else if m>=.Linear { assert(result==expected) }
+                for b in old { assert(b.refs==1) }
+                fmt.println(dirty,rep,m,ns,result)
+            }
+        }
+    }
+}
