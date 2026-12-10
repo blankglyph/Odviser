@@ -11,18 +11,30 @@ import e "../src/engine"
 when #config(ODVISER_TEST_POINTS_LIMIT,false) {
     @test
     memory_points_exact_boundary :: proc(t:^testing.T) {
-        for delta in -1..=1 {
+        // The first three runs straddle the old fixed frontier. The other
+        // three straddle the new frontier with exactly 6M +/- 1 dense facts.
+        for trial in 0..<6 {
+            delta:=trial%3-1
+            dense:=trial>=3
+            exhausted:=dense && delta>0
             arena:mem.Dynamic_Arena
             mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
             context.allocator=mem.dynamic_arena_allocator(&arena)
             idx:=e.Cleanup_Index{forward={allocator=context.allocator},backward={allocator=context.allocator}}
             b:=e.Cleanup_Builder{index=&idx,scratch=context.allocator,work=context.allocator}
             count :: 2000
-            depth :: e.CLEANUP_POINTS_LIMIT/count-2
+            depth:=e.CLEANUP_POINTS_LIMIT/count-(1 if dense else 2)
             for id in 1..=count { idx.objects[id]="Other" }
             idx.objects[count]="Target"
             idx.next=count
-            for _ in 0..<count+delta { idx.objects[e.cleanup_id(&idx)]="Padding" }
+            padding:=65_536 if dense else count+delta
+            for _ in 0..<padding { idx.objects[e.cleanup_id(&idx)]="Padding" }
+            if dense {
+                for n in ([2]int{1000,1000+delta}) {
+                    sink:=e.cleanup_id(&idx)
+                    for id in 1..=n { e.cleanup_link(&idx,id,sink) }
+                }
+            }
             first:=e.cleanup_id(&idx)
             for id in 1..=count { e.cleanup_link(&idx,id,first) }
             tail:=first
@@ -33,14 +45,14 @@ when #config(ODVISER_TEST_POINTS_LIMIT,false) {
             idx.field_slot[read]=e.cleanup_id(&idx)
             append(&idx.fields,{base=tail,node=read,record="Target",name="value"})
             e.cleanup_solve_fields(&b)
-            testing.expect_value(t,idx.points_limited,delta>0)
-            testing.expect_value(t,idx.fallback[read],delta>0)
+            testing.expect_value(t,idx.points_limited,exhausted)
+            testing.expect_value(t,idx.fallback[read],exhausted)
             input:=e.cleanup_edges(idx.backward,read)
             testing.expect_value(t,len(input),1)
             if len(input)==1 {
                 source:=e.cleanup_expand(input[0]).to
-                testing.expect_value(t,source==idx.field_slot[read],delta>0)
-                if delta<=0 { testing.expect_value(t,source,idx.names["@2000.value"]) }
+                testing.expect_value(t,source==idx.field_slot[read],exhausted)
+                if !exhausted { testing.expect_value(t,source,idx.names["@2000.value"]) }
             }
         }
     }

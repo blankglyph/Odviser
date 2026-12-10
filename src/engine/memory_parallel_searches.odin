@@ -103,8 +103,6 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
     context.allocator=mem.dynamic_arena_allocator(w.output)
     queue:=make([dynamic][2]i32,runtime.heap_allocator())
     defer delete(queue)
-    projection:[]bool
-    defer { if projection!=nil { delete(projection,runtime.heap_allocator()) } }
     for {
         i:=sync.atomic_add(&job.next,1)
         if i>=len(job.tasks) || cleanup_stopping(idx) { return }
@@ -131,18 +129,17 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
             r.reached=cleanup_flow(&search,idx.forward,task.seeds,{relevant=inputs.to_result,observations=inputs.observed,
                 plan=inputs.allocator_plan,mask=ALLOCATOR_RESULT},profile=.Values,owner=task.owner)
         case .Name:
-            relevant:=inputs.to_result
+            // Consume the shared component summary in place. A query only
+            // looks at its own bit on the seeds and traversed edges.
+            options:=Cleanup_Flow_Options{relevant=inputs.to_result,observations=inputs.observed}
             if inputs.name_masks!=nil {
-                timer:=bench_now()
-                if projection==nil { projection=make([]bool,idx.next+1,runtime.heap_allocator()) }
-                bit:=u64(1)<<uint(i)
-                for mask,value in inputs.name_masks { projection[value]=mask & bit!=0 }
-                relevant=projection
-                bench_end(.name_project,timer)
+                options.partitions=inputs.name_masks
+                options.partition=u64(1)<<uint(i)
+                bench_add(.partition_projection_saved,len(inputs.name_masks))
             }
             timer:=bench_now()
             before:=bench_flow_states()
-            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{relevant=relevant,observations=inputs.observed})
+            r.reached=cleanup_flow(&search,idx.forward,task.seeds,options)
             bench_end(.name_flow,timer)
             bench_add(.name_flow_states,bench_flow_states()-before)
         case .Backward:

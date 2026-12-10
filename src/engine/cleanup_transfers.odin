@@ -196,7 +196,7 @@ cleanup_transfer_flow :: proc(b:^Cleanup_Transfers,s:^Cleanup_Search,seeds:[]int
         bench_add(.transfer_queries,1)
         a:=Transfer_Attempt{batch=b,bound=min(limit,TRANSFER_PREFIX,CLEANUP_FLOW_LIMIT)}
         local:=Cleanup_Search{index=idx,first_state=s.first_state}
-        result:=cleanup_walk(&local,graph,seeds,options,limit,profile,owner,false,true,&a)
+        result:=cleanup_walk(&local,graph,seeds,options,limit,profile,owner,false,true,false,&a)
         if a.retry {
             bench_add(.transfer_retries,1)
             delete(result)

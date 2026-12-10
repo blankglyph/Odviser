@@ -407,7 +407,9 @@ allocator_tracker_arguments :: proc(b:^Cleanup_Builder) {
 
 allocator_growth_retains_bytes :: proc(idx:^Cleanup_Index,handle:int,op:Allocator_Op)->bool {
     id:=allocator_identity(idx,handle)
-    for _ in 0..<32 {
+    // A unique forwarding chain has at most one hop per interface,
+    // followed by the native allocator. Any further hop repeats a handle.
+    for _ in 0..=len(idx.interfaces) {
         info:=idx.interfaces[id]
         if info==nil {
             if cleanup_native_temp(idx,id) { return true }
@@ -548,7 +550,7 @@ Allocator_Release_Route :: enum { Normal, Wrong_Handle, Bypassed, Forgotten, Pos
 // Which ledgers participate when a handle dispatches to its backing chain?
 allocator_chain_contains :: proc(o:^Memory_Overview,head,member:int)->bool {
     id:=head
-    for depth:=0;id>=0 && depth<32;depth+=1 {
+    for depth:=0;id>=0 && depth<len(o.allocators);depth+=1 {
         if id==member { return true }
         id=o.allocators[id].backing_allocator
     }
@@ -678,16 +680,10 @@ allocator_bookkeeping :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Allo
             for ev in idx.allocator_events { if ev.handle==a.identity && ev.kind==.Destroy { append(&row.destroy,ev.site) } }
             if field=="allocation_map" {
                 for from,j in o.allocators {
-                    chain:=j
-                    for depth:=0;chain>=0 && depth<32;depth+=1 {
-                        if chain==i {
-                            for ai in from.allocations { append(&row.growth,idx.allocations[ai].site) }
-                            for ev in idx.allocator_resizes {
-                                if !ev.zero && !ev.fresh && !ev.in_place && allocator_identity(idx,ev.allocator)==from.identity { append(&row.growth,ev.site) }
-                            }
-                            break
-                        }
-                        chain=o.allocators[chain].backing_allocator
+                    if !allocator_chain_contains(o,j,i) { continue }
+                    for ai in from.allocations { append(&row.growth,idx.allocations[ai].site) }
+                    for ev in idx.allocator_resizes {
+                        if !ev.zero && !ev.fresh && !ev.in_place && allocator_identity(idx,ev.allocator)==from.identity { append(&row.growth,ev.site) }
                     }
                 }
             } else {

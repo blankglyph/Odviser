@@ -506,6 +506,9 @@ memory_list_limits :: proc(a:^Editor) {
     if o.order_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial call ordering for %d allocation instances.",o.order_limited)) }
     if o.borrow_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial borrow evidence for %d queries.",o.borrow_limited)) }
     if o.ownership_limited>0 { row(&a.ui); ui.text(&a.ui,fmt.tprintf("Partial ownership evidence for %d observations.",o.ownership_limited)) }
+    if v.index.points_limited { row(&a.ui); ui.text(&a.ui,"Receiver or context discovery reached its limit. Some call targets and fields remain uncertain.") }
+    if v.index.allocator_limited { row(&a.ui); ui.text(&a.ui,"Allocator resolution is incomplete. Some backing relationships remain uncertain.") }
+    if v.index.reset_flow_limited { row(&a.ui); ui.text(&a.ui,"Reset discovery is incomplete. Additional affected allocations may exist.") }
     if v.index.conditions.limited { row(&a.ui); ui.text(&a.ui,"Condition analysis reached its limit. Some paths remain uncertain.") }
     if v.index.return_limited { row(&a.ui); ui.text(&a.ui,"Returned value tracing reached its search limit.") }
     if v.index.handoff_limited { row(&a.ui); ui.text(&a.ui,"Handoff tracing reached its search limit.") }

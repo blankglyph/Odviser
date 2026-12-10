@@ -17,6 +17,10 @@ Cleanup_Conditions :: struct {
     intern:map[Cleanup_Decision]Cleanup_Predicate,
     conjunctions:map[[2]Cleanup_Predicate]Cleanup_Predicate,
     limited:bool,
+    // Only the shared index uses the extension. Query-local diagrams
+    // already own their full budget and must honor their witness limit.
+    partitioned:bool,
+    reserve:map[int]Cleanup_Guard_Reserve,
     work:^int `memory_cache:"transient"`, work_limit:int, // optional shared budget for an interactive witness
 }
 cleanup_decision :: proc(c:^Cleanup_Conditions,variable:int,low,high:Cleanup_Predicate) -> Cleanup_Predicate {
@@ -24,7 +28,9 @@ cleanup_decision :: proc(c:^Cleanup_Conditions,variable:int,low,high:Cleanup_Pre
     if low<0 || low==0 && high<0 { return -cleanup_decision(c,variable,-low,-high) }
     node:=Cleanup_Decision{variable,low,high}
     if result,ok:=c.intern[node]; ok { return result }
-    if len(c.nodes)>=100_000 { bench_add(.condition_node_rejections,1); c.limited=true; return GUARD_UNKNOWN }
+    if len(c.nodes)>=CLEANUP_DECISIONS && !cleanup_guard_admit(c,variable,false) {
+        bench_add(.condition_node_rejections,1); c.limited=true; return GUARD_UNKNOWN
+    }
     result:=Cleanup_Predicate(len(c.nodes)+2)
     size:=1
     for child in ([2]Cleanup_Predicate{low,high}) { if abs(child)>1 { size+=int(c.sizes[int(abs(child))-2]) } }
@@ -48,11 +54,13 @@ cleanup_and :: proc(c:^Cleanup_Conditions,a,b:Cleanup_Predicate) -> Cleanup_Pred
         if c.work^>=c.work_limit { bench_add(.condition_work_rejections,1); c.limited=true; return GUARD_UNKNOWN }
         c.work^+=1
     }
-    if len(c.conjunctions)>=500_000 { bench_add(.conjunction_rejections,1); c.limited=true; return GUARD_UNKNOWN }
     l:=cleanup_decision_at(c,a); r:=cleanup_decision_at(c,b)
     // Newer tests wrap the existing path. Using this order lets successive
     // switch arms and nested branches share the whole earlier path.
     root:=max(l.variable,r.variable)
+    if len(c.conjunctions)>=CLEANUP_CONJUNCTIONS && !cleanup_guard_admit(c,root,true) {
+        bench_add(.conjunction_rejections,1); c.limited=true; return GUARD_UNKNOWN
+    }
     if l.variable!=root { l.low=a; l.high=a }
     if r.variable!=root { r.low=b; r.high=b }
     low:=cleanup_and(c,l.low,r.low); high:=cleanup_and(c,l.high,r.high)

@@ -30,6 +30,7 @@ Bench_Count :: enum {
     transfer_names, transfer_ancestors, transfer_interfaces, transfer_owners,
     transfer_avoided_states, transfer_avoided_edges, transfer_arena_bytes,
     probe_steps, probe_findings, map_outcomes, lifetime_origin_work, lifetime_origin_nodes, lifetime_path_nodes,
+    partition_projection_saved, point_reserve, point_extra_work, condition_extra_nodes, condition_extra_pairs,
     cached_files, procedures, point_items, point_pending, slots, field_accesses,
     point_edges, point_aliases, point_access_checks, point_nodes, point_pairs,
     field_parents, field_summaries, field_controls, field_calls, field_targets, field_matches, field_facts, field_scanned, field_ids,

@@ -28,6 +28,7 @@ Cleanup_Flow_Options :: struct {
     definite_receivers:bool,         // exclude paths that depend on an unidentified field receiver
     backward:bool,                  // edges is idx.backward: containment edges are undone
     relevant:[]bool,                // optional graph slice containing every possible answer
+    partitions:[]u64, partition:u64, // one bit of a solved reverse SCC summary
     covered:[]u16, // open facts already answered by a shared store search
     observations:[]bool,            // values the caller will inspect in the result
     roles:[]u8,                     // possible allocation roles per value, for backward queries
@@ -201,12 +202,16 @@ cleanup_origin_parents :: proc(out:^Cleanup_Origins,pending:^[dynamic]int,parent
 cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=Cleanup_Flow_Options{},work_limit:=CLEANUP_FLOW_LIMIT,profile:=Bench_Allocation.None,owner:= -1) -> Cleanup_Reached {
     if options.plan.offsets!=nil {
         assert(options.path==0 && !options.backward && options.mask!=0)
-        return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,true,false,nil)
+        return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,true,false,false,nil)
     }
-    return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,false,false,nil)
+    if options.partitions!=nil {
+        assert(options.partition!=0 && options.relevant==nil)
+        return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,false,false,true,nil)
+    }
+    return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,false,false,false,nil)
 }
 
-cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:Cleanup_Flow_Options,work_limit:int,profile:Bench_Allocation,owner:int,$planned,$reuse:bool,transfer:^Transfer_Attempt) -> Cleanup_Reached {
+cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:Cleanup_Flow_Options,work_limit:int,profile:Bench_Allocation,owner:int,$planned,$reuse,$partitioned:bool,transfer:^Transfer_Attempt) -> Cleanup_Reached {
     bench_begin:=bench_now(); defer bench_end(.flow_tasks,bench_begin)
     idx:=s.index
     when MEMORY_BENCH { bench_seeds(seeds,options,work_limit) }
@@ -236,7 +241,11 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
     initial:=0
     if options.window!=nil && options.site_entry!=options.window.root { initial= -1-options.site_entry }
     for seed in seeds {
-        if options.relevant==nil || options.relevant[cleanup_fact_value(seed)] { cleanup_propagate(&f,initial,seed) }
+        when partitioned {
+            if options.partitions[cleanup_fact_value(seed)] & options.partition!=0 { cleanup_propagate(&f,initial,seed) }
+        } else {
+            if options.relevant==nil || options.relevant[cleanup_fact_value(seed)] { cleanup_propagate(&f,initial,seed) }
+        }
     }
     edge_count,visited:=0,0
     comparisons:=0
@@ -316,7 +325,11 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
                 edge={to=int(arc.target&ALLOCATOR_VALUE),kind=Cleanup_Edge_Kind((arc.target>>26)&7),call=int(arc.call)}
             } else {
                 edge=cleanup_expand(links[j])
-                if options.relevant!=nil && !options.relevant[edge.to] { continue }
+                when partitioned {
+                    if options.partitions[edge.to] & options.partition==0 { continue }
+                } else {
+                    if options.relevant!=nil && !options.relevant[edge.to] { continue }
+                }
             }
             if edge.call!=0 && options.roles!=nil && options.roles[edge.to] & (u8(1)<<uint(layer))==0 { continue }
             target:=cleanup_fact(edge.to,layer)

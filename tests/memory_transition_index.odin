@@ -75,6 +75,14 @@ name_slice_masks_match_separate_searches :: proc(t:^testing.T) {
     for r,i in requests {
         direct:=e.memory_graph_slice(idx.backward,r.results,idx.next)
         for present,id in direct { testing.expect_value(t,masks[id] & (u64(1)<<uint(i))!=0,present) }
+        for limit in ([4]int{1,7,64,e.CLEANUP_FLOW_LIMIT}) {
+            a,b:=e.Cleanup_Search{index=&idx},e.Cleanup_Search{index=&idx}
+            seeds:=[]int{e.cleanup_fact(1,1),e.cleanup_fact(129,1)}
+            want:=e.cleanup_flow(&a,idx.forward,seeds,{relevant=direct},limit)
+            got:=e.cleanup_flow(&b,idx.forward,seeds,{partitions=masks,partition=u64(1)<<uint(i)},limit)
+            testing.expect(t,a.limited==b.limited && len(got)==len(want))
+            for fact,hits in want { testing.expect(t,fact in got && got[fact]==hits) }
+        }
     }
     stop:=true; idx.stop=&stop
     testing.expect(t,e.memory_name_slices(&idx,requests)==nil)

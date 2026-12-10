@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 SIZES = (10000, 50000, 100000, 250000, 500000, 1000000)
-SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores", "callers", "receivers", "allocators")
+SHAPES = ("connected", "deep", "shared", "records", "recursive", "aliases", "stores", "callers", "receivers", "allocators", "guards")
 
 
 def generate(root, shape, lines):
@@ -12,6 +12,18 @@ def generate(root, shape, lines):
         raise ValueError("expected a known shape and a positive multiple of 1000 lines")
     for file in range(lines // 1000):
         rows = ["package corpus"]
+        if shape == "guards":
+            # Independent boolean domains. Every positive control frees on
+            # both arms. The last procedure in each file omits one arm.
+            for i in range(166):
+                other = " else { free(p) }" if i != 165 else ""
+                rows.extend([f"guard_{file}_{i} :: proc(a, b, c, d: bool) {{",
+                             "    p := new(int)",
+                             "    yes := a && b && c && d",
+                             "    if yes { free(p) }"+other, "}", ""])
+            rows.extend([""] * (1000-len(rows)))
+            (root / f"part_{file:04}.odin").write_bytes(("\n".join(rows)+"\n").encode())
+            continue
         if shape == "allocators":
             # One shared factory per file. Explicit allocator arguments
             # and inherited context both cross the same call boundary.

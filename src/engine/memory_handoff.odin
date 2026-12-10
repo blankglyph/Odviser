@@ -72,6 +72,7 @@ handoff_record_channel :: proc(r:^Cleanup_Reader,n:^ast.Call_Expr,api:string,arg
 Handoff_Write :: struct { node:^ast.Node, lhs,rhs:^ast.Expr, result:int }
 Handoff_Body :: struct {
     entry:int, file:^ast.File,
+    unordered_writes:bool,
     writes:[dynamic]Handoff_Write, calls:[dynamic]^ast.Call_Expr, returns:[dynamic]^ast.Return_Stmt,
     branches:[dynamic]^ast.If_Stmt, blocks:[dynamic]^ast.Block_Stmt, defers:[dynamic]^ast.Defer_Stmt, loops:[dynamic]^ast.Node,
 }
@@ -100,6 +101,7 @@ handoff_visit :: proc(v:^ast.Visitor,node:^ast.Node)->^ast.Visitor {
         value:^ast.Expr; result:=0
         if len(rhs)==1 { value=rhs[0]; result=i }
         else if i<len(rhs) { value=rhs[i] }
+        if n:=len(body.writes); n>0 && body.writes[n-1].node.pos.offset>node.pos.offset { body.unordered_writes=true }
         append(&body.writes,Handoff_Write{node,x,value,result})
     }
     return v
@@ -176,9 +178,13 @@ handoff_formal :: proc(s:^Handoff_Search,target:int,call:^ast.Call_Expr,arg:int)
 handoff_matches :: proc(body:^Handoff_Body,x:^ast.Expr,root:string,origin,at:^ast.Node)->bool {
     value:=handoff_path(x); use:=at
     if root=="" || value=="" { return false }
-    for _ in 0..<12 {
+    // Every alias advances to an earlier definition. In source order
+    // discard the suffix permanently. An AST visited out of order (e.g.
+    // a loop post statement) still uses the original visibility search.
+    end:=len(body.writes)
+    for _ in 0..=len(body.writes) {
         found:=false
-        for i:=len(body.writes)-1;i>=0;i-=1 {
+        for i:=end-1;i>=0;i-=1 {
             w:=body.writes[i]
             if w.node.end.offset>use.pos.offset || origin!=nil && w.node.pos.offset<origin.end.offset { continue }
             key:=handoff_path(w.lhs)
@@ -191,6 +197,7 @@ handoff_matches :: proc(body:^Handoff_Body,x:^ast.Expr,root:string,origin,at:^as
             alias:=handoff_path(w.rhs)
             if origin!=nil && handoff_inside(origin,w.node) && key==root { return true }
             if alias=="" || w.result!=0 { return false }
+            if !body.unordered_writes { end=i }
             value=cat(alias,value[len(key):]); use=w.node; found=true; break
         }
         if !found { return handoff_member(value,root) }

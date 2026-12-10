@@ -3057,6 +3057,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
     // The first decision can be created under a temporary analysis allocator.
     // Both parallel arrays must survive that pass and cache serialization.
     idx.conditions={
+        partitioned=true,
         nodes=make([dynamic]Cleanup_Decision),sizes=make([dynamic]u8),
         intern=make(map[Cleanup_Decision]Cleanup_Predicate),conjunctions=make(map[[2]Cleanup_Predicate]Cleanup_Predicate),
     }
@@ -3559,13 +3560,23 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
     open_fields:=make([]bool,len(idx.fields),b.scratch)
     seeded_open:=false
     head:=0
+    point_limit:=CLEANUP_POINTS_LIMIT
+    defer { if head>CLEANUP_POINTS_LIMIT { bench_add(.point_extra_work,head-CLEANUP_POINTS_LIMIT) } }
     edge_count,alias_count,access_checks:=0,0,0
     bench_end(.point_setup,bench_begin)
     for {
         wave:=bench_now()
         for ;head<len(queue);head+=1 {
             if head%1024==0 && cleanup_stopping(idx) { return }
-            if head>=CLEANUP_POINTS_LIMIT { idx.points_limited=true; break }
+            if head==CLEANUP_POINTS_LIMIT {
+                // The queue stays in the original discovery order, including
+                // dynamic callback links and late external receiver seeds.
+                extra:=cleanup_point_reserve(idx,pts)
+                if cleanup_stopping(idx) { return }
+                point_limit+=extra
+                bench_add(.point_reserve,extra)
+            }
+            if head>=point_limit { idx.points_limited=true; break }
             node,fact:=queue[head][0],queue[head][1]
             object,layer:=cleanup_fact_value(fact),fact%CLEANUP_LAYERS
             external:=external_roots[object]

@@ -159,6 +159,10 @@ def validate_inspection(report):
 def validate_shape(shape, lines, engine):
     # Check that the intended work survived discovery and lowering. Treat
     # differences as a fixture review signal, never as a performance win.
+    if shape == "guards":
+        files = lines // 1000
+        return (engine["allocations"] == 166 * files and engine["releases"] == 331 * files
+                and engine["conditions"] >= min(100000, 4 * 166 * files))
     if shape == "allocators":
         files = lines // 1000
         return (engine["groups"] >= 15 * files and engine["allocations"] >= 2 * files
