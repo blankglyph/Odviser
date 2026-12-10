@@ -99,10 +99,10 @@ def cases(args):
         yield shape, None, args.shape_lines
 
 
-def run_one(mode, folder, warm, args):
+def run_one(mode, folder, warm, args, *, engine_exe=None):
     work, source = folder / "work", folder / "source"
     profile = folder / ("warm.json" if warm else "cold.json")
-    cmd = [binary(mode), source, work] if mode != "desktop" else [
+    cmd = [engine_exe or binary(mode), source, work] if mode != "desktop" else [
         binary(mode), "--explore", source, "--profile-memory", "--profile-frames", "4",
         "--profile-output", profile]
     if args.workers:

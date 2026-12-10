@@ -364,7 +364,7 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
 
 // A call can return several values, or allocate temporary memory internally.
 // Name an assignment only when that particular result carries the allocation.
-memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:[]Memory_Outcome,ai:int,pending:^[dynamic]Memory_Name_Request) {
+memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:[]Memory_Outcome,ai:int,pending:^[dynamic]Memory_Name_Request,transfers:^Cleanup_Transfers=nil) {
     bench_begin:=bench_now(); defer bench_end(.named_results,bench_begin)
     idx:=s.index
     results:[dynamic]int
@@ -384,7 +384,9 @@ memory_name_results :: proc(s:^Cleanup_Search,alloc:Cleanup_Allocation,outcomes:
     bench_add(.name_ids,len(results))
     timer:=bench_now()
     before:=bench_flow_states()
-    reached:=cleanup_flow(&probe,idx.forward,seed,work_limit=4096)
+    reached:Cleanup_Reached
+    if transfers!=nil { reached=cleanup_transfer_flow(transfers,&probe,seed,limit=4096) }
+    else { reached=cleanup_flow(&probe,idx.forward,seed,work_limit=4096) }
     bench_end(.name_probe,timer)
     bench_add(.name_probe_states,bench_flow_states()-before)
     if probe.limited {

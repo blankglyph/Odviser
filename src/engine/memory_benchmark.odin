@@ -11,7 +11,7 @@ import "core:time"
 // or query tracking in a normal build. Times are inclusive unless split by lap.
 MEMORY_BENCH :: #config(ODVISER_MEMORY_BENCH, false)
 Bench_Time :: enum {
-    catalog, discovery, parse_waves, syntax_tasks, deferred_syntax, index_load, index_save,
+    transfer_build, transfer_fallback, catalog, discovery, parse_waves, syntax_tasks, deferred_syntax, index_load, index_save,
     index, declarations, procedures, linking, points_to, field_versions, field_emit, field_origins,
     point_setup, point_wave, point_fallback, field_prepare, field_closure, field_receivers, field_schedule, field_bodies, field_flush,
     allocator_groups, allocator_slices, allocator_roles, allocator_plan, other_origins, release_seeds,
@@ -26,6 +26,9 @@ Bench_Time :: enum {
     flow_tasks, trace_tasks, search_tasks, search_batch, order_tasks, lifetime_tasks,
 }
 Bench_Count :: enum {
+    transfer_queries, transfer_hits, transfer_entries, transfer_rows, transfer_retries, transfer_order_declines, transfer_one_off,
+    transfer_names, transfer_ancestors, transfer_interfaces, transfer_owners,
+    transfer_avoided_states, transfer_avoided_edges, transfer_arena_bytes,
     probe_steps, probe_findings, map_outcomes, lifetime_origin_work, lifetime_origin_nodes, lifetime_path_nodes,
     cached_files, procedures, point_items, point_pending, slots, field_accesses,
     point_edges, point_aliases, point_access_checks, point_nodes, point_pairs,

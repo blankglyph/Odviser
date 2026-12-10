@@ -297,6 +297,10 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
     }
     origin_clock:=bench_now()
     from_store_allocations:=memory_allocation_roles(idx,roots[:])
+    owner_rows:=Cleanup_Transfers{index=idx,family=.Owner,roles=from_store_allocations,facts=facts}
+    exact_rows:=Cleanup_Transfers{index=idx,family=.Owner_Exact,roles=from_store_allocations,facts=facts}
+    defer cleanup_transfer_destroy(&owner_rows)
+    defer cleanup_transfer_destroy(&exact_rows)
     query:=Cleanup_Origin_Query{facts=facts,allocator=persistent}
     options:=Cleanup_Flow_Options{backward=true,roles=from_store_allocations,origins=&query}
     releases:=make([]Cleanup_Origins,len(idx.releases))
@@ -328,12 +332,11 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             by_evidence[release.evidence]=i
             mem.dynamic_arena_reset(&work)
             seed:=cleanup_fact(release.evidence,1)
-            _=cleanup_flow(s,idx.backward,[]int{seed},options)
+            _=cleanup_transfer_flow(&owner_rows,s,[]int{seed},&query)
             if len(query.result.frames)==0 { continue }
             releases[i]=query.result; exact_releases[i]=query.result
             if len(idx.uncertain_receiver)>0 {
-                exact:=options; exact.definite_receivers=true
-                _=cleanup_flow(s,idx.backward,[]int{seed},exact)
+                _=cleanup_transfer_flow(&exact_rows,s,[]int{seed},&query)
                 exact_releases[i]=query.result
             }
         }
@@ -342,6 +345,8 @@ memory_owner_releases :: proc(s:^Cleanup_Search,o:^Memory_Overview,stored:^Clean
             append(list,Release_Path{i,memory_frames(&exact_releases[i],alloc),frames[:]})
         }
     }
+    cleanup_transfer_destroy(&owner_rows)
+    cleanup_transfer_destroy(&exact_rows)
     bench_end(.owner_release_origins,origin_clock)
     // Build a shared summary only after repeated store searches have done
     // enough work to pay for it. Small overviews keep the direct traversal.
@@ -539,8 +544,9 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     arenas:=make([dynamic]int)
     for id in idx.arena_values { if !cleanup_native_temp(idx,id) { append(&arenas,id) } }
     slice.sort(arenas[:])
+    ancestry:=Cleanup_Transfers{index=idx,family=.Ancestors}
     for id in arenas {
-        ancestors:=cleanup_flow(&s,idx.backward,[]int{cleanup_fact(id,0)},{backward=true},profile=.Ancestors,owner=id)
+        ancestors:=cleanup_transfer_flow(&ancestry,&s,[]int{cleanup_fact(id,0)},profile=.Ancestors,owner=id)
         derived:=false
         for fact in ancestors {
             other:=cleanup_fact_value(fact)
@@ -556,6 +562,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         append(&g.seeds,cleanup_fact(id,0))
     }
 
+    cleanup_transfer_destroy(&ancestry)
     // The context allocator a procedure receives from outside the project:
     // the heap by default, unless an unindexed caller overrides it.
     for id,label in idx.boundary_domains {
@@ -906,6 +913,8 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     drops:=loop_drop_sites(idx)
     handoffs:=boundary_outcome_sites(idx)
     bench_lap(.store_escape_origins,&phase_clock)
+    name_rows:=Cleanup_Transfers{index=idx,family=.Names}
+    defer cleanup_transfer_destroy(&name_rows)
     pending_names:=make([dynamic]Memory_Name_Request)
     memory_progress_begin(progress,.Allocations,len(idx.allocations))
     for alloc,i in idx.allocations {
@@ -964,9 +973,10 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         }
         if memory.fate==.Mixed {
             context.allocator=mem.dynamic_arena_allocator(&work)
-            memory_name_results(&s,alloc,memory.outcomes[:],i,&pending_names)
+            memory_name_results(&s,alloc,memory.outcomes[:],i,&pending_names,&name_rows)
         }
     }
+    cleanup_transfer_destroy(&name_rows)
     memory_name_retries(&s,&o,pending_names[:],&work)
     // Keep the original allocation and outcome order. Warning labels use
     // the selected return slot, so emit them only after all names are known.

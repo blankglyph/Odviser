@@ -61,7 +61,10 @@ def stage(root, folder):
 def build(root, folder):
     stage(root, folder)
     exe = folder / ("capture.exe" if os.name == "nt" else "capture")
-    subprocess.run(["odin","build","src/app","-o:minimal","-out:"+str(exe)], cwd=folder, check=True)
+    flags = []
+    if (folder/"src/engine/cleanup_transfers.odin").exists() and os.environ.get("ODVISER_COMPARE_TRANSFERS") == "1":
+        flags.append("-define:ODVISER_VERIFY_TRANSFERS=true")
+    subprocess.run(["odin","build","src/app","-o:minimal","-out:"+str(exe),*flags], cwd=folder, check=True)
     if os.name == "nt":
         vendor = Path(subprocess.check_output(["odin", "root"], text=True).strip())/"vendor/sdl3"
         for name in ("SDL3.dll", "ttf/SDL3_ttf.dll"):

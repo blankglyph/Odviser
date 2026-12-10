@@ -466,8 +466,9 @@ allocator_resolve_interfaces :: proc(idx:^Cleanup_Index) {
     origins:=make(map[int][dynamic]int)
     for id,root in seeds { group:=origins[root]; append(&group,cleanup_fact(id,0)); origins[root]=group }
     search:=Cleanup_Search{index=idx}
+    transfers:=Cleanup_Transfers{index=idx,family=.Interfaces,relevant=relevant}
     for root,inputs in origins {
-        reach:=cleanup_flow(&search,idx.forward,inputs[:],{relevant=relevant})
+        reach:=cleanup_transfer_flow(&transfers,&search,inputs[:])
         for fact in reach {
             if fact%CLEANUP_LAYERS!=0 { continue }
             value:=cleanup_fact_value(fact); previous:=idx.allocator_roots[value]
@@ -481,6 +482,7 @@ allocator_resolve_interfaces :: proc(idx:^Cleanup_Index) {
             idx.allocator_limited=true; clear(&idx.allocator_roots); clear(&idx.allocator_alternatives); break
         }
     }
+    cleanup_transfer_destroy(&transfers)
     for _,info in idx.interfaces {
         if info.kind==.Tracking {
             for cfg in info.configurations {

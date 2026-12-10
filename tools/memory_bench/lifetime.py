@@ -13,12 +13,14 @@ from monitor import MIB, measure, memory
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--transfers", action="store_true", help="exercise experimental interprocedural transfers")
     args = parser.parse_args()
+    flags = [*FLAGS, "-define:ODVISER_MEMORY_TRANSFERS=true"] if args.transfers else FLAGS
     BUILD.mkdir(parents=True, exist_ok=True)
     exe = binary("lifetime")
     with (BUILD/"runner.lock").open("w+b") as lock, tempfile.TemporaryDirectory() as tmp:
         lock_file(lock)
-        subprocess.run(["odin", "build", "tools/memory_lifetime", *FLAGS, "-out:"+str(exe)],
+        subprocess.run(["odin", "build", "tools/memory_lifetime", *flags, "-out:"+str(exe)],
                        cwd=ROOT, check=True)
         folder = Path(tmp)
         cmd = [exe]
@@ -43,7 +45,7 @@ def main():
         if [(x["cycle"], x["phase"]) for x in samples] != [
                 (i, p) for i in range(4) for p in ("fresh","refresh","cancel","cancel_search","cancel_hazards","cache","retired")]:
             raise SystemExit("Incomplete lifecycle")
-        result.update(samples=samples, datasets=datasets, hardware=hardware(), flags=FLAGS,
+        result.update(samples=samples, datasets=datasets, hardware=hardware(), flags=flags,
                       sha256=hashlib.sha256(exe.read_bytes()).hexdigest())
         with args.output.open("x") as f:
             json.dump(result, f, indent=2)

@@ -201,12 +201,12 @@ cleanup_origin_parents :: proc(out:^Cleanup_Origins,pending:^[dynamic]int,parent
 cleanup_flow :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:=Cleanup_Flow_Options{},work_limit:=CLEANUP_FLOW_LIMIT,profile:=Bench_Allocation.None,owner:= -1) -> Cleanup_Reached {
     if options.plan.offsets!=nil {
         assert(options.path==0 && !options.backward && options.mask!=0)
-        return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,true)
+        return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,true,false,nil)
     }
-    return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,false)
+    return cleanup_walk(s,edges,seeds,options,work_limit,profile,owner,false,false,nil)
 }
 
-cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:Cleanup_Flow_Options,work_limit:int,profile:Bench_Allocation,owner:int,$planned:bool) -> Cleanup_Reached {
+cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:Cleanup_Flow_Options,work_limit:int,profile:Bench_Allocation,owner:int,$planned,$reuse:bool,transfer:^Transfer_Attempt) -> Cleanup_Reached {
     bench_begin:=bench_now(); defer bench_end(.flow_tasks,bench_begin)
     idx:=s.index
     when MEMORY_BENCH { bench_seeds(seeds,options,work_limit) }
@@ -262,6 +262,12 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
             s.limited=true
             if options.origins!=nil { options.origins.result={limited=true} }
             return reached
+        }
+        when reuse {
+            if transfer.count>0 && len(f.work)>transfer.bound-transfer.count {
+                transfer.retry=true
+                return reached
+            }
         }
         // An open path can take every return that a specific invocation
         // can, and enters nested calls with an unrestricted parent. Skip
@@ -321,6 +327,16 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
             } else if edge.call>0 {
                 if allocator && (options.retired_calls[edge.call] || !cleanup_call_allowed(idx,options.reset,edge.call)) { continue }
                 _,waiting,_,_:=map_entry(&f.callers,target); append(waiting,Cleanup_Caller{entry,edge.call})
+                when reuse {
+                    if len(f.work)<=transfer.bound && len(transfer.batch.rows)>0 {
+                        if row,known:=transfer.batch.rows[target]; known {
+                            cleanup_transfer_apply(transfer,&f,target)
+                            if transfer.retry { return reached }
+                            for exit in row.exits[edge.call] { cleanup_propagate(&f,entry,exit) }
+                            continue
+                        }
+                    }
+                }
                 cleanup_propagate(&f,target,target)
                 // Reuse exits the callee already reached from this entry.
                 if done,ok:=f.returns[target]; ok {
@@ -344,6 +360,12 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
                     for c in waiting { if c.call==call { cleanup_propagate(&f,c.entry,target) } }
                 }
             }
+        }
+    }
+    when reuse {
+        if !s.limited {
+            cleanup_transfer_finish(transfer,&f,edges)
+            if transfer.retry { return reached }
         }
     }
     if options.origins!=nil && options.origins.prepare_stores!=nil {

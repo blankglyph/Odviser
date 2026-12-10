@@ -72,7 +72,7 @@ def stage(temp, revision):
     expected_limited:=false
     name_allocator:=context.allocator
     pending_names:=make([dynamic]Memory_Name_Request)""")
-    call = "            memory_name_results(&s,alloc,memory.outcomes[:],i,&pending_names)"
+    call = "            memory_name_results(&s,alloc,memory.outcomes[:],i,&pending_names,&name_rows)"
     source = replace_once(source, call, """
             expected_names[i]=slice.clone(memory.outcomes[:],name_allocator)
             expected_search:=Cleanup_Search{index=idx,first_state=s.first_state}
@@ -115,13 +115,15 @@ def stage(temp, revision):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
+    parser.add_argument("--compare-transfers", action="store_true", help="also check each eligible flow against the direct solver")
     args = parser.parse_args()
     pin = (HERE/"equivalence/reference.txt").read_text().strip()
     with tempfile.TemporaryDirectory(prefix="odviser-query-check-") as folder:
         root = Path(folder)
         driver = stage(root, pin)
         binary = root/("verify.exe" if sys.platform=="win32" else "verify")
-        subprocess.run(["odin","build",driver,"-o:speed","-define:ODVISER_MEMORY_BENCH=true",
+        flags = ["-define:ODVISER_VERIFY_TRANSFERS=true"] if args.compare_transfers else []
+        subprocess.run(["odin","build",driver,"-o:speed","-define:ODVISER_MEMORY_BENCH=true",*flags,
                         "-define:ODVISER_VERIFY_OUTCOMES=true","-out:"+str(binary)], cwd=root, check=True)
         project = root/"source"
         project.mkdir()
@@ -143,7 +145,8 @@ def main():
             raise SystemExit("expected paired trace calls")
         print(json.dumps(dict(reference=pin, dataset=fingerprint(project), checked=checked[0],
                               traces=pairs, outcomes=data["outcomes"],
-                              names=data["calls"]["name_probe"], limits=data["limits"]),indent=2))
+                              names=data["calls"]["name_probe"], limits=data["limits"],
+                              transfers={k:v for k,v in data["counts"].items() if k.startswith("transfer_")}),indent=2))
 
 
 if __name__ == "__main__":
