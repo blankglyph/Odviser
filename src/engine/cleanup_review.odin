@@ -2995,9 +2995,50 @@ cleanup_stopping :: proc(idx:^Cleanup_Index)->bool {
 }
 build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil,progress:^Memory_Progress=nil) -> Cleanup_Index {
     index_clock:=bench_now(); defer bench_end(.index,index_clock)
+    idx:=cleanup_grow_index(c,include_tests,measure_selectors,stop,progress,index_clock)
+    // Only these flat tables are built on the heap. They contain value
+    // records and indices, never pointers into each other's buffers. Move
+    // one at a time, including on cancellation, before publishing the index.
+    freeze :: proc(rows:^[dynamic]$T) {
+        old:=rows^
+        rows^=slice.clone_to_dynamic(old[:])
+        delete(old)
+    }
+    freeze_map :: proc(m:^map[$K]$V) {
+        old:=m^
+        m^=make(map[K]V,cap(old))
+        for key,value in old { m^[key]=value }
+        delete(old)
+    }
+    freeze(&idx.evidence)
+    freeze(&idx.fields)
+    freeze(&idx.reads)
+    freeze(&idx.stores)
+    freeze(&idx.local_bindings)
+    freeze(&idx.dereferences)
+    freeze(&idx.borrow_uses)
+    freeze(&idx.reference_accesses)
+    freeze_map(&idx.order_field_inputs)
+    freeze_map(&idx.order_exit_guards)
+    freeze_map(&idx.order_guards)
+    freeze_map(&idx.receiver_edges)
+    return idx
+}
+
+@(private="file")
+cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:^bool,progress:^Memory_Progress,index_clock:i64) -> Cleanup_Index {
     phase_clock:=index_clock
     memory_progress_begin(progress,.Indexing)
     idx:=Cleanup_Index{names=make(map[string]int),forward={allocator=context.allocator},backward={allocator=context.allocator},call_sites=make(map[int]Cleanup_Site)}
+    heap:=runtime.heap_allocator()
+    idx.evidence.allocator=heap; idx.fields.allocator=heap
+    idx.reads.allocator=heap; idx.stores.allocator=heap
+    idx.local_bindings.allocator=heap; idx.dereferences.allocator=heap
+    idx.borrow_uses.allocator=heap; idx.reference_accesses.allocator=heap
+    idx.order_field_inputs=make(map[int]int,heap)
+    idx.order_exit_guards=make(map[[2]int]Cleanup_Predicate,heap)
+    idx.order_guards=make(map[[2]int]Cleanup_Predicate,heap)
+    idx.receiver_edges=make(map[[2]int]Cleanup_Receiver_Edge,heap)
     idx.call_bindings=make(map[int]map[int]Cleanup_Saved_Binding)
     idx.stop=stop
     idx.opaque_sites=make(map[int]Cleanup_Site)
@@ -3038,21 +3079,25 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
     mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
     defer mem.dynamic_arena_destroy(&scratch)
     builder_arena:mem.Dynamic_Arena
-    mem.dynamic_arena_init(&builder_arena,runtime.heap_allocator(),runtime.heap_allocator())
+    builder_blocks:Bench_Backing
+    backing:=bench_backing(&builder_blocks)
+    when MEMORY_BENCH { defer bench_release(&builder_blocks) }
+    mem.dynamic_arena_init(&builder_arena,backing,backing)
     defer mem.dynamic_arena_destroy(&builder_arena)
+    when MEMORY_BENCH { defer { bench_storage.builder=bench_region(&builder_blocks) } }
     work:=mem.dynamic_arena_allocator(&builder_arena)
     b:=Cleanup_Builder{
-        index=&idx,catalog=c,procs=make(map[int]Cleanup_Proc),targets=make(map[string]int),
+        index=&idx,catalog=c,procs=make(map[int]Cleanup_Proc,work),targets=make(map[string]int,work),
         declarations=make(map[string]int,work),forwarded_callees=make(map[string]Cleanup_Callee,work),
         selected_groups=make(map[Source_Location]string,work),
         return_offsets=make(map[int]Cleanup_Displacement,work),
         literal_counts=make(map[[2]int]int,work),
         call_offsets=make(map[[2]int]Cleanup_Displacement,work),
         call_operands=make(map[[3]int]int,work),
-        calls=make(map[Source_Location]int),imports=make(map[^ast.File]map[string]string),
-        packages=make(map[^ast.File]map[string]string),field_types=make(map[string]string),
-        types=make(map[string]bool),globals=make(map[string]int),scratch=mem.dynamic_arena_allocator(&scratch),
-        field_text=make(map[string]string),owns=make(map[string]bool),
+        calls=make(map[Source_Location]int,work),imports=make(map[^ast.File]map[string]string,work),
+        packages=make(map[^ast.File]map[string]string,work),field_types=make(map[string]string),
+        types=make(map[string]bool,work),globals=make(map[string]int,work),scratch=mem.dynamic_arena_allocator(&scratch),
+        field_text=make(map[string]string,work),owns=make(map[string]bool,work),
         field_identities=make(map[string]string,work),type_identities=make(map[int]string,work),
         parameter_identities=make(map[^Catalog_Entry][]string,work),
         foreign_apis=make(map[^Catalog_Entry]string,work),
@@ -3074,7 +3119,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
         optional_contexts=make(map[int]bool,work),absent_context=cleanup_id(&idx),
         record_declarations=make(map[string]^Catalog_Entry,work),
         collection_types=make(map[string]^Catalog_Entry,work),
-        proc_values=make(map[int]int),indirect_at=make(map[Source_Location]int),
+        proc_values=make(map[int]int,work),indirect_at=make(map[Source_Location]int,work),
         callback_inputs=make(map[int]int,work),
         external_procs=make(map[string]int,work),inactive_procs=make(map[string]int,work),signatures=make(map[string]^ast.Proc_Type,work),signature_scopes=make(map[^ast.Proc_Type]^Catalog_Entry,work),callable_fields=make(map[string][dynamic]string,work),
         library_calls=make(map[Source_Location]int,work),library_models=make(map[int]Cleanup_Library,work),
@@ -3106,9 +3151,9 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
             if _,exists:=library_targets[e.key]; exists { library_targets[e.key]= -1 } else { library_targets[e.key]=i+1 }
         }
         if e.kind==.Import && e.active {
-            aliases:=b.imports[e.file]; if aliases==nil { aliases=make(map[string]string) }
+            aliases:=b.imports[e.file]; if aliases==nil { aliases=make(map[string]string,work) }
             aliases[e.name]=e.signature; b.imports[e.file]=aliases
-            packages:=b.packages[e.file]; if packages==nil { packages=make(map[string]string) }
+            packages:=b.packages[e.file]; if packages==nil { packages=make(map[string]string,work) }
             packages[e.name]=destinations[e.source]; b.packages[e.file]=packages
         }
         if !e.project_source || !e.active || e.test_file && !include_tests { continue }

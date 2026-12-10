@@ -81,3 +81,9 @@ Use `python tools/memory_bench/run.py --mode inspection --project sample=tests/f
 - `first_lookup` covers obtaining the evidence lookup after publication. `lifetime_index` covers its construction on a fresh overview. A warm inspection builds it before ready. `first_outcome`, `first_warning` and `repeat_outcome` measure path selections. `first_reset` includes `reset_dispatch` and completion. `probe_steps`, `probe_findings` and `map_outcomes` are sanity signals, not full equivalence checks. A missing required probe or mismatched map outcome count fails the candidate sample.
 - `local_reads` and `local_duplicates` are subintervals of local hazards. `order_slice`, `order_graph`, `order_arguments` and `order_batch` are within order. `store_collect` sums worker time inside store traversal. `summary_rows`, `warning_sort` and `summary_counts` are nested in summaries, as is `allocator_lifetimes`. Avoid adding inclusive and nested times.
 - `lifetime_origins` includes reset matching, measured separately in `lifetime_resets`. `lifetime_paths` covers the forward search. Both sum overlapping workers and also include any instrumented post-ready outcome query. The headless probes do not measure frame time.
+
+## Storage and generation lifetimes
+
+The engine report's `storage` object contains region backing counts and byte totals, RSS samples, graph capacity, map payload and reservation, array spare bytes, string volume and wire capacity. Use cold saves to measure encoding. Region peaks overlap, and cumulative allocations can include superseded buffers. A warm hit bypasses construction and encoding. Compare a cold run and its warm result with `--warm`.
+
+Run `python tools/memory_bench/lifetime.py --output build/memory-bench/lifetime.json` for a serial release probe alternating private generated projects. It reports process high water, RSS before and after analysis disposal, and analysis arena storage for refresh, cancellation and cached reopen.

@@ -1,6 +1,7 @@
 package engine
 
 import "base:runtime"
+import "core:mem"
 import "core:os"
 import "core:fmt"
 import "core:hash"
@@ -111,26 +112,8 @@ publish_staged_metadata :: proc(tmp,path:string,replace_existing,require_new:boo
 // Keep the temporary file beside the destination for atomic publication.
 // The caller owns it until it is renamed or removed.
 stage_metadata_file :: proc(path:string,data:[]u8,allocator:=context.allocator,owner:=Project_Root{}) -> (string,string) {
-    if err:=validate_plain_path(path); err!="" { return "",err }
-    dir:=filepath.dir(path)
-    parent,failure:=metadata_parent(owner,path,true)
+    file,tmp,failure:=open_metadata_stage(path,allocator,owner)
     if failure!="" { return "",failure }
-    defer close_directory_handle(parent)
-    file:^os.File; tmp:string
-    when ODIN_OS!=.Windows {
-        if parent!={} {
-            name:=fmt.tprintf(".odviser-%d-%d-%d.tmp",os.get_pid(),time.now()._nsec,sync.atomic_add(&temporary_project_sequence,1))
-            file,failure=open_metadata_at(parent,name,true)
-            if failure!="" { return "",failure }
-            tmp=strings.clone(join_path(dir,name),allocator)
-        }
-    }
-    if file==nil {
-        if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return "",fmt.aprintf("Cannot create %s: %v",dir,err) }
-        err:os.Error
-        file,err=os.create_temp_file(dir,".odviser-*.tmp"); if err!=nil { return "",fmt.aprintf("Cannot create a temporary file in %s: %v",dir,err) }
-        tmp=strings.clone(os.name(file),allocator)
-    }
     written,write_err:=os.write(file,data)
     close_err:=os.close(file)
     if write_err!=nil || close_err!=nil || written!=len(data) {
@@ -138,6 +121,29 @@ stage_metadata_file :: proc(path:string,data:[]u8,allocator:=context.allocator,o
         return "",fmt.aprintf("Cannot finish writing %s",path)
     }
     return tmp,""
+}
+open_metadata_stage :: proc(path:string,allocator:mem.Allocator,owner:Project_Root) -> (^os.File,string,string) {
+    if err:=validate_plain_path(path); err!="" { return nil,"",err }
+    dir:=filepath.dir(path)
+    parent,failure:=metadata_parent(owner,path,true)
+    if failure!="" { return nil,"",failure }
+    defer close_directory_handle(parent)
+    file:^os.File; tmp:string
+    when ODIN_OS!=.Windows {
+        if parent!={} {
+            name:=fmt.tprintf(".odviser-%d-%d-%d.tmp",os.get_pid(),time.now()._nsec,sync.atomic_add(&temporary_project_sequence,1))
+            file,failure=open_metadata_at(parent,name,true)
+            if failure!="" { return nil,"",failure }
+            tmp=strings.clone(join_path(dir,name),allocator)
+        }
+    }
+    if file==nil {
+        if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return nil,"",fmt.aprintf("Cannot create %s: %v",dir,err) }
+        err:os.Error
+        file,err=os.create_temp_file(dir,".odviser-*.tmp"); if err!=nil { return nil,"",fmt.aprintf("Cannot create a temporary file in %s: %v",dir,err) }
+        tmp=strings.clone(os.name(file),allocator)
+    }
+    return file,tmp,""
 }
 load_project :: proc(root:string) -> (p:Project,err:string) {
     return load_project_file(project_path(root))

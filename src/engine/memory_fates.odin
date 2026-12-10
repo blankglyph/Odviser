@@ -1,6 +1,7 @@
 package engine
 
 import "core:slice"
+import "base:runtime"
 import "core:mem"
 
 // Each search records a finite graph of caller frames at the allocation.
@@ -120,10 +121,15 @@ memory_origins :: proc(s:^Cleanup_Search,seeds:[]int,facts:map[int]int,roles:[]u
 memory_release_origins :: proc(s:^Cleanup_Search,effects:[]Memory_Release_Effect,facts:map[int]int,roles:[]u8) -> (Cleanup_Origins,Cleanup_Origins) {
     bench_begin:=bench_now(); defer bench_end(.release_origins,bench_begin)
     idx:=s.index
-    coverage:=make(map[[2]int]Cleanup_Predicate)
-    definite,possible:[dynamic]int
+    // Splitting a release can fill the entire flow budget. These buffers
+    // are not part of either returned origin graph.
+    heap:=runtime.heap_allocator()
+    coverage:=make(map[[2]int]Cleanup_Predicate,heap)
+    definite:=make([dynamic]int,heap)
+    possible:=make([dynamic]int,heap)
     Work :: struct { value:int, guard:Cleanup_Predicate }
-    work:=[dynamic]Work{}
+    work:=make([dynamic]Work,heap)
+    defer { delete(work); delete(coverage); delete(definite); delete(possible) }
     split_limited:=false
     for release,i in idx.releases {
         if release.evidence==0 { continue }

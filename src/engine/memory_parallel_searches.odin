@@ -93,11 +93,15 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
     for {
         i:=sync.atomic_add(&job.next,1)
         if i>=len(job.tasks) || cleanup_stopping(idx) { return }
-        if w.first_state==nil {
+        task:=job.tasks[i]
+        // Compiled stores have their own compact visited set. The fallback
+        // and the differential oracle still require the full state vector.
+        compiled:=task.query==.Store && inputs.store_plan!=nil && inputs.store_plan.ready
+        if w.first_state==nil && (!compiled || #config(ODVISER_VERIFY_STORE_PLAN,false)) {
             w.first_state=make([]int,idx.next+1,runtime.heap_allocator()); w.owns_first_state=true
         }
         task_clock:=bench_now()
-        task:=job.tasks[i]; r:=&job.results[i]
+        r:=&job.results[i]
         search:=Cleanup_Search{index=idx,first_state=w.first_state}
         switch task.query {
         case .Reach:

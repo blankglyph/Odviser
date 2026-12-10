@@ -11,7 +11,10 @@ main :: proc() {
         if len(os.args)!=3 { fmt.eprintln("Expected source and isolated workspace"); os.exit(2) }
         e.bench_start()
         arena: mem.Dynamic_Arena
-        mem.dynamic_arena_init(&arena)
+        backing:e.Bench_Backing
+        blocks:=e.bench_backing(&backing)
+        defer e.bench_release(&backing)
+        mem.dynamic_arena_init(&arena,blocks,blocks)
         defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
         root:=e.absolute_path(os.args[1])
@@ -26,7 +29,9 @@ main :: proc() {
         hit:=e.load_memory_cache(path,key,&idx,&overview)
         if !hit {
             idx=e.build_cleanup_index(&c)
+            e.bench_storage.rss_after_index=e.bench_resident()
             overview=e.memory_overview(&idx,&c)
+            e.bench_storage.rss_after_overview=e.bench_resident()
         }
         if e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
                                    imported_directories=c.imported_directories[:])!=0 {
@@ -34,6 +39,7 @@ main :: proc() {
         }
         ready:=e.bench_now()
         if !hit { _=e.save_memory_cache(path,key,&idx,&overview) }
+        e.bench_storage.root=e.bench_region(&backing)
         e.bench_emit(&c,&idx,&overview,hit,first,ready,&arena)
     } else {
         fmt.eprintln("Build with -define:ODVISER_MEMORY_BENCH=true"); os.exit(2)

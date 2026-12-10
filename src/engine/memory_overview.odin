@@ -194,15 +194,21 @@ memory_graph_slice :: proc(edges:Cleanup_Graph,seeds:[]int,highest:int,measure_n
 
 // Existing bits must already be closed under these same edges.
 memory_extend_slice :: proc(edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measure_names:=false) {
-    queue:[dynamic]int
+    if u64(len(reached))<=u64(max(u32)) { memory_slice_queue(u32,edges,seeds,reached,measure_names) }
+    else { memory_slice_queue(int,edges,seeds,reached,measure_names) }
+}
+
+memory_slice_queue :: proc($ID:typeid,edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measure_names:bool) {
+    queue:=make([dynamic]ID,runtime.heap_allocator())
+    defer delete(queue)
     for seed in seeds {
-        if seed!=0 && !reached[seed] { reached[seed]=true; append(&queue,seed) }
+        if seed!=0 && !reached[seed] { reached[seed]=true; append(&queue,ID(seed)) }
     }
     for head:=0;head<len(queue);head+=1 {
-        links:=cleanup_edges(edges,queue[head])
+        links:=cleanup_edges(edges,int(queue[head]))
         for arc in links {
             to:=abs(arc.endpoint)
-            if !reached[to] { reached[to]=true; append(&queue,to) }
+            if !reached[to] { reached[to]=true; append(&queue,ID(to)) }
         }
     }
     if measure_names { bench_add(.name_slice_values,len(queue)) }
@@ -213,14 +219,26 @@ memory_extend_slice :: proc(edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measu
 // a map key unless a containment edge put it there. Backward store queries
 // can skip the many impossible nesting roles before exploring any callers.
 memory_allocation_roles :: proc(idx:^Cleanup_Index,roots:[]int) -> []u8 {
+    if memory_roles_fit_u32(idx.next) { return memory_role_queue(u32,idx,roots) }
+    return memory_role_queue(int,idx,roots)
+}
+
+// Check the largest possible layered fact before narrowing, without
+// multiplying an unchecked value. Node and evidence IDs stay native.
+memory_roles_fit_u32 :: proc(highest:int)->bool {
+    return highest>=0 && u64(highest)<=(u64(max(u32))-(CLEANUP_LAYERS-1))/CLEANUP_LAYERS
+}
+
+memory_role_queue :: proc($ID:typeid,idx:^Cleanup_Index,roots:[]int)->[]u8 {
     roles:=make([]u8,idx.next+1)
-    work:[dynamic]int
+    work:=make([dynamic]ID,runtime.heap_allocator())
+    defer delete(work)
     for root in roots {
-        if roles[root]==0 { roles[root]=1<<1; append(&work,cleanup_fact(root,1)) }
+        if roles[root]==0 { roles[root]=1<<1; append(&work,ID(cleanup_fact(root,1))) }
     }
     for head:=0;head<len(work);head+=1 {
         if head%4096==0 && cleanup_stopping(idx) { break }
-        fact:=work[head]
+        fact:=int(work[head])
         edges:=cleanup_edges(idx.forward,cleanup_fact_value(fact))
         for arc in edges {
             edge:=cleanup_expand(arc)
@@ -229,7 +247,7 @@ memory_allocation_roles :: proc(idx:^Cleanup_Index,roots:[]int) -> []u8 {
                 bit:=u8(1)<<uint(layers[i])
                 if roles[edge.to] & bit==0 {
                     roles[edge.to]|=bit
-                    append(&work,cleanup_fact(edge.to,layers[i]))
+                    append(&work,ID(cleanup_fact(edge.to,layers[i])))
                 }
             }
         }
@@ -481,8 +499,12 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         allocations=make([dynamic]Memory_Allocation,len(idx.allocations),out),procedures=make([dynamic]Memory_Procedure,out),
         warnings=make([dynamic]Memory_Warning,out)}
     scratch:mem.Dynamic_Arena
-    mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
+    backing:Bench_Backing
+    blocks:=bench_backing(&backing)
+    when MEMORY_BENCH { defer bench_release(&backing) }
+    mem.dynamic_arena_init(&scratch,blocks,blocks)
     defer mem.dynamic_arena_destroy(&scratch)
+    when MEMORY_BENCH { defer { bench_storage.overview=bench_region(&backing) } }
     context.allocator=mem.dynamic_arena_allocator(&scratch)
 
     names:=make(map[int]string)
@@ -627,8 +649,16 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     defer memory_free_allocator_plan(&inputs.allocator_plan)
     bench_lap(.allocator_plan,&phase_clock)
     outputs:=make([]mem.Dynamic_Arena,memory_search_worker_count())
-    for &output in outputs { mem.dynamic_arena_init(&output,runtime.heap_allocator(),runtime.heap_allocator()) }
-    defer for &output in outputs { mem.dynamic_arena_destroy(&output) }
+    workers:[3]Bench_Backing
+    for &output,i in outputs {
+        heap:=bench_backing(&workers[i])
+        mem.dynamic_arena_init(&output,heap,heap)
+    }
+    defer for &output,i in outputs {
+        when MEMORY_BENCH { bench_storage.worker_outputs[i]=bench_region(&workers[i]) }
+        mem.dynamic_arena_destroy(&output)
+        when MEMORY_BENCH { bench_release(&workers[i]) }
+    }
     tasks:=make([]Memory_Search_Task,len(groups))
     for g,gi in groups { tasks[gi]={owner=gi,query=.Reach,seeds=g.seeds[:],advance=true} }
     found:=memory_run_searches(&inputs,tasks,outputs,s.first_state,progress)

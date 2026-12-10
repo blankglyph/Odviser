@@ -6,7 +6,6 @@ import "core:mem"
 import "core:os"
 import "core:path/filepath"
 import "core:reflect"
-import "core:strings"
 import "core:sync"
 
 // A static overview and its query index form one snapshot. Their integer IDs
@@ -59,6 +58,7 @@ Memory_Wire_Object :: struct { data:rawptr, plan:^Memory_Wire_Type }
 Memory_Wire :: struct {
     reading,failed:bool, stop:^bool, budget:int,
     reader:Cache_Reader, writer:Cache_Writer,
+    file:^os.File, window:[]u8, unread,written:int, hash:xxhash.XXH64_state,
     strings:[dynamic]string, object_ids:map[rawptr]int, objects:[dynamic]Memory_Wire_Object,
     plans:map[typeid]^Memory_Wire_Type, scratch:mem.Allocator,
 }
@@ -107,19 +107,75 @@ memory_wire_plan :: proc(w:^Memory_Wire,info:^runtime.Type_Info) -> ^Memory_Wire
 memory_wire_init :: proc(w:^Memory_Wire,arena:^mem.Dynamic_Arena) {
     w.scratch=mem.dynamic_arena_allocator(arena)
     w.plans=make(map[typeid]^Memory_Wire_Type,w.scratch)
-    w.writer.ids=make(map[string]u32,w.scratch)
-    w.strings.allocator=w.scratch; w.objects.allocator=w.scratch
-    w.object_ids=make(map[rawptr]int,w.scratch)
+    // The dictionaries grow with distinct records. Retire old buckets on
+    // growth. Only the decoded contents outlive the wire operation.
+    heap:=runtime.heap_allocator()
+    w.writer.ids=make(map[string]u32,heap)
+    w.strings.allocator=heap; w.objects.allocator=heap
+    w.object_ids=make(map[rawptr]int,heap)
+}
+memory_wire_destroy :: proc(w:^Memory_Wire) {
+    delete(w.writer.ids); delete(w.object_ids)
+    delete(w.strings); delete(w.objects)
 }
 memory_wire_stopped :: proc(w:^Memory_Wire) -> bool {
-    w.failed=w.failed || w.stop!=nil && sync.atomic_load(w.stop) || len(w.writer.body)>MEMORY_CACHE_MAX_FILE
+    w.failed=w.failed || w.stop!=nil && sync.atomic_load(w.stop) || w.written+len(w.writer.body)>MEMORY_CACHE_MAX_FILE-size_of(Memory_Cache_Header)
     return w.failed
 }
+// Keep the wire format and the checked, atomic metadata publication path.
+// A scalar varint needs at most ten bytes. Larger spans cross as many
+// windows as necessary, including a single string larger than the window.
+MEMORY_WIRE_WINDOW :: mem.Megabyte
+
+memory_wire_flush :: proc(w:^Memory_Wire) {
+    bytes:=w.writer.body[:]
+    if memory_wire_stopped(w) || len(bytes)==0 { return }
+    n,err:=os.write(w.file,bytes)
+    if err!=nil || n!=len(bytes) || xxhash.XXH64_update(&w.hash,bytes)!=.None {
+        w.failed=true
+        return
+    }
+    w.written+=n
+    clear(&w.writer.body)
+}
+
+memory_wire_remaining :: #force_inline proc(w:^Memory_Wire)->int {
+    return w.unread+len(w.reader.data)-w.reader.at
+}
+
+memory_wire_fill :: proc(w:^Memory_Wire)->bool {
+    if memory_wire_stopped(w) || w.unread<=0 { w.failed=true; return false }
+    data:=w.window[:min(w.unread,len(w.window))]
+    n,err:=os.read_full(w.file,data)
+    if err!=nil || n!=len(data) || xxhash.XXH64_update(&w.hash,data)!=.None { w.failed=true; return false }
+    w.reader={data=data,ok=true}
+    w.unread-=n
+    return true
+}
+
+memory_wire_byte :: #force_inline proc(w:^Memory_Wire)->u8 {
+    if w.reader.at==len(w.reader.data) && !memory_wire_fill(w) { return 0 }
+    b:=w.reader.data[w.reader.at]; w.reader.at+=1
+    return b
+}
+
 memory_wire_uint :: #force_inline proc(w:^Memory_Wire,value:int) -> int {
     if w.reading {
-        n:=cr_varuint(&w.reader); if !w.reader.ok { w.failed=true }; return n
+        if len(w.reader.data)-w.reader.at>=5 {
+            n:=cr_varuint(&w.reader); if !w.reader.ok { w.failed=true }; return n
+        }
+        n:u32
+        for shift:u32=0; shift<=28; shift+=7 {
+            b:=memory_wire_byte(w)
+            if w.failed || shift==28 && b>15 { w.failed=true; return 0 }
+            n|=u32(b&127)<<shift
+            if b<128 { return int(n) }
+        }
+        w.failed=true; return 0
     }
     if value<0 || u64(value)>u64(max(u32)) { w.failed=true; return 0 }
+    if len(w.writer.body)+5>cap(w.writer.body) { memory_wire_flush(w) }
+    if w.failed { return 0 }
     cw_varuint(&w.writer,value); return value
 }
 memory_wire_extent :: proc(w:^Memory_Wire,count,stride:int) -> bool {
@@ -129,9 +185,21 @@ memory_wire_extent :: proc(w:^Memory_Wire,count,stride:int) -> bool {
 }
 memory_wire_bytes :: proc(w:^Memory_Wire,ptr:rawptr,size:int) {
     bytes:=mem.byte_slice(ptr,size)
-    if w.reading {
-        copy(bytes,cr_take(&w.reader,size)); w.failed= !w.reader.ok
-    } else { append(&w.writer.body,..bytes) }
+    for len(bytes)>0 && !w.failed {
+        if w.reading {
+            if w.reader.at==len(w.reader.data) && !memory_wire_fill(w) { return }
+            n:=copy(bytes,w.reader.data[w.reader.at:])
+            w.reader.at+=n; bytes=bytes[n:]
+        } else {
+            if len(w.writer.body)==cap(w.writer.body) {
+                memory_wire_flush(w)
+                if w.failed { return }
+            }
+            n:=min(len(bytes),cap(w.writer.body)-len(w.writer.body))
+            append(&w.writer.body,..bytes[:n])
+            bytes=bytes[n:]
+        }
+    }
 }
 // Most node IDs, offsets and sentinel values take one to three bytes.
 // Keep the full width for ordinary Odin integers, including loop bounds.
@@ -139,13 +207,15 @@ memory_wire_integer :: proc(w:^Memory_Wire,value:^i64) {
     if w.reading {
         n:u64
         for shift:u32=0; shift<=63; shift+=7 {
-            b:=cr_u8(&w.reader)
-            if !w.reader.ok || shift==63 && b>1 { w.failed=true; return }
+            b:=memory_wire_byte(w)
+            if w.failed || shift==63 && b>1 { w.failed=true; return }
             n|=u64(b&127)<<shift
             if b<128 { value^=i64(n>>1) ~ -i64(n&1); return }
         }
         w.failed=true
     } else {
+        if len(w.writer.body)+10>cap(w.writer.body) { memory_wire_flush(w) }
+        if w.failed { return }
         n:=u64(value^<<1) ~ u64(value^>>63)
         for n>=128 { cw_u8(&w.writer,u8(n)|128); n>>=7 }
         cw_u8(&w.writer,u8(n))
@@ -156,17 +226,27 @@ memory_wire_string :: proc(w:^Memory_Wire,value:^string) {
         id:=memory_wire_uint(w,0)
         if id>len(w.strings) { w.failed=true; return }
         if id==len(w.strings) {
-            n:=memory_wire_uint(w,0); data:=cr_take(&w.reader,n)
-            if !w.reader.ok { w.failed=true; return }
-            append(&w.strings,strings.clone(string(data)))
+            n:=memory_wire_uint(w,0)
+            if w.failed || n>memory_wire_remaining(w) { w.failed=true; return }
+            data:=make([]u8,n)
+            memory_wire_bytes(w,raw_data(data),n)
+            if w.failed { return }
+            append(&w.strings,string(data))
         }
         value^=w.strings[id]
     } else {
         id,known:=w.writer.ids[value^]
-        if !known { id=u32(len(w.writer.ids)); w.writer.ids[value^]=id }
+        when MEMORY_BENCH {
+            bench_storage.string_bytes+=len(value^)
+            if !known { bench_storage.unique_string_bytes+=len(value^); bench_storage.unique_strings+=1 }
+        }
+        if !known {
+            if u64(len(w.writer.ids))>u64(max(u32)) { w.failed=true; return }
+            id=u32(len(w.writer.ids)); w.writer.ids[value^]=id
+        }
         memory_wire_uint(w,int(id))
         if !known {
-            memory_wire_uint(w,len(value^)); append(&w.writer.body,..transmute([]u8)value^)
+            memory_wire_uint(w,len(value^)); memory_wire_bytes(w,raw_data(value^),len(value^))
         }
     }
 }
@@ -180,6 +260,13 @@ memory_wire_items :: proc(w:^Memory_Wire,ptr:rawptr,count:int,plan:^Memory_Wire_
 }
 memory_wire_map :: proc(w:^Memory_Wire,m:^runtime.Raw_Map,p:^Memory_Wire_Type,depth:int) {
     count:=memory_wire_uint(w,runtime.map_len(m^))
+    when MEMORY_BENCH {
+        if !w.reading && count>0 {
+            bench_storage.maps+=1
+            bench_storage.map_payload+=count*(p.key.info.size+p.elem.info.size)
+            bench_storage.map_reserved+=int(runtime.map_total_allocation_size(uintptr(runtime.map_cap(m^)),p.map_info))
+        }
+    }
     if w.reading { m.allocator=context.allocator }
     if count==0 || w.failed { return }
     if !w.reading {
@@ -191,8 +278,12 @@ memory_wire_map :: proc(w:^Memory_Wire,m:^runtime.Raw_Map,p:^Memory_Wire_Type,de
         }
         return
     }
-    if count>len(w.reader.data)-w.reader.at || !memory_wire_extent(w,count,p.key.info.size+p.elem.info.size) { w.failed=true; return }
-    if runtime.map_reserve_dynamic(m,p.map_info,uintptr(count))!=nil { w.failed=true; return }
+    if count>memory_wire_remaining(w) || !memory_wire_extent(w,count,p.key.info.size+p.elem.info.size) { w.failed=true; return }
+    // reserve takes bucket capacity. Account for the runtime load factor
+    // to avoid a second table in the destination arena during decoding.
+    // count is bounded by the remaining cache bytes above.
+    room:=(u64(count)*100+runtime.MAP_LOAD_FACTOR-1)/runtime.MAP_LOAD_FACTOR
+    if room>u64(max(int)) || runtime.map_reserve_dynamic(m,p.map_info,uintptr(room))!=nil { w.failed=true; return }
     // Reuse aligned temporary storage across entries, including nested maps.
     heap:=runtime.heap_allocator()
     key,key_err:=mem.alloc(p.key.info.size,p.key.info.align,heap); defer free(key,heap)
@@ -221,13 +312,19 @@ memory_wire_value :: proc(w:^Memory_Wire,ptr:rawptr,p:^Memory_Wire_Type,depth:in
     case .Slice,.Dynamic:
         a:=(^runtime.Raw_Slice)(ptr)
         count:=memory_wire_uint(w,a.len)
+        when MEMORY_BENCH {
+            if !w.reading {
+                bench_storage.arrays+=count*p.elem.info.size
+                if p.kind==.Dynamic { bench_storage.array_spare+=((^runtime.Raw_Dynamic_Array)(ptr).cap-count)*p.elem.info.size }
+            }
+        }
         if w.reading {
             if p.kind==.Dynamic {
                 dynamic_array:=(^runtime.Raw_Dynamic_Array)(ptr)
                 dynamic_array.cap=count; dynamic_array.allocator=context.allocator
             }
             if count==0 { return }
-            if count>len(w.reader.data)-w.reader.at || !memory_wire_extent(w,count,p.elem.info.size) { w.failed=true; return }
+            if count>memory_wire_remaining(w) || !memory_wire_extent(w,count,p.elem.info.size) { w.failed=true; return }
             data,err:=mem.alloc(count*p.elem.info.size,p.elem.info.align)
             if err!=nil { w.failed=true; return }
             a.data=data; a.len=count
@@ -271,7 +368,7 @@ memory_wire_signed :: #force_inline proc(w:^Memory_Wire,x:int) -> int {
 memory_wire_graph :: proc(w:^Memory_Wire,g:^Cleanup_Graph) {
     pages:=memory_wire_uint(w,len(g.pages))
     if w.reading {
-        if pages>len(w.reader.data)-w.reader.at || !memory_wire_extent(w,pages,size_of(^Cleanup_Graph_Page)) { w.failed=true; return }
+        if pages>memory_wire_remaining(w) || !memory_wire_extent(w,pages,size_of(^Cleanup_Graph_Page)) { w.failed=true; return }
         g.allocator=context.allocator; g.pages=make([dynamic]^Cleanup_Graph_Page,pages)
     }
     for &page in g.pages {
@@ -282,7 +379,7 @@ memory_wire_graph :: proc(w:^Memory_Wire,g:^Cleanup_Graph) {
         if total==0 { continue }
         block:[]Cleanup_Arc
         if w.reading {
-            if total>(len(w.reader.data)-w.reader.at)/2 { w.failed=true; return }
+            if total>(memory_wire_remaining(w))/2 { w.failed=true; return }
             if !memory_wire_extent(w,1,size_of(Cleanup_Graph_Page)) || !memory_wire_extent(w,total,size_of(Cleanup_Arc)) { return }
             page=new(Cleanup_Graph_Page); block=make([]Cleanup_Arc,total)
         }
@@ -326,17 +423,29 @@ save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     if path=="" || o.interrupted || cleanup_stopping(idx) { return false }
     heap:=runtime.heap_allocator()
     scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
-    w:=Memory_Wire{stop=stop}; memory_wire_init(&w,&scratch)
-    w.writer.body=make([dynamic]u8,size_of(Memory_Cache_Header),heap); defer delete(w.writer.body)
+    w:=Memory_Wire{stop=stop}; memory_wire_init(&w,&scratch); defer memory_wire_destroy(&w)
+    if ensure_cache_ignore(filepath.dir(path),owner)!="" { return false }
+    file,tmp,failure:=open_metadata_stage(path,context.temp_allocator,owner)
+    if failure!="" { return false }
+    defer remove_metadata(tmp,owner)
+    defer if file!=nil { os.close(file) }
+    header:Memory_Cache_Header
+    n,err:=os.write(file,mem.ptr_to_bytes(&header))
+    if err!=nil || n!=size_of(header) { return false }
+    w.file=file
+    xxhash.XXH64_reset_state(&w.hash)
+    w.writer.body=make([dynamic]u8,0,MEMORY_WIRE_WINDOW,heap); defer delete(w.writer.body)
+    when MEMORY_BENCH { bench_storage.rss_before_save=bench_resident(); bench_storage.wire_capacity=cap(w.writer.body) }
     bt_encode:=bench_now()
     memory_wire_snapshot(&w,idx,o)
+    memory_wire_flush(&w)
     bench_end(.encode,bt_encode)
-    if memory_wire_stopped(&w) || len(w.writer.body)>MEMORY_CACHE_MAX_FILE { return false }
-    bytes:=w.writer.body[:]; body:=bytes[size_of(Memory_Cache_Header):]
-    header:=Memory_Cache_Header{MEMORY_CACHE_MAGIC,MEMORY_CACHE_REVISION,key,u64(len(body)),xxhash.XXH64(body)}
-    copy(bytes,mem.ptr_to_bytes(&header))
-    if ensure_cache_ignore(filepath.dir(path),owner)!="" { return false }
-    saved:=write_metadata_file(path,bytes,owner=owner)==""
+    if memory_wire_stopped(&w) { return false }
+    header={MEMORY_CACHE_MAGIC,MEMORY_CACHE_REVISION,key,u64(w.written),xxhash.XXH64_digest(&w.hash)}
+    n,err=os.write_at(file,mem.ptr_to_bytes(&header),0)
+    close_err:=os.close(file); file=nil
+    if err!=nil || n!=size_of(header) || close_err!=nil || memory_wire_stopped(&w) { return false }
+    saved:=publish_staged_metadata(tmp,path,true,false,owner)==""
     if saved { bench_add(.memory_saves,1) }
     return saved
 }
@@ -354,17 +463,24 @@ load_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     stat,stat_err:=os.fstat(file,context.temp_allocator)
     if stat_err!=nil || u64(stat.size)!=u64(size_of(header))+header.size { return false }
     heap:=runtime.heap_allocator()
-    data:=make([]u8,int(header.size),heap); defer delete(data,heap)
-    n,err=os.read_full(file,data)
-    if err!=nil || n!=len(data) || xxhash.XXH64(data)!=header.checksum { return false }
+    window:=make([]u8,min(int(header.size),MEMORY_WIRE_WINDOW),heap); defer delete(window,heap)
+    when MEMORY_BENCH { bench_storage.wire_capacity=len(window) }
+    // Reject corrupt files before allocating the object graph. Recheck the
+    // bytes actually decoded as well, even if a file changes in place.
+    w:=Memory_Wire{reading=true,stop=stop,file=file,window=window,unread=int(header.size),budget=max(32*mem.Megabyte,int(header.size)*16)}
+    xxhash.XXH64_reset_state(&w.hash)
+    for w.unread>0 { if !memory_wire_fill(&w) { return false } }
+    if xxhash.XXH64_digest(&w.hash)!=header.checksum { return false }
+    if _,seek_err:=os.seek(file,size_of(header),.Start); seek_err!=nil { return false }
+    w.reader={}; w.unread=int(header.size)
+    xxhash.XXH64_reset_state(&w.hash)
     scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
-    w:=Memory_Wire{reading=true,stop=stop,reader={data=data,ok=true},budget=max(32*mem.Megabyte,len(data)*16)}
-    memory_wire_init(&w,&scratch)
+    memory_wire_init(&w,&scratch); defer memory_wire_destroy(&w)
     loaded:Cleanup_Index; overview:Memory_Overview
     bt_decode:=bench_now()
     memory_wire_snapshot(&w,&loaded,&overview)
     bench_end(.decode,bt_decode)
-    if memory_wire_stopped(&w) || w.reader.at!=len(data) || len(loaded.allocations)!=len(overview.allocations) { return false }
+    if memory_wire_stopped(&w) || memory_wire_remaining(&w)!=0 || xxhash.XXH64_digest(&w.hash)!=header.checksum || len(loaded.allocations)!=len(overview.allocations) { return false }
     idx^=loaded; o^=overview
     bench_add(.memory_loads,1)
     return true

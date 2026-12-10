@@ -163,9 +163,12 @@ def validate_shape(shape, lines, engine):
                 and engine["releases"] >= files and engine["outcomes"] >= 15 * files)
     if shape == "receivers":
         sites = lines // 1000 * 166
+        # Cached loads restore graph rows without running the solver. The runner
+        # also checks the complete structural inventory against the fresh build.
+        built = (engine["counts"]["point_items"] >= 3 * sites
+                 and engine["counts"]["slots"] >= sites and engine["counts"]["field_summaries"] >= sites)
         return (engine["allocations"] == sites and engine["releases"] == sites
-                and engine["fields"] >= sites * 2 and engine["counts"]["point_items"] >= 3 * sites
-                and engine["counts"]["slots"] >= sites and engine["counts"]["field_summaries"] >= sites)
+                and engine["fields"] >= sites * 2 and (built or engine.get("cache_hit", False)))
     if shape == "callers":
         files = lines // 1000
         return (engine["allocations"] == 2 * files and engine["outcomes"] >= 300 * files

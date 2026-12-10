@@ -41,7 +41,7 @@ cleanup_reverse :: #force_inline proc(arc:Cleanup_Arc,from:int,allocator:mem.All
 
 // Value IDs are consecutive. Allocate rows a page at a time so growing
 // the table neither rehashes it nor copies millions of row descriptors.
-Cleanup_Adjacency :: struct { buffer:[]Cleanup_Arc, count,pending:int }
+Cleanup_Adjacency :: struct { buffer:[]Cleanup_Arc, count:int }
 Cleanup_Graph_Page :: [1024]Cleanup_Adjacency
 Cleanup_Graph :: struct { pages:[dynamic]^Cleanup_Graph_Page, allocator:mem.Allocator }
 
@@ -77,7 +77,8 @@ cleanup_insert_edge :: proc(g:^Cleanup_Graph,value:int,edge:Cleanup_Arc) {
 // Pack a bounded batch of affected rows into one allocation, retaining the
 // original append order in both directions (including parallel call edges).
 Cleanup_Buffered_Link :: struct { from:int, edge:Cleanup_Arc }
-Cleanup_Edge_Batch :: struct { links:[dynamic]Cleanup_Buffered_Link, rows:[dynamic]^Cleanup_Adjacency }
+Cleanup_Pending_Row :: struct { row:^Cleanup_Adjacency, original:int }
+Cleanup_Edge_Batch :: struct { links:[dynamic]Cleanup_Buffered_Link, rows:[dynamic]Cleanup_Pending_Row }
 CLEANUP_EDGE_BATCH_SIZE :: 32_768
 
 cleanup_flush_edges :: proc(idx:^Cleanup_Index) {
@@ -85,18 +86,25 @@ cleanup_flush_edges :: proc(idx:^Cleanup_Index) {
     if len(b.links)==0 { return }
     for link in b.links {
         for row in ([2]^Cleanup_Adjacency{cleanup_graph_row(&idx.forward,link.from),cleanup_graph_row(&idx.backward,abs(link.edge.endpoint))}) {
-            if row.pending==0 { append(&b.rows,row) }
-            row.pending+=1
+            // During this exclusive sizing pass, negative counts mark a
+            // touched row and encode minus its final length. No reader
+            // sees the mark. Restore every length before writing links.
+            if row.count>=0 {
+                append(&b.rows,Cleanup_Pending_Row{row,row.count})
+                row.count= -row.count
+            }
+            row.count-=1
         }
     }
     size:=0
-    for row in b.rows {
-        required:=row.count+row.pending
-        if required>len(row.buffer) { size+=max(required,2*row.count) }
+    for item in b.rows {
+        required:= -item.row.count
+        if required>len(item.row.buffer) { size+=max(required,2*item.original) }
     }
     block:=make([]Cleanup_Arc,size,idx.forward.allocator)
-    for row in b.rows {
-        required:=row.count+row.pending; row.pending=0
+    for item in b.rows {
+        row:=item.row
+        required:= -row.count; row.count=item.original
         if required<=len(row.buffer) { continue }
         n:=max(required,2*row.count)
         copy(block[:n],row.buffer[:row.count])

@@ -370,7 +370,6 @@ Cleanup_Field_Summary :: struct { input,output,receiver:int, written:bool, acces
 cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Field_Storage,points:map[int][dynamic]int) {
     idx:=b.index
     prepare:=bench_now()
-    idx.receiver_edges=make(map[[2]int]Cleanup_Receiver_Edge)
     targets:=idx.call_targets
     open_calls:=make(map[int]bool,b.scratch)
     for call in idx.indirect { if call.possible_external { open_calls[call.call]=true } }
@@ -498,7 +497,7 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
     slice.sort_by(ordered[:],proc(a,b:Field_Key)->bool {
         return a.object<b.object if a.object!=b.object else a.name<b.name
     })
-    batch:=Cleanup_Edge_Batch{links=make([dynamic]Cleanup_Buffered_Link,b.scratch),rows=make([dynamic]^Cleanup_Adjacency,b.scratch)}
+    batch:=Cleanup_Edge_Batch{links=make([dynamic]Cleanup_Buffered_Link,b.scratch),rows=make([dynamic]Cleanup_Pending_Row,b.scratch)}
     idx.batch=&batch
     defer { idx.batch=nil }
     bench_end(.field_prepare,prepare)

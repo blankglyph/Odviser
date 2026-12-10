@@ -1,5 +1,6 @@
 package engine
 
+import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:hash/xxhash"
@@ -43,6 +44,15 @@ when MEMORY_BENCH {
         query:Bench_Allocation, owner,seeds,states,queued,edges,matches,observations,frames:int,
         elapsed_ns,collect_ns:i64, limited:bool,
     }
+    Bench_Storage :: struct {
+        root, overview, builder: Bench_Region,
+        worker_outputs:[3]Bench_Region,
+        graph_pages,graph_used,graph_spare,graph_details,graph_annotated:int,
+        maps,map_payload,map_reserved,arrays,array_spare:int,
+        string_bytes,unique_string_bytes,unique_strings,wire_capacity:int,
+        rss_before_save,rss_after_index,rss_after_overview:int,
+    }
+    bench_storage:Bench_Storage
     bench_search_count:int
     bench_searches:[4096]Bench_Search
     bench_origin: time.Tick
@@ -67,6 +77,7 @@ when MEMORY_BENCH {
 
     bench_emit :: proc(c: ^Catalog, idx: ^Cleanup_Index, o: ^Memory_Overview, hit: bool, first_ns, ready_ns: i64, arena:^mem.Dynamic_Arena) {
         report: struct {
+            storage:Bench_Storage,
             searches:[]Bench_Search, omitted_searches:int,
             retained_rss_bytes, arena_blocks, arena_large_allocations: int,
             times_ns, calls, counts: map[string]i64,
@@ -78,6 +89,24 @@ when MEMORY_BENCH {
                 order, async, ownership, borrow, outcomes, summarized_loops, summarized_containers: int,
             },
         }
+        for graph,direction in ([2]Cleanup_Graph{idx.forward,idx.backward}) {
+            for page in graph.pages {
+                if page==nil { continue }
+                bench_storage.graph_pages+=size_of(Cleanup_Graph_Page)
+                for &row in page {
+                    bench_storage.graph_used+=row.count*size_of(Cleanup_Arc)
+                    bench_storage.graph_spare+=(len(row.buffer)-row.count)*size_of(Cleanup_Arc)
+                    for arc in row.buffer[:row.count] {
+                        if arc.endpoint>=0 { continue }
+                        bench_storage.graph_annotated+=1
+                        if hit || direction==0 || arc.detail.call!=0 {
+                            bench_storage.graph_details+=size_of(Cleanup_Arc_Detail)
+                        }
+                    }
+                }
+            }
+        }
+        report.storage=bench_storage
         report.searches=bench_searches[:min(bench_search_count,len(bench_searches))]
         report.omitted_searches=bench_search_count-len(report.searches)
         report.retained_rss_bytes=bench_resident()
@@ -112,6 +141,28 @@ when MEMORY_BENCH {
         }
         data,err:=json.marshal(report)
         if err==nil { fmt.println("ODVISER_BENCH",string(data)) }
+    }
+}
+
+// Track backing blocks only, so ordinary arena suballocations stay cheap.
+Bench_Region :: struct { live,peak,total,allocations:i64 }
+when MEMORY_BENCH { Bench_Backing :: struct { tracker:mem.Tracking_Allocator } }
+else { Bench_Backing :: struct {} }
+bench_backing :: proc(b:^Bench_Backing)->mem.Allocator {
+    heap:=runtime.heap_allocator()
+    when MEMORY_BENCH {
+        mem.tracking_allocator_init(&b.tracker,heap,heap)
+        return mem.tracking_allocator(&b.tracker)
+    } else { return heap }
+}
+when MEMORY_BENCH {
+    bench_region :: proc(b:^Bench_Backing)->Bench_Region {
+        t:=&b.tracker
+        return {t.current_memory_allocated,t.peak_memory_allocated,t.total_memory_allocated,t.total_allocation_count}
+    }
+    bench_release :: proc(b:^Bench_Backing) {
+        assert(b.tracker.current_memory_allocated==0)
+        mem.tracking_allocator_destroy(&b.tracker)
     }
 }
 
