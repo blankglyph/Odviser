@@ -412,6 +412,9 @@ cleanup_append_edge :: proc(graph:^map[$Key][dynamic]Cleanup_Arc,key:Key,edge:Cl
 }
 cleanup_link :: proc(idx:^Cleanup_Index,from,to:int,call:=0,path:=0,kind:=Cleanup_Edge_Kind.Flow,evidence:=0) {
     if from==0 || to==0 || from==to { return }
+    if inc:=idx.increment; inc!=nil && inc.recording!=nil {
+        memory_leaf_link(inc.recording,from,to,call,path,kind,evidence)
+    }
     arc:=cleanup_arc({to,call,path,kind,evidence},idx.forward.allocator)
     if b:=idx.batch; b!=nil {
         append(&b.links,Cleanup_Buffered_Link{from,arc})
@@ -3342,9 +3345,19 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
             cleanup_container_type(&r,&v,res.type_name)
             r.values[id]={value=v,site=cleanup_site(&r,e.body,res.name)}
         }
+        if idx.increment!=nil && !measure_selectors && memory_leaf_body(&r,&e,info) { continue }
+        if inc:=idx.increment; inc!=nil { inc.walked+=1; bench_add(.body_walks,1) }
         cleanup_statement(&r,e.body)
     }
     if cleanup_stopping(&idx) { return idx }
+    when MEMORY_BENCH {
+        if inc:=idx.increment; inc!=nil {
+            prior_links:=0
+            for leaf in inc.old_leaves { prior_links+=len(leaf.links) }
+            bench_add(.body_invalidated,len(inc.old_leaves)-inc.replayed-inc.verified)
+            bench_add(.body_invalidated_links,prior_links-inc.replayed_links)
+        }
+    }
     bench_lap(.procedures,&phase_clock)
     memory_progress_begin(progress,.Linking)
     field_by_node:=make(map[int]int,b.scratch)

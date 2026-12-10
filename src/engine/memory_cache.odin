@@ -9,7 +9,7 @@ import "core:sync"
 // A static overview and its query index form one snapshot. Their integer IDs
 // refer to each other and to catalog entries in this exact order. Bump the
 // revision for changes to analyzer semantics or the on-disk representation.
-MEMORY_CACHE_REVISION :: 21 // Independent matched-flow dependencies and generation identity.
+MEMORY_CACHE_REVISION :: 22 // Relocatable procedure contributions.
 MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
 
@@ -73,6 +73,9 @@ Memory_Wire :: struct {
 memory_wire_plan :: proc(w:^Memory_Wire,info:^runtime.Type_Info) -> ^Memory_Wire_Type {
     if plan,known:=w.plans[info.id]; known { return plan }
     plan:=new(Memory_Wire_Type,w.scratch); plan.info=info; w.plans[info.id]=plan
+    // Packed accesses contain only eight consecutive u16 values. Transfer
+    // the slice with exactly the same bytes as the element-wise codec.
+    if info.id==Memory_Leaf_Access { plan.kind=.Scalar; return plan }
     if info.id==Cleanup_Graph { plan.kind=.Graph; return plan }
     #partial switch t in runtime.type_info_base(info).variant {
     case ^runtime.Type_Info_Integer when RTTI_POINTER_VARIANTS else runtime.Type_Info_Integer,

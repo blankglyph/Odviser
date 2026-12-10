@@ -30,6 +30,7 @@ Bench_Count :: enum {
     transfer_names, transfer_ancestors, transfer_interfaces, transfer_owners,
     transfer_avoided_states, transfer_avoided_edges, transfer_arena_bytes,
     probe_steps, probe_findings, map_outcomes, lifetime_origin_work, lifetime_origin_nodes, lifetime_path_nodes,
+    body_walks, body_replays, body_captures, body_verified, body_replay_links, body_record_links, body_record_bytes, body_invalidated, body_invalidated_links,
     incremental_bodies, incremental_body_hits,
     incremental_procedures, incremental_procedure_hits,
     incremental_candidates, incremental_hits, incremental_states, incremental_saved, incremental_trivia,

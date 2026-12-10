@@ -11,8 +11,8 @@ import zipfile
 from run import BUILD, FLAGS, ROOT, compare_cache, fingerprint, generate, hardware, lock_file, output, run_one
 
 
-def edits(source, lines):
-    generate(source, "scale", lines)
+def edits(source, lines, shape="scale"):
+    generate(source, shape, lines)
     shared = source/"shared.odin"
     shared.write_bytes(b"package corpus\nRecord :: struct { p: ^int }\nmake_shared :: proc() -> ^int { return new(int, context.allocator) }\n")
     files = sorted(source.glob("part_*.odin"))
@@ -31,6 +31,10 @@ def edits(source, lines):
     last.write_bytes(new)
     os.utime(last,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
     yield "local"
+    first = files[0]
+    # Change value and proof numbering before every other procedure.
+    first.write_bytes(first.read_bytes().replace(b"    p := new(int)", b"    tmp := new(int); free(tmp)\n    p := new(int)", 1))
+    yield "early"
     shared.write_bytes(shared.read_bytes().replace(b"p: ^int", b"p: ^int, other: ^int"))
     yield "layout"
     shared.write_bytes(shared.read_bytes().replace(b"context.allocator",b"context.temp_allocator"))
@@ -61,7 +65,8 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--lines", type=int, default=100000)
     p.add_argument("--repeat", type=int, default=3)
-    p.add_argument("--reference", default="6988bd3")
+    p.add_argument("--reference", default="aaf6248")
+    p.add_argument("--shape", choices=("scale","connected"), default="scale")
     p.set_defaults(timeout=180, workers=0, max_mib=6000, reserve_mib=1800, available_percent=60)
     args = p.parse_args()
     if args.repeat < 1 or args.lines<1000 or args.lines%1000 or args.lines>1000000:
@@ -71,8 +76,9 @@ def main():
         lock_file(lock)
         revision = output("git","rev-parse","--verify","--end-of-options",args.reference+"^{commit}")
         exes = compile_pair(Path(tmp), revision)
+        prior_incremental = (Path(tmp)/"reference/src/engine/memory_incremental.odin").exists()
         with args.output.open("x") as log:
-            print(json.dumps(dict(hardware=hardware(), flags=FLAGS, reference=revision, candidate=fingerprint(ROOT/"src"),
+            print(json.dumps(dict(hardware=hardware(), shape=args.shape, flags=FLAGS, reference=revision, candidate=fingerprint(ROOT/"src"),
                                   binaries={k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in exes.items()})),file=log)
             for rep in range(args.repeat):
                 with tempfile.TemporaryDirectory(dir=tmp) as folder:
@@ -81,13 +87,13 @@ def main():
                     src.mkdir()
                     for label in exes:
                         (folder/label).mkdir()
-                    for step, edit in enumerate(edits(src,args.lines)):
+                    for step, edit in enumerate(edits(src,args.lines,args.shape)):
                         dataset = fingerprint(src)
                         results = []
                         for label in list(exes)[::(-1 if (step+rep)%2 else 1)]:
                             cache = folder/label
                             cache.rename(folder/"work")
-                            hit = edit=="unchanged" or edit=="comment" and label=="incremental"
+                            hit = edit=="unchanged" or edit=="comment" and (label=="incremental" or prior_incremental)
                             row = run_one("engine",folder,hit,args,engine_exe=exes[label])
                             (folder/"work").rename(cache)
                             # Count just this variant's cache, never the sibling.

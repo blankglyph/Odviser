@@ -49,9 +49,19 @@ loop_b :: proc() -> ^int { return loop_a(false) }
     clients.write_bytes(("package edits\n"+"".join(
         f"client_{i} :: proc() {{ p:=factory(); free(p) }}\n" for i in range(8)
     )).encode())
+    early, late = src/"aaa.odin", src/"zzz.odin"
+    early.write_bytes(b"""package edits
+first :: proc() { q:=new(int); free(q) }
+step :: proc(n: int) -> int { p:=new(int); defer free(p); p^=n; p^=(p^ * 31) ~ 123; return p^ }
+give :: proc() -> ^int { p:=new(int); return p }
+transfer :: proc() { drop_int(pass(give())) }
+""")
+    late.write_bytes(b"package edits\nlast :: proc() { p:=new(int); p^=42 }\n")
     yield "base"
     yield "unchanged"
     mutations = [
+        ("early_body", early, b"free(q)", b"q^ = 42"),
+        ("late_body", late, b"p^=42", b"free(p)"),
         ("caller", clients, b"free(p)", b"p^ = 42"),
         ("callback", owner, b"invoke(factory)", b"invoke(alternative)"),
         ("group", owner, b"drop_int,drop_float", b"drop_float,drop_int"),
@@ -95,6 +105,15 @@ loop_b :: proc() -> ^int { return loop_a(false) }
         lines = renamed.read_bytes().splitlines(keepends=True)
         renamed.write_bytes(lines[0]+lines[2]+lines[1])
         yield "order"
+        head = early.read_bytes().splitlines(keepends=True)
+        moved = head.pop(2)
+        early.write_bytes(b"".join(head))
+        late.write_bytes(late.read_bytes()+b"    "+moved)
+        yield "relocate_leaf"
+        late.write_bytes(late.read_bytes().split(b"    step ::")[0])
+        head.insert(2, moved)
+        early.write_bytes(b"".join(head))
+        yield "restore_leaf"
         clients.write_bytes(clients.read_bytes()+lines[2])
         renamed.unlink()
         yield "delete"
@@ -140,9 +159,14 @@ def main():
             if meta["hit"] != (label in ("unchanged","trailing_comment")):
                 raise SystemExit(f"unexpected cache behavior at {step} {label}: {meta}")
             totals[row["status"]] += 1
-            for field in ("body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
+            for field in ("walked","replayed","verified","captured","body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
                 totals[field]+=meta[field]
-            print(step,label,row["status"],meta["trace_hits"],meta["reused"],flush=True)
+            print(step,label,row["status"],meta["trace_hits"],meta["reused"],meta["replayed"],meta["verified"],meta["captured"],flush=True)
+            if not meta["hit"]:
+                if meta["walked"] + meta["replayed"] != meta["bodies"]:
+                    raise SystemExit(f"unaccounted procedure at {step} {label}")
+                if step and not (meta["replayed"] or meta["verified"]):
+                    raise SystemExit(f"no leaf coverage at {step} {label}")
     if not totals["body_hits"] or not totals["trace_hits"] or not totals["reused"] or not totals["trivia"]:
         raise SystemExit("missing reuse coverage")
     print(json.dumps(totals))

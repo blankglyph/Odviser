@@ -1,0 +1,195 @@
+package engine
+
+import "core:mem"
+import ast "core:odin/ast"
+import "core:reflect"
+
+// The eligibility proof is deliberately closed. Adding a statement or type
+// requires accounting for every index AND temporary builder effect it emits.
+// Unsupported procedures still enter cleanup_statement in catalog order.
+MEMORY_LEAVES :: #config(ODVISER_MEMORY_LEAVES,true)
+VERIFY_LEAVES :: #config(ODVISER_VERIFY_LEAVES,false)
+MEMORY_LEAF_REVISION :: 1
+LEAF_SPACE :: 32*mem.Megabyte
+
+Memory_Leaf :: struct {
+    identity:u64,
+    values,exit_order:int,
+    links:[][3]int, // source, destination, evidence (ordinary Flow only)
+    evidence:[]Memory_Evidence_Step,
+    allocations:[]Cleanup_Allocation,
+    releases:[]Cleanup_Release,
+    bindings:[][2]int,
+    scopes:[][2]int, // slot and local assignment evidence
+    returns:[]Borrow_Return,
+    snapshots:[]Invalidation_Binding,
+    reads,dereferences,references:[]Memory_Leaf_Access,
+}
+
+// Relative start, length, line, column, order, binding, value, slot.
+// The admission check rejects overflow before conversion. No graph ID is
+// narrowed. A parameter has its own tag and local values are one-based.
+Memory_Leaf_Access :: distinct [8]u16
+LEAF_PARAM :: 65535
+LEAF_RESULT :: 65534
+LEAF_AMBIENT :: 65533
+Memory_Leaf_Capture :: struct {
+    start,proof,param,result,ambient,entry,scope:int,
+    source:Source_Location,
+    links:[dynamic][3]int,
+    failed:bool,
+}
+
+memory_leaf_link :: proc(c:^Memory_Leaf_Capture,from,to,call,path:int,kind:Cleanup_Edge_Kind,evidence:int) {
+    if kind!=.Flow || call!=0 || path!=0 { c.failed=true; return }
+    append(&c.links,[3]int{from,to,evidence})
+}
+
+memory_leaf_builtin :: proc(x:^ast.Expr,name,arg:string)->bool {
+    if x==nil { return false }
+    call,ok:=x.derived.(^ast.Call_Expr)
+    return ok && name_of(call.expr)==name && len(call.args)==1 && name_of(call.args[0])==arg
+}
+
+memory_leaf_deref :: proc(x:^ast.Expr,pointer:string)->bool {
+    if x==nil || pointer=="" { return false }
+    d,ok:=x.derived.(^ast.Deref_Expr)
+    return ok && name_of(d.expr)==pointer
+}
+
+memory_leaf_integer :: proc(x:^ast.Expr,pointer,param:string,depth:=0)->bool {
+    if x==nil || depth>16 { return false }
+    x:=ast.unparen_expr(x)
+    if memory_leaf_deref(x,pointer) || param!="" && name_of(x)==param { return true }
+    #partial switch n in x.derived {
+    case ^ast.Basic_Lit: return n.tok.kind==.Integer
+    case ^ast.Binary_Expr:
+        if n.op.text!="*" && n.op.text!="~" && n.op.text!="+" { return false }
+        return memory_leaf_integer(n.left,pointer,param,depth+1) && memory_leaf_integer(n.right,pointer,param,depth+1)
+    }
+    return false
+}
+
+// Called only for admission, never to walk an already admitted body.
+memory_leaf_shape :: proc(e:^Catalog_Entry)->bool {
+    block,ok:=e.body.derived.(^ast.Block_Stmt)
+    if !ok || block.label!=nil || len(block.stmts)==0 || len(block.stmts)>512 { return false }
+    pointer,param,result:string
+    if len(e.params)==1 {
+        p:=e.params[0]
+        if p.type_name=="int" { param=p.name } else if p.type_name=="^int" { pointer=p.name } else { return false }
+    }
+    if len(e.results)==1 {
+        result=e.results[0].type_name
+        if result!="int" && result!="^int" { return false }
+    }
+    formal_pointer:=pointer!=""
+    released,returned:=false,false
+    for stmt,i in block.stmts {
+        if stmt==nil { return false }
+        #partial switch n in stmt.derived {
+        case ^ast.Value_Decl:
+            if i!=0 || pointer!="" || !n.is_mutable || n.type!=nil || len(n.names)!=1 || len(n.values)!=1 ||
+               !memory_leaf_builtin(n.values[0],"new","int") { return false }
+            pointer=name_of(n.names[0])
+            if pointer=="" || pointer=="_" || pointer==param || pointer=="context" || pointer=="free" || pointer=="new" || pointer=="int" { return false }
+        case ^ast.Assign_Stmt:
+            if formal_pointer || n.op.text!="=" || len(n.lhs)!=1 || len(n.rhs)!=1 || !memory_leaf_deref(n.lhs[0],pointer) ||
+               !memory_leaf_integer(n.rhs[0],pointer,param) { return false }
+        case ^ast.Defer_Stmt:
+            if released || pointer=="" || n.stmt==nil { return false }
+            call,valid:=n.stmt.derived.(^ast.Expr_Stmt)
+            if !valid || !memory_leaf_builtin(call.expr,"free",pointer) { return false }
+            released=true
+        case ^ast.Expr_Stmt:
+            if released || pointer=="" || !memory_leaf_builtin(n.expr,"free",pointer) { return false }
+            released=true
+        case ^ast.Return_Stmt:
+            if i!=len(block.stmts)-1 || len(n.results)!=1 { return false }
+            value:=n.results[0]
+            if result=="int" {
+                if formal_pointer || !memory_leaf_integer(value,pointer,param) { return false }
+            } else if result!="^int" || !(pointer!="" && name_of(value)==pointer || memory_leaf_builtin(value,"new","int")) { return false }
+            returned=true
+        case: return false
+        }
+    }
+    return returned==(result!="")
+}
+
+memory_leaf_eligible :: proc(r:^Cleanup_Reader,e:^Catalog_Entry)->bool {
+    if e.conditional || e.nested_literal || !e.callable || r.guard!=GUARD_TRUE || len(e.params)>1 || len(e.results)>1 ||
+       len(e.results)==1 && !body_unnamed_result(e.results[0].name) { return false }
+    if len(e.params)==1 {
+        name:=e.params[0].name
+        if name=="_" || name=="" || name=="int" || name=="free" || name=="new" || name=="context" { return false }
+    }
+    b:=r.b
+    if b.declarations[e.key]!=r.entry+1 { return false }
+    context.allocator=b.scratch
+    for name in ([]string{"int","new","free"}) {
+        key:=cat(e.package_path,"::",name)
+        if key in b.declarations || key in b.inactive_procs || key in b.forwarded_callees || key in b.external_procs { return false }
+    }
+    return true
+}
+
+memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc)->bool {
+    when !MEMORY_LEAVES && !VERIFY_LEAVES { return false }
+    b:=r.b
+    idx:=b.index
+    inc:=idx.increment
+    pos,exists:=inc.by_entry[r.entry]
+    if !exists || !memory_leaf_eligible(r,e) { return false }
+    summary:=&inc.current.bodies[pos]
+    old:^Memory_Leaf
+    if prior:=inc.bodies[summary.identity]; prior!=nil && prior.leaf>0 && prior.leaf<=len(inc.old_leaves) {
+        candidate:=&inc.old_leaves[prior.leaf-1]
+        if candidate.identity==summary.identity { old=candidate }
+    }
+    c:=Memory_Leaf_Capture{start=idx.next,proof=len(idx.evidence),source=location(e.body),entry=r.entry,
+                           scope=b.next_scope,result=info.result,ambient=info.ambient}
+    if len(info.params)>0 { c.param=info.params[0] }
+    if old!=nil && !memory_leaf_valid(old,&c,e) { old=nil }
+    if old!=nil && !VERIFY_LEAVES {
+        memory_leaf_replay(r,e,&c,old)
+        inc.replayed+=1; inc.replayed_links+=len(old.links)
+        bench_add(.body_replays,1); bench_add(.body_replay_links,len(old.links))
+        memory_leaf_keep(inc,summary,old)
+        return true
+    }
+    if inc.leaf_bytes>=LEAF_SPACE || !memory_leaf_shape(e) { return false }
+    c.links.allocator=b.scratch
+    before:=memory_leaf_mark(idx,b)
+    inc.recording=&c
+    inc.walked+=1; bench_add(.body_walks,1)
+    cleanup_statement(r,e.body)
+    inc.recording=nil
+    if cleanup_stopping(idx) { return true }
+    leaf,ok:=memory_leaf_capture(r,e,&c,before,summary.identity)
+    when VERIFY_LEAVES {
+        if old!=nil {
+            assert(ok && reflect.equal(old^,leaf,true))
+            inc.verified+=1; inc.replayed_links+=len(old.links); bench_add(.body_verified,1)
+        }
+    }
+    if ok { memory_leaf_keep(inc,summary,&leaf,true); bench_add(.body_captures,1) }
+    return true
+}
+
+memory_leaf_keep :: proc(inc:^Memory_Increment,summary:^Memory_Body_Summary,leaf:^Memory_Leaf,promote:=false) {
+    size:=size_of(Memory_Leaf)+len(leaf.links)*size_of([3]int)+len(leaf.evidence)*size_of(Memory_Evidence_Step)+
+          len(leaf.allocations)*size_of(Cleanup_Allocation)+len(leaf.releases)*size_of(Cleanup_Release)+
+          (len(leaf.bindings)+len(leaf.scopes))*size_of([2]int)+len(leaf.returns)*size_of(Borrow_Return)+
+          len(leaf.snapshots)*size_of(Invalidation_Binding)+
+          (len(leaf.reads)+len(leaf.dereferences)+len(leaf.references))*size_of(Memory_Leaf_Access)
+    if size>LEAF_SPACE-inc.leaf_bytes { return }
+    context.allocator=mem.dynamic_arena_allocator(&inc.arena)
+    inc.leaf_bytes+=size
+    bench_add(.body_record_bytes,size)
+    bench_add(.body_record_links,len(leaf.links))
+    row:=leaf^
+    if promote { row=memory_leaf_copy(row) }
+    append(&inc.current.leaves,row)
+    summary.leaf=len(inc.current.leaves)
+}

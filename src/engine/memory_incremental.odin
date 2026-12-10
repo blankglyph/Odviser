@@ -14,6 +14,8 @@ Memory_Dependencies :: struct {
     walks:[dynamic]Memory_Solved_Walk,
     procedures:[dynamic]Memory_Procedure_Answer,
     bodies:[dynamic]Memory_Body_Summary,
+    leaf_revision:int,
+    leaves:[dynamic]Memory_Leaf,
 }
 Memory_Solved_Walk :: struct {
     query, dependencies:u64,
@@ -26,6 +28,9 @@ Memory_Increment :: struct {
     prior:map[u64]^Memory_Solved_Walk,
     remaining,answer_space:int,
     traces,trace_hits,body_hits:int,
+    old_leaves:[]Memory_Leaf,
+    recording:^Memory_Leaf_Capture,
+    walked,replayed,verified,leaf_bytes,replayed_links:int,
     bodies:map[u64]^Memory_Body_Summary,
     by_entry:map[int]int,
     present:map[u64]bool,
@@ -86,6 +91,7 @@ memory_prepare_increment :: proc(inc:^Memory_Increment,c:^Catalog,tests:bool,pat
     settings:=Catalog{root=c.root,build_target=c.build_target,analysis_configuration=c.analysis_configuration,build_defines=c.build_defines}
     inc.current.configuration=memory_cache_key(&settings,tests)
     inc.current.exact=key
+    inc.current.leaf_revision=MEMORY_LEAF_REVISION
     scratch:mem.Dynamic_Arena
     mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
     w:=Memory_Wire{reading=true,stop=stop}
@@ -110,6 +116,7 @@ memory_prepare_increment :: proc(inc:^Memory_Increment,c:^Catalog,tests:bool,pat
         memory_wire_dependencies(&w,&prior)
         if memory_wire_stopped(&w) || memory_wire_remaining(&w)!=0 || prior.exact!=old ||
            prior.configuration!=inc.current.configuration { return false }
+        if prior.leaf_revision==MEMORY_LEAF_REVISION { inc.old_leaves=prior.leaves[:] }
         for &body in prior.bodies { inc.bodies[body.identity]=&body }
         for &row in prior.walks { inc.prior[row.query]=&row }
         for &answer in prior.procedures { inc.answers[answer.input]=&answer }
@@ -126,6 +133,7 @@ memory_prepare_increment :: proc(inc:^Memory_Increment,c:^Catalog,tests:bool,pat
 Memory_Body_Summary :: struct {
     identity:u64,
     cleanup:bool,
+    leaf:int, // one-based within the same dependency section
     pairs:[][2]Ownership_Selector,
 }
 
@@ -142,7 +150,9 @@ memory_body_cleanup :: proc(b:^Cleanup_Builder,e:^Catalog_Entry,entry:int)->bool
         if previous:=inc.bodies[id]; previous!=nil {
             inc.body_hits+=1
             bench_add(.incremental_body_hits,1)
-            append(&inc.current.bodies,previous^)
+            fresh:=previous^
+            fresh.leaf=0
+            append(&inc.current.bodies,fresh)
             return previous.cleanup
         }
     }

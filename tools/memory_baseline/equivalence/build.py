@@ -34,6 +34,8 @@ def stage(root, folder):
     if os.args[4]!="edit" && hit!=(os.args[4]=="cached")""")
         patch(views, 'v.index=e.build_cleanup_index(a.catalog,a.include_tests)', 'v.index=e.build_cleanup_index(a.catalog,a.include_tests,increment=&inc)')
         patch(views, 'emit("execution","hit",hit,', 'emit("execution","hit",hit,"bodies",len(inc.current.bodies),"body_hits",inc.body_hits,"traces",inc.traces,"trace_hits",inc.trace_hits,"reused",inc.hits,"candidates",inc.candidates,"saved_states",inc.saved,"trivia",inc.trivia,')
+        if (engine/"memory_leaf.odin").exists():
+            patch(views, '"bodies",len(inc.current.bodies)', '"walked",inc.walked,"replayed",inc.replayed,"verified",inc.verified,"captured",len(inc.current.leaves),"bodies",len(inc.current.bodies)')
     adaptive = (engine/"memory_workers.odin").exists()
     for name, task in [("catalog", "index:=sync.atomic_add(&work.next,1)"),
                        ("memory_parallel_searches", "i:=sync.atomic_add(&job.next,1)"),
@@ -70,6 +72,9 @@ def build(root, folder):
     stage(root, folder)
     exe = folder / ("capture.exe" if os.name == "nt" else "capture")
     flags = []
+    if (folder/"src/engine/memory_leaf.odin").exists():
+        if os.environ.get("ODVISER_VERIFY_LEAVES") == "1":
+            flags.append("-define:ODVISER_VERIFY_LEAVES=true")
     if (folder/"src/engine/cleanup_transfers.odin").exists() and os.environ.get("ODVISER_COMPARE_TRANSFERS") == "1":
         flags.append("-define:ODVISER_VERIFY_TRANSFERS=true")
     subprocess.run(["odin","build","src/app","-o:minimal","-out:"+str(exe),*flags], cwd=folder, check=True)

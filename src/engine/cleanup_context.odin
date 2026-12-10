@@ -49,10 +49,18 @@ Cleanup_Thread_Context :: struct { input,output,backing,receiver,ambient:int }
 cleanup_external_temps :: proc(b:^Cleanup_Builder) {
     idx:=b.index
     params:=make(map[int]bool,b.scratch)
-    for _,info in b.procs { params[info.temp]=true; params[info.thread_temp]=true }
+    // Both passes emit graph arcs. Map iteration changes their order even
+    // between two clean builds with identical inputs.
+    ordered:=make([dynamic]int,0,2*len(b.procs),b.scratch)
+    for _,entry in b.catalog.entries {
+        if info,ok:=b.procs[entry]; ok {
+            params[info.temp]=true; params[info.thread_temp]=true
+            append(&ordered,info.temp,info.thread_temp)
+        }
+    }
     reached:=make(map[int]bool,b.scratch)
     queue:=make([dynamic]int,b.scratch)
-    for id in params {
+    for id in ordered {
         incoming:=cleanup_edges(idx.backward,id)
         if len(incoming)==0 {
             cleanup_link(idx,idx.temp_allocator,id)
@@ -71,7 +79,7 @@ cleanup_external_temps :: proc(b:^Cleanup_Builder) {
             if params[edge.to] && !reached[edge.to] { reached[edge.to]=true; append(&queue,edge.to) }
         }
     }
-    for id in params { if !reached[id] { cleanup_link(idx,idx.temp_allocator,id) } }
+    for id in ordered { if !reached[id] { cleanup_link(idx,idx.temp_allocator,id) } }
 }
 
 // core:thread._select_context_for_thread retains a supplied allocator, but
