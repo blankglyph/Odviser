@@ -2,7 +2,6 @@ package engine
 
 import "base:runtime"
 import "core:mem"
-import "core:os"
 import "core:sync"
 import "core:thread"
 import "core:slice"
@@ -545,10 +544,9 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
     job.results=make([]Memory_Order_Result,len(job.allocations))
     // A single allocation owns its work budget and evidence search. Keep
     // short batches on this thread and publish results in allocation order.
-    count:=1
-    when ODIN_OS!=.JS {
-        if len(job.allocations)>=128 { count=clamp(os.get_processor_core_count()-1,1,3) }
-    }
+    // The engine benchmark has only 153 eligible allocations but nearly
+    // nine million order steps. A grain of 64 left most readers idle.
+    count:=memory_workers(len(job.allocations),12,128)
     workers:=make([]Memory_Order_Worker,count)
     for &w in workers {
         w.job=&job
@@ -561,10 +559,13 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
         if t==nil { break }
         t.data=&w; append(&threads,t); thread.start(t)
     }
+    when MEMORY_BENCH { bench_storage.order_workers=1+len(threads) }
     memory_order_worker(&workers[0])
     for t in threads { thread.join(t); thread.destroy(t) }
     bench_end(.order_batch,batch_clock)
     when MEMORY_BENCH { bench_add(.order_slots_ns,int(bench_now()-batch_clock)*(1+len(threads))) }
+    defer for &w in workers { mem.dynamic_arena_destroy(&w.output) }
+    if cleanup_stopping(idx) { return }
     for r,i in job.results {
         if r.limited {
             o.order_limited+=1; o.allocations[job.allocations[i]].order_limited=true
@@ -574,7 +575,6 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
             append(&o.warnings,w)
         }
     }
-    for &w in workers { mem.dynamic_arena_destroy(&w.output) }
 }
 
 Memory_Order_Result :: struct { warnings:[dynamic]Memory_Warning, limited:bool }

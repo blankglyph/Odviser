@@ -17,3 +17,15 @@ eq_jitter :: proc(task:int) {
     n=(n ~ (n>>16))*3266489917
     if n%4==0 { time.sleep(time.Duration(1+n%175)*time.Microsecond) }
 }
+
+eq_peak:int
+
+// Rotate and optionally reverse the work queue. Tail tickets stay outside
+// the queue, so even an empty batch is safe. Publication order is unchanged.
+eq_order :: proc(ticket,count:int)->int {
+    eq_jitter(ticket)
+    if eq_seed==0 || ticket>=count { return ticket }
+    offset:=eq_seed%count
+    i:=ticket-(count-offset) if ticket>=count-offset else ticket+offset
+    return count-1-i if eq_seed%2==1 else i
+}

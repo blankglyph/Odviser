@@ -1215,13 +1215,14 @@ memory_collect_allocator_lifetimes :: proc(idx:^Cleanup_Index,o:^Memory_Overview
     }
     // The lookup borrows the overview. Publish only after every reader joins.
     threads:[dynamic]^thread.Thread
-    if len(jobs)>=32 {
-        for _ in 1..<memory_search_worker_count() {
+    if count:=memory_workers(len(jobs),16,96); count>1 {
+        for _ in 1..<count {
             t:=thread.create(proc(t:^thread.Thread) { run((^Batch)(t.data)) })
             if t==nil { break }
             t.data=&batch; append(&threads,t); thread.start(t)
         }
     }
+    when MEMORY_BENCH { bench_storage.lifetime_workers=1+len(threads) }
     run(&batch)
     for t in threads { thread.join(t); thread.destroy(t) }
     if cleanup_stopping(idx) { return }

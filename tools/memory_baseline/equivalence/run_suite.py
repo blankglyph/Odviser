@@ -183,7 +183,7 @@ def suite(args, temp, output):
                       for p in HERE.iterdir() if p.name.endswith((".py",".odin.in"))})
     header=dict(format=1,fixture_tree=fixtures_hash,adapter=adapter,reference_revision=revision,reference=fingerprint(refroot),
                 candidate=fingerprint(args.candidate),compiler=compiler,seed=args.seed,
-                randomized_runs=args.randomized,fixtures=sorted(selected))
+                randomized_runs=args.randomized,worker_matrix=args.worker_matrix,fixtures=sorted(selected))
     (output/"manifest.json").write_text(json.dumps(header,indent=2)+"\n",encoding="utf8")
     totals=Counter()
     with (output/"results.jsonl").open("w",encoding="utf8") as results:
@@ -216,6 +216,9 @@ def suite(args, temp, output):
                         for n in range(args.randomized):
                             plans.append((f"jitter-{n}",temp/f"{key}-jitter-{n}","fresh",
                                           rng.choice([2,3]),rng.randrange(1,2**30)))
+                        for width in args.worker_matrix:
+                            label=f"workers-{width}"
+                            plans.append((label,temp/f"{key}-{label}","fresh",width,rng.randrange(1,2**30)))
                         if name=="edit_sequence":
                             plans += [("incremental",rolling,"fresh" if version=="base" else "incremental",3,123),
                                       ("reopened",rolling,"cached",1,0)]
@@ -263,9 +266,12 @@ def main():
     p.add_argument("--case",action="append")
     p.add_argument("--seed",type=int,default=20261208)
     p.add_argument("--randomized",type=int,default=2)
+    p.add_argument("--worker-matrix", type=int, nargs="+", default=[])
     p.add_argument("--timeout",type=int,default=90)
     p.add_argument("--allow-incomplete",action="store_true")
     args=p.parse_args()
+    if len(set(args.worker_matrix)) != len(args.worker_matrix) or any(w<1 for w in args.worker_matrix):
+        p.error("worker counts must be positive and distinct")
     if args.timeout<1 or args.randomized<1:
         p.error("require positive timeout and at least one randomized run")
     output=ROOT/"build/memory-equivalence"/str(time.time_ns())

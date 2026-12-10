@@ -3,12 +3,17 @@ package main
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:strconv"
 import e "../../src/engine"
 
 // One invocation per sample. Only the disposable workspace receives cache writes.
 main :: proc() {
     when e.MEMORY_BENCH {
-        if len(os.args)!=3 { fmt.eprintln("Expected source and isolated workspace"); os.exit(2) }
+        if len(os.args)==4 {
+            width,ok:=strconv.parse_int(os.args[3])
+            if !ok || width<1 { os.exit(2) }
+            e.bench_workers=width
+        } else if len(os.args)!=3 { fmt.eprintln("Expected source and isolated workspace"); os.exit(2) }
         e.bench_start()
         arena: mem.Dynamic_Arena
         backing:e.Bench_Backing

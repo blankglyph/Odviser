@@ -46,7 +46,9 @@ when MEMORY_BENCH {
     }
     Bench_Storage :: struct {
         root, overview, builder: Bench_Region,
-        worker_outputs:[3]Bench_Region,
+        worker_outputs:[dynamic]Bench_Region,
+        slice_workers,name_workers:int,
+        reach_workers,followup_workers,store_workers,origin_workers,order_workers,lifetime_workers:int,
         graph_pages,graph_used,graph_spare,graph_details,graph_annotated:int,
         maps,map_payload,map_reserved,arrays,array_spare:int,
         string_bytes,unique_string_bytes,unique_strings,wire_capacity:int,
@@ -61,6 +63,8 @@ when MEMORY_BENCH {
     bench_recent: [65536]u64
     @(thread_local)
     bench_parent_edges: int
+    @(thread_local)
+    bench_local_flow_states:int
 
     bench_start :: proc() { bench_origin = time.tick_now() }
 
@@ -107,6 +111,7 @@ when MEMORY_BENCH {
             }
         }
         report.storage=bench_storage
+        defer { delete(bench_storage.worker_outputs); bench_storage.worker_outputs=nil }
         report.searches=bench_searches[:min(bench_search_count,len(bench_searches))]
         report.omitted_searches=bench_search_count-len(report.searches)
         report.retained_rss_bytes=bench_resident()
@@ -167,7 +172,7 @@ when MEMORY_BENCH {
 }
 
 bench_flow_states :: #force_inline proc()->int {
-    when MEMORY_BENCH { return int(sync.atomic_load(&bench_counts[.flow_states])) }
+    when MEMORY_BENCH { return bench_local_flow_states }
     else { return 0 }
 }
 bench_now :: #force_inline proc() -> i64 {

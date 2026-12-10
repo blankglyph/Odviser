@@ -41,7 +41,7 @@ def main():
             samples.append(dict(cycle=int(cycle), phase=phase, start=int(start), ready=int(ready),
                                 arena=int(arena), retired=int(retired)))
         if [(x["cycle"], x["phase"]) for x in samples] != [
-                (i, p) for i in range(4) for p in ("fresh","refresh","cancel","cache","retired")]:
+                (i, p) for i in range(4) for p in ("fresh","refresh","cancel","cancel_search","cancel_hazards","cache","retired")]:
             raise SystemExit("Incomplete lifecycle")
         result.update(samples=samples, datasets=datasets, hardware=hardware(), flags=FLAGS,
                       sha256=hashlib.sha256(exe.read_bytes()).hexdigest())

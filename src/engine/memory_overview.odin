@@ -193,18 +193,19 @@ memory_graph_slice :: proc(edges:Cleanup_Graph,seeds:[]int,highest:int,measure_n
 }
 
 // Existing bits must already be closed under these same edges.
-memory_extend_slice :: proc(edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measure_names:=false) {
-    if u64(len(reached))<=u64(max(u32)) { memory_slice_queue(u32,edges,seeds,reached,measure_names) }
-    else { memory_slice_queue(int,edges,seeds,reached,measure_names) }
+memory_extend_slice :: proc(edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measure_names:=false,idx:^Cleanup_Index=nil) {
+    if u64(len(reached))<=u64(max(u32)) { memory_slice_queue(u32,edges,seeds,reached,measure_names,idx) }
+    else { memory_slice_queue(int,edges,seeds,reached,measure_names,idx) }
 }
 
-memory_slice_queue :: proc($ID:typeid,edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measure_names:bool) {
+memory_slice_queue :: proc($ID:typeid,edges:Cleanup_Graph,seeds:[]int,reached:[]bool,measure_names:bool,idx:^Cleanup_Index=nil) {
     queue:=make([dynamic]ID,runtime.heap_allocator())
     defer delete(queue)
     for seed in seeds {
         if seed!=0 && !reached[seed] { reached[seed]=true; append(&queue,ID(seed)) }
     }
     for head:=0;head<len(queue);head+=1 {
+        if idx!=nil && head%4096==0 && cleanup_stopping(idx) { return }
         links:=cleanup_edges(edges,int(queue[head]))
         for arc in links {
             to:=abs(arc.endpoint)
@@ -604,22 +605,23 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for release in idx.releases { append(&observations,release.value,release.allocator) }
     for result in idx.results { append(&observations,result) }
     bench_lap(.allocator_groups,&allocator_clock)
-    to_site:=memory_graph_slice(idx.backward,observations[:],idx.next)
     observed:=make([]bool,idx.next+1)
     for value in observations { observed[value]=true }
     results:=[dynamic]int{}
     for result in idx.results { append(&results,result) }
-    to_result:=memory_graph_slice(idx.backward,results[:],idx.next)
     release_values:=[dynamic]int{}
     for release in idx.releases { append(&release_values,release.value) }
-    to_release:=memory_graph_slice(idx.backward,release_values[:],idx.next)
+    slices:=memory_allocator_slices(idx,{observations[:],results[:],release_values[:]})
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
+    to_site,to_result,to_release:=slices[0],slices[1],slices[2]
     // Allocating storage adds an allocator-to-value transition outside the
     // ordinary edges. Include its allocator ancestors in the strict search.
     for alloc in idx.allocations {
         if !alloc.owns_allocator && to_release[alloc.value] { append(&release_values,alloc.arena) }
     }
     strict_relevant:=slice.clone(to_release)
-    memory_extend_slice(idx.backward,release_values[:],strict_relevant)
+    memory_extend_slice(idx.backward,release_values[:],strict_relevant,idx=idx)
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     bench_lap(.allocator_slices,&allocator_clock)
     callers:=memory_callers(idx)
     transitions:=Memory_Trace_Cache{allocator=context.allocator}
@@ -648,10 +650,16 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     inputs.allocator_plan=memory_allocator_plan(&inputs,len(groups))
     defer memory_free_allocator_plan(&inputs.allocator_plan)
     bench_lap(.allocator_plan,&phase_clock)
-    outputs:=make([]mem.Dynamic_Arena,memory_search_worker_count())
-    workers:[3]Bench_Backing
+    outputs:=make([]mem.Dynamic_Arena,memory_worker_ceiling())
+    workers:[]Bench_Backing
+    when MEMORY_BENCH {
+        workers=make([]Bench_Backing,len(outputs))
+        bench_storage.worker_outputs.allocator=runtime.heap_allocator()
+        resize(&bench_storage.worker_outputs,len(outputs))
+    }
     for &output,i in outputs {
-        heap:=bench_backing(&workers[i])
+        heap:=runtime.heap_allocator()
+        when MEMORY_BENCH { heap=bench_backing(&workers[i]) }
         mem.dynamic_arena_init(&output,heap,heap)
     }
     defer for &output,i in outputs {
@@ -662,6 +670,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     tasks:=make([]Memory_Search_Task,len(groups))
     for g,gi in groups { tasks[gi]={owner=gi,query=.Reach,seeds=g.seeds[:],advance=true} }
     found:=memory_run_searches(&inputs,tasks,outputs,s.first_state,progress)
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     bench_lap(.allocator_search,&phase_clock)
     // Membership and caller validation depend only on Reach and Origins.
     // Batch all mandatory follow-ups, keeping their original group order.
@@ -723,7 +732,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         switch task.query {
         case .Strict: strict[task.owner]=later[i].reached; ran_strict[task.owner]=true
         case .Values: context_values=later[i].reached
-        case .Reach,.Store:
+        case .Reach,.Store,.Backward,.Name:
         }
     }
     // A limited follow-up forces every subsequent group to use Strict.
@@ -735,6 +744,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         else { strict[gi]=found[gi].reached }
     }
     extra:=memory_run_searches(&inputs,deferred[:],outputs,s.first_state,progress)
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     for task,i in deferred { strict[task.owner]=extra[i].reached }
     for &g,gi in groups {
         if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
@@ -873,11 +883,20 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         for arc in links { edge:=cleanup_expand(arc); if edge.call<0 { returned=true; break } }
         if !returned { memory_value_seeds(&escape_seeds,result) }
     }
-    stored:=memory_origins(&s,stored_seeds[:],allocation_facts,from_allocation)
-    escapes:=memory_origins(&s,escape_seeds[:],allocation_facts,from_allocation)
     discarded_seeds:[dynamic]int
     for value in idx.discarded_results { memory_value_seeds(&discarded_seeds,value) }
-    discarded:=memory_origins(&s,discarded_seeds[:],allocation_facts,from_allocation)
+    // Conditions and all seeds are frozen before dispatch. Each question
+    // keeps its own work limit, parent paths and completeness flag.
+    questions:=[3]Memory_Search_Task{
+        {query=.Backward,seeds=stored_seeds[:]},
+        {query=.Backward,seeds=escape_seeds[:]},
+        {query=.Backward,seeds=discarded_seeds[:]},
+    }
+    backward:=Memory_Search_Inputs{index=idx,store_facts=allocation_facts,store_roles=from_allocation}
+    answers:=memory_run_searches(&backward,questions[:],outputs,s.first_state,nil)
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
+    for answer in answers { s.limited=s.limited || answer.limited }
+    stored,escapes,discarded:=answers[0].origins,answers[1].origins,answers[2].origins
     o.limited=s.limited || memory_index_incomplete(idx)
     context_index:=-1
     for a,i in o.allocators { if a.kind==.Context && a.interface==nil { context_index=i } }
@@ -1000,6 +1019,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     bench_lap(.owner_setup,&phase_clock)
     memory_owner_releases(&s,&o,&stored,effects,groups[:],callers,&inputs,outputs)
     bench_lap(.owner_releases,&phase_clock)
+    if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     o.limited=o.limited || s.limited
     for &owner in o.owners { memory_owner_status(&o,&owner) }
     slice.sort_by(o.owners[:],proc(a,b:Memory_Owner)->bool {

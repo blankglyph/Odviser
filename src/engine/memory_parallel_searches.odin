@@ -2,7 +2,6 @@ package engine
 
 import "base:runtime"
 import "core:mem"
-import "core:os"
 import "core:slice"
 import "core:sync"
 import "core:thread"
@@ -10,13 +9,14 @@ import "core:thread"
 // Memory overview runs many cleanup_flow searches that read only the index
 // and their own seeds: one or two per allocator, and one per owner store.
 // On large projects these searches account for most of the analysis, and
-// many reach the flow limit. Run independent searches on up to three
-// workers; callers apply the results in their original order, exactly as if
+// many reach the flow limit. Callers apply results in original order as if
 // the searches had run one after another.
 Memory_Search_Query :: enum {
     Reach,  // an allocator's matched inputs and everything its allocations reach
     Strict, // the same search without allocations that record their own allocator
     Values, // allocations that leave through a procedure result
+    Name,   // matched reachability for one named-result retry
+    Backward, // independent store, escape and discarded-result questions
     Store,  // allocations that reach an owner store
 }
 Memory_Search_Task :: struct {
@@ -27,7 +27,7 @@ Memory_Search_Task :: struct {
 Memory_Search_Result :: struct {
     origins:Cleanup_Origins, // Reach: matched allocator inputs, with their own limit flag. Store: reaching allocations
     reached:Cleanup_Reached,
-    limited:bool, // the reach, strict, values or store search reached its work limit
+    limited:bool, // this task reached its work limit
 }
 Memory_Search_Inputs :: struct {
     index:^Cleanup_Index,
@@ -35,6 +35,7 @@ Memory_Search_Inputs :: struct {
     allocator_facts,store_facts:map[int]int,
     to_site,strict_relevant,to_result,observed:[]bool,
     allocator_plan:Memory_Allocator_Plan,
+    name_masks:[]u64,
     store_roles:[]u8,
     common:^Cleanup_Common_Origins,
     store_plan:^Cleanup_Store_Plan,
@@ -48,20 +49,22 @@ Memory_Search_Job :: struct {
 @(private="file")
 Memory_Search_Worker :: struct { job:^Memory_Search_Job, output:^mem.Dynamic_Arena, first_state:[]int, owns_first_state:bool }
 
-// One output arena per possible worker. Results stay valid until the caller
-// destroys these arenas.
-memory_search_worker_count :: proc() -> int {
-    when ODIN_OS==.JS { return 1 }
-    else { return clamp(os.get_processor_core_count()-1,1,3) }
-}
-
 // The first worker runs on this thread and reuses first_state. The results
 // array uses the context allocator.
 memory_run_searches :: proc(inputs:^Memory_Search_Inputs,tasks:[]Memory_Search_Task,outputs:[]mem.Dynamic_Arena,
                             first_state:[]int,progress:^Memory_Progress) -> []Memory_Search_Result {
     job:=Memory_Search_Job{inputs=inputs,tasks=tasks,results=make([]Memory_Search_Result,len(tasks)),progress=progress}
     if len(tasks)==0 { return job.results }
-    count:=clamp(len(tasks),1,len(outputs))
+    // General walks need a dense first-state vector per extra worker.
+    // Compiled store walks use compact local visited sets instead.
+    query:=tasks[0].query
+    scratch:=512+inputs.index.next/(1024*1024/size_of(int))
+    if query==.Store && inputs.store_plan!=nil && inputs.store_plan.ready && !#config(ODVISER_VERIFY_STORE_PLAN,false) {
+        scratch=192
+    }
+    grain:=1
+    if inputs.index.next<8192 { grain=16 }
+    count:=min(len(outputs),memory_workers(len(tasks),grain,scratch))
     workers:=make([]Memory_Search_Worker,count)
     defer delete(workers)
     for &w,i in workers { w={job=&job,output=&outputs[i]} }
@@ -73,6 +76,16 @@ memory_run_searches :: proc(inputs:^Memory_Search_Inputs,tasks:[]Memory_Search_T
         t:=thread.create(proc(t:^thread.Thread) { memory_search_worker((^Memory_Search_Worker)(t.data)) })
         if t==nil { break }
         t.data=&w; append(&threads,t); thread.start(t)
+    }
+    when MEMORY_BENCH {
+        active:=1+len(threads)
+        switch query {
+        case .Reach: bench_storage.reach_workers=active
+        case .Strict,.Values: bench_storage.followup_workers=max(bench_storage.followup_workers,active)
+        case .Store: bench_storage.store_workers=active
+        case .Name: bench_storage.name_workers=max(bench_storage.name_workers,active)
+        case .Backward: bench_storage.origin_workers=active
+        }
     }
     memory_search_worker(&workers[0])
     for t in threads { thread.join(t); thread.destroy(t) }
@@ -90,6 +103,8 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
     context.allocator=mem.dynamic_arena_allocator(w.output)
     queue:=make([dynamic][2]i32,runtime.heap_allocator())
     defer delete(queue)
+    projection:[]bool
+    defer { if projection!=nil { delete(projection,runtime.heap_allocator()) } }
     for {
         i:=sync.atomic_add(&job.next,1)
         if i>=len(job.tasks) || cleanup_stopping(idx) { return }
@@ -115,6 +130,23 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
         case .Values:
             r.reached=cleanup_flow(&search,idx.forward,task.seeds,{relevant=inputs.to_result,observations=inputs.observed,
                 plan=inputs.allocator_plan,mask=ALLOCATOR_RESULT},profile=.Values,owner=task.owner)
+        case .Name:
+            relevant:=inputs.to_result
+            if inputs.name_masks!=nil {
+                timer:=bench_now()
+                if projection==nil { projection=make([]bool,idx.next+1,runtime.heap_allocator()) }
+                bit:=u64(1)<<uint(i)
+                for mask,value in inputs.name_masks { projection[value]=mask & bit!=0 }
+                relevant=projection
+                bench_end(.name_project,timer)
+            }
+            timer:=bench_now()
+            before:=bench_flow_states()
+            r.reached=cleanup_flow(&search,idx.forward,task.seeds,{relevant=relevant,observations=inputs.observed})
+            bench_end(.name_flow,timer)
+            bench_add(.name_flow_states,bench_flow_states()-before)
+        case .Backward:
+            r.origins=memory_origins(&search,task.seeds,inputs.store_facts,inputs.store_roles)
         case .Store:
             query:=Cleanup_Origin_Query{facts=inputs.store_facts,allocator=context.allocator}
             opts:=Cleanup_Flow_Options{backward=true,roles=inputs.store_roles,origins=&query}
@@ -144,4 +176,33 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
         bench_end(.search_tasks,task_clock)
         if task.advance { memory_progress_advance(job.progress) }
     }
+}
+
+// Three independent reverse closures. Allocate the destination bitmaps on
+// the coordinator before any thread starts. Queues belong to each walk.
+// Strict closure depends on the release bitmap and follows the join.
+memory_allocator_slices :: proc(idx:^Cleanup_Index,seeds:[3][]int)->[3][]bool {
+    Batch :: struct { index:^Cleanup_Index, seeds:[3][]int, reached:[3][]bool, next:int }
+    run :: proc(batch:^Batch) {
+        for !cleanup_stopping(batch.index) {
+            slot:=sync.atomic_add(&batch.next,1)
+            if slot>=len(batch.seeds) { return }
+            memory_extend_slice(batch.index.backward,batch.seeds[slot],batch.reached[slot],idx=batch.index)
+        }
+    }
+    batch:=Batch{index=idx,seeds=seeds}
+    for &bits in batch.reached { bits=make([]bool,idx.next+1) }
+    count:=1
+    if idx.next>=32768 { count=memory_workers(len(seeds),1,32+idx.next/65536) }
+    threads:[dynamic]^thread.Thread
+    defer delete(threads)
+    for _ in 1..<count {
+        t:=thread.create(proc(t:^thread.Thread) { run((^Batch)(t.data)) })
+        if t==nil { break }
+        t.data=&batch; append(&threads,t); thread.start(t)
+    }
+    when MEMORY_BENCH { bench_storage.slice_workers=1+len(threads) }
+    run(&batch)
+    for t in threads { thread.join(t); thread.destroy(t) }
+    return batch.reached
 }

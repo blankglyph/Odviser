@@ -14,12 +14,17 @@ Task :: struct {
     catalog:^e.Catalog,
     arena:^mem.Dynamic_Arena,
     progress:e.Memory_Progress,
-    stop:bool,
+    target:e.Memory_Stage,
+    stop,interrupted:bool,
 }
 cancel_worker :: proc(t:^thread.Thread) {
     job:=(^Task)(t.data)
     context.allocator=mem.dynamic_arena_allocator(job.arena)
-    _=e.build_cleanup_index(job.catalog,stop=&job.stop,progress=&job.progress)
+    idx:=e.build_cleanup_index(job.catalog,stop=&job.stop,progress=&job.progress)
+    if job.target!=.Procedures {
+        overview:=e.memory_overview(&idx,job.catalog,progress=&job.progress)
+        job.interrupted=overview.interrupted && overview.limited
+    }
 }
 when e.MEMORY_BENCH {
     project :: proc(root,work:string,cycle:int) {
@@ -31,25 +36,29 @@ when e.MEMORY_BENCH {
         assert(len(c.entries)>0)
         path:=e.memory_cache_path(work,false)
         key:=e.memory_cache_key(&c,false)
-        for phase in ([]string{"fresh","refresh","cancel","cache"}) {
+        for phase in ([]string{"fresh","refresh","cancel","cancel_search","cancel_hazards","cache"}) {
             backing:e.Bench_Backing
             blocks:=e.bench_backing(&backing)
             arena:mem.Dynamic_Arena
             mem.dynamic_arena_init(&arena,blocks,blocks)
             start:=e.bench_resident()
-            if phase=="cancel" {
-                job:=Task{catalog=&c,arena=&arena}
+            if phase=="cancel" || phase=="cancel_search" || phase=="cancel_hazards" {
+                job:=Task{catalog=&c,arena=&arena,target=.Procedures}
+                if phase=="cancel_search" { job.target=.Allocators }
+                if phase=="cancel_hazards" { job.target=.Hazards }
                 worker:=thread.create(cancel_worker)
                 worker.data=&job; thread.start(worker)
                 for !thread.is_done(worker) {
-                    if e.memory_progress_snapshot(&job.progress).stage>=.Procedures {
+                    sample:=e.memory_progress_snapshot(&job.progress)
+                    if sample.stage>=job.target && (sample.stage!=.Allocators || sample.completed>0) {
                         sync.atomic_store(&job.stop,true)
                         break
                     }
-                    time.sleep(time.Millisecond)
+                    if sample.stage>=.Preparing_Analysis { thread.yield() }
+                    else { time.sleep(time.Millisecond) }
                 }
-                thread.destroy(worker)
-                assert(job.stop)
+                thread.join(worker); thread.destroy(worker)
+                assert(job.stop && (job.target==.Procedures || job.interrupted))
             } else {
                 context.allocator=mem.dynamic_arena_allocator(&arena)
                 idx:e.Cleanup_Index
@@ -77,6 +86,7 @@ main :: proc() {
     when e.MEMORY_BENCH {
         assert(len(os.args)==5)
         e.bench_start()
+        defer { delete(e.bench_storage.worker_outputs) }
         for cycle in 0..<4 {
             project(os.args[1+2*(cycle%2)],os.args[2+2*(cycle%2)],cycle)
             free_all(context.temp_allocator)

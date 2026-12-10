@@ -87,7 +87,13 @@ memory_name_retries :: proc(s:^Cleanup_Search,o:^Memory_Overview,requests:[]Memo
     mem.dynamic_arena_init(&batch,heap,heap); defer mem.dynamic_arena_destroy(&batch)
     observed:=make([]bool,idx.next+1,heap); defer delete(observed,heap)
     for r in requests { for id in r.results { observed[id]=true } }
-    relevant:=make([]bool,idx.next+1,heap); defer delete(relevant,heap)
+    mem.dynamic_arena_reset(work)
+    // Only the filtered reached maps must survive until publication. Release
+    // every reader's output before constructing the next set of masks.
+    outputs:=make([]mem.Dynamic_Arena,min(64,memory_worker_ceiling()),heap)
+    defer delete(outputs,heap)
+    for &arena in outputs { mem.dynamic_arena_init(&arena,heap,heap) }
+    defer for &arena in outputs { mem.dynamic_arena_destroy(&arena) }
     for start:=0;start<len(requests);start+=64 {
         if cleanup_stopping(idx) { return }
         begin:=bench_now(); defer bench_end(.named_results,begin)
@@ -95,35 +101,32 @@ memory_name_retries :: proc(s:^Cleanup_Search,o:^Memory_Overview,requests:[]Memo
         context.allocator=mem.dynamic_arena_allocator(&batch)
         rows:=requests[start:min(len(requests),start+64)]
         timer:=bench_now()
-        masks:[]u64
-        if len(rows)>1 { masks=memory_name_slices(idx,rows) }
-        else { relevant_one:=memory_graph_slice(idx.backward,rows[0].results,idx.next,measure_names=true); copy(relevant,relevant_one) }
+        inputs:=Memory_Search_Inputs{index=idx,observed=observed}
+        if len(rows)>1 { inputs.name_masks=memory_name_slices(idx,rows) }
+        else { inputs.to_result=memory_graph_slice(idx.backward,rows[0].results,idx.next,measure_names=true) }
         if cleanup_stopping(idx) { return }
         bench_end(.name_slice,timer)
+        tasks:=make([]Memory_Search_Task,len(rows))
+        seeds:=make([]int,len(rows))
         for r,i in rows {
-            if cleanup_stopping(idx) { return }
-            mem.dynamic_arena_reset(work)
-            context.allocator=mem.dynamic_arena_allocator(work)
-            if masks!=nil {
-                timer=bench_now()
-                bit:=u64(1)<<uint(i)
-                for bits,value in masks { relevant[value]=bits & bit!=0 }
-                bench_end(.name_project,timer)
-            }
             when #config(ODVISER_VERIFY_OUTCOMES,false) {
                 direct:=memory_graph_slice(idx.backward,r.results,idx.next)
-                for value in 0..<len(relevant) { assert(direct[value]==relevant[value]) }
+                for present,value in direct {
+                    if inputs.name_masks!=nil { assert(present==(inputs.name_masks[value] & (u64(1)<<uint(i))!=0)) }
+                    else { assert(present==inputs.to_result[value]) }
+                }
             }
-            seed:=[]int{cleanup_fact(idx.allocations[r.allocation].value,1)}
-            retry:=Cleanup_Search{index=idx,first_state=s.first_state}
-            timer=bench_now()
-            before:=bench_flow_states()
-            reached:=cleanup_flow(&retry,idx.forward,seed,{relevant=relevant,observations=observed})
+            seeds[i]=cleanup_fact(idx.allocations[r.allocation].value,1)
+            tasks[i]={query=.Name,seeds=seeds[i:i+1]}
+        }
+        retries:=memory_run_searches(&inputs,tasks,outputs,s.first_state,nil)
+        if cleanup_stopping(idx) { return }
+        for r,i in rows {
+            retry:=retries[i]
             s.limited=s.limited || retry.limited
             if retry.limited { bench_add(.name_flow_limits,1) }
-            bench_end(.name_flow,timer)
-            bench_add(.name_flow_states,bench_flow_states()-before)
-            memory_apply_names(idx,o.allocations[r.allocation].outcomes[:],reached)
+            memory_apply_names(idx,o.allocations[r.allocation].outcomes[:],retry.reached)
         }
+        for &arena in outputs { mem.dynamic_arena_reset(&arena) }
     }
 }

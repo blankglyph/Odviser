@@ -144,7 +144,7 @@ main :: proc() {
     }
     if e.count_changed_sources(a.root,&a.catalog.analysis_settings,a.catalog.sources[:],verify_content=true,
                                imported_directories=a.catalog.imported_directories[:])!=0 { os.exit(7) }
-    emit("execution","hit",hit,"indexed",e.eq_cached_files,"workers",e.eq_workers,"seed",e.eq_seed,"tasks",e.eq_tasks)
+    emit("execution","hit",hit,"indexed",e.eq_cached_files,"workers",e.eq_workers,"seed",e.eq_seed,"tasks",e.eq_tasks,"peak_readers",e.eq_peak)
     emit("config","target",memory_report_target(a),"include_tests",a.include_tests)
     for d,i in a.catalog.entries {
         if d.project_source && d.active && d.kind==.Procedure && d.body!=nil && (a.include_tests || !d.test_file) {

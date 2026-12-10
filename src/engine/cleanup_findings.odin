@@ -255,6 +255,7 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
             }
         }
     }
+    when MEMORY_BENCH { defer { bench_local_flow_states+=visited } }
     defer { bench_add(.flow_states,visited); bench_add(.flow_edges,edge_count) }
     for head:=0;head<len(f.work);head+=1 {
         if head%1024==0 && cleanup_stopping(idx) {

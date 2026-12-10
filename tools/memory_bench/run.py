@@ -105,6 +105,8 @@ def run_one(mode, folder, warm, args):
     cmd = [binary(mode), source, work] if mode != "desktop" else [
         binary(mode), "--explore", source, "--profile-memory", "--profile-frames", "4",
         "--profile-output", profile]
+    if args.workers:
+        cmd.append(str(args.workers))
     available = memory()[1]
     cap = min(args.max_mib * MIB, available * args.available_percent // 100)
     row = dict(mode=mode, cache="warm" if warm else "cold", cap_bytes=cap)
@@ -202,7 +204,7 @@ def execute(args, out):
         print(json.dumps(data, sort_keys=True, separators=(",", ":")), file=out, flush=True)
     record(dict(schema=1, hardware=hardware(), flags=FLAGS, unix_time=int(time.time()),
                 head=output("git", "rev-parse", "HEAD"), src=fingerprint(ROOT/"src"),
-                timeout=args.timeout, repeats=args.repeat, reserve_mib=args.reserve_mib, available_percent=args.available_percent,
+                workers=args.workers, timeout=args.timeout, repeats=args.repeat, reserve_mib=args.reserve_mib, available_percent=args.available_percent,
                 binaries={m: hashlib.sha256(binary(m).read_bytes()).hexdigest() for m in args.mode}))
     blocked = {}
     failures = 0
@@ -265,6 +267,7 @@ def main():
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--mode", nargs="+", choices=TARGET, default=["engine"])
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--workers", type=int, default=0, help="engine worker ceiling, 0 for adaptive")
     parser.add_argument("--warm", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--max-mib", type=int, default=8192)
@@ -274,6 +277,8 @@ def main():
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--output", type=Path, default=BUILD/f"samples-{time.time_ns()}.jsonl")
     args = parser.parse_args()
+    if args.workers < 0 or (args.workers and "desktop" in args.mode):
+        parser.error("--workers requires engine or inspection mode and a nonnegative count")
     if not 1 <= args.available_percent <= 75:
         parser.error("--available-percent must be between 1 and 75")
     if args.all:
