@@ -302,7 +302,7 @@ invalidate_tab_catalogs :: proc(a:^Editor,suspend_views:=false) {
         tab.reindexed=true
         source_history_clear(&page.source_history)
     }
-    clear_cleanup_review(&a.cleanup_review)
+    clear_cleanup_review(&a.cleanup_review,keep_rows=true)
 }
 
 install_workspace_tab :: proc(a:^Editor,tab:^Editor_Tab) {

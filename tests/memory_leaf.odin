@@ -32,6 +32,8 @@ memory_leaf_relocation :: proc(t:^testing.T) {
     drop :: "drop :: proc(p: ^int) { free(p) }\n"
     late :: "last :: proc() { p:=new(int); p^=42 }\n"
     complex :: "use :: proc(b: bool) { p:=pass(give()); if b { drop(p) } else { use(true) } }\n"
+    previous:e.Memory_Row_Image
+    defer e.memory_rows_destroy(&previous)
     for files,i in ([][2]string{
         {header+leaf+give+pass+drop,header+complex+late},
         {header+early+drop+pass+give,header+complex+late+"    "+leaf},
@@ -58,7 +60,13 @@ memory_leaf_relocation :: proc(t:^testing.T) {
                 }
             }
         }
-        idx=e.build_cleanup_index(&c,increment=&inc)
+        owned:e.Memory_Row_Image
+        idx=e.build_cleanup_index(&c,increment=&inc,previous_rows=&previous,rows=&owned)
+        // Inserting declarations shifts even unchanged dense endpoints.
+        // A candidate identity alone must never count as physical reuse.
+        if i>0 { testing.expect(t,owned.shared_values>0) }
+        e.memory_rows_destroy(&previous)
+        previous=owned
         when e.MEMORY_LEAVES || e.VERIFY_LEAVES {
             hits,records:=[5]int{0,5,4,3,0},[5]int{5,6,4,5,0}
             expected:=hits[i]

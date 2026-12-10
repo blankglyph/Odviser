@@ -36,6 +36,17 @@ def stage(root, folder):
         patch(views, 'emit("execution","hit",hit,', 'emit("execution","hit",hit,"bodies",len(inc.current.bodies),"body_hits",inc.body_hits,"traces",inc.traces,"trace_hits",inc.trace_hits,"reused",inc.hits,"candidates",inc.candidates,"saved_states",inc.saved,"trivia",inc.trivia,')
         if (engine/"memory_leaf.odin").exists():
             patch(views, '"bodies",len(inc.current.bodies)', '"walked",inc.walked,"replayed",inc.replayed,"verified",inc.verified,"captured",len(inc.current.leaves),"bodies",len(inc.current.bodies)')
+        if (engine/"memory_rows.odin").exists():
+            patch(views, "main :: proc() {", (HERE/"rolling.odin.in").read_text(encoding="utf8"))
+            patch(views, "    a:=new(Editor)", """    if workers>0 { e.eq_workers=workers; e.eq_seed=seed }
+    var_rows:^e.Memory_Row_Image
+    current:e.Memory_Row_Image
+    if os.args[4]!="clean" { var_rows=&current }
+    a:=new(Editor)""")
+            patch(views, 'increment=&inc)', '''increment=&inc,previous_rows=&eq_previous,rows=var_rows)
+        e.memory_rows_destroy(&eq_previous)
+        eq_previous=current''')
+            patch(views, '"walked",inc.walked', '"forward_rows",current.shared_forward,"backward_rows",current.shared_backward,"link_hits",current.shared_links,"walked",inc.walked')
     adaptive = (engine/"memory_workers.odin").exists()
     for name, task in [("catalog", "index:=sync.atomic_add(&work.next,1)"),
                        ("memory_parallel_searches", "i:=sync.atomic_add(&job.next,1)"),

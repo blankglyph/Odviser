@@ -1,0 +1,51 @@
+package main
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import e "../../src/engine"
+
+// Staged by rows.py, including against the phase 18A checkout. Only this
+// private pair of directories receives edits or cache files.
+generation :: proc(root,work:string, /* IMAGES */ ) {
+    e.bench_times={}; e.bench_counts={}; e.bench_calls={}
+    e.bench_search_count=0; e.bench_storage={}; e.bench_recent={}
+    e.bench_start()
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena)
+    defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    c:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT},cache_path=e.index_cache_path(work))
+    first:=e.bench_now()
+    key:=e.memory_cache_key(&c,false)
+    path:=e.memory_cache_path(work,false)
+    inc:e.Memory_Increment
+    idx:e.Cleanup_Index
+    overview:e.Memory_Overview
+    if e.load_memory_cache(path,key,&idx,&overview) || e.memory_prepare_increment(&inc,&c,false,path,key,&idx,&overview) {
+        fmt.eprintln("Expected a semantic change"); os.exit(3)
+    }
+    idx=e.build_cleanup_index(&c,increment=&inc /* INPUT */)
+    overview=e.memory_overview(&idx,&c)
+    if e.count_changed_sources(c.root,&c.analysis_settings,c.sources[:],verify_content=true,
+                               imported_directories=c.imported_directories[:])!=0 { os.exit(4) }
+    ready:=e.bench_now()
+    if !e.save_memory_cache(path,key,&idx,&overview) { os.exit(5) }
+    idx.increment=nil
+    e.memory_finish_increment(&inc)
+    /* RELEASE */
+    fmt.println("PUBLISHED",e.bench_now())
+    e.bench_emit(&c,&idx,&overview,false,first,ready,&arena)
+}
+
+main :: proc() {
+    root,work:=e.absolute_path("source"),e.absolute_path("work")
+    target:=e.join_path(root,os.args[1])
+    assert(e.path_is_within(root,target))
+    /* STORE */
+    generation(root,work /* FIRST */)
+    change,err:=os.read_entire_file("replacement",context.allocator)
+    assert(err==nil && os.write_entire_file(target,change)==nil)
+    delete(change)
+    generation(root,work /* SECOND */)
+}

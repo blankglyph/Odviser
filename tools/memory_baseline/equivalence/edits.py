@@ -6,9 +6,44 @@ import os
 from pathlib import Path
 import random
 import tempfile
+import subprocess
+import struct
+import threading
+from contextlib import contextmanager
 import time
 
 from run_suite import ROOT, build, checked, compare_run, encode, parse, save
+
+
+@contextmanager
+def rolling_capture(exe, src, work, roots):
+    cmd = [exe,src,work,"exclude","edit","0","0","scopes"]
+    with subprocess.Popen(cmd, cwd=exe.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def request(workers, seed):
+            timer = threading.Timer(90, proc.kill)
+            timer.start()
+            try:
+                proc.stdin.write(struct.pack("<II", workers, seed))
+                proc.stdin.flush()
+                rows = []
+                for line in proc.stdout:
+                    if line.strip() == b"generation-end":
+                        return parse(b"".join(rows), roots)
+                    rows.append(line)
+                raise RuntimeError(f"rolling capture failed with exit {proc.wait()}")
+            finally:
+                timer.cancel()
+        try:
+            yield request
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise
+            if proc.returncode:
+                raise RuntimeError(f"rolling capture exited {proc.returncode}")
 
 
 def changes(src, rng, rounds):
@@ -55,10 +90,25 @@ first :: proc() { q:=new(int); free(q) }
 step :: proc(n: int) -> int { p:=new(int); defer free(p); p^=n; p^=(p^ * 31) ~ 123; return p^ }
 give :: proc() -> ^int { p:=new(int); return p }
 transfer :: proc() { drop_int(pass(give())) }
+copy_ref :: proc() -> ^int { p:=new(int); q:=p; return q }
+temporary :: proc() -> ^int { return new(int, context.temp_allocator) }
+twice :: proc() { p:=new(int); defer free(p); free(p) }
+shared_use :: proc() { p:=copy_ref(); free(p) }
+backing :: proc() { a: [dynamic]^int; append(&a,give()); free(a[0]); delete(a) }
 """)
     late.write_bytes(b"package edits\nlast :: proc() { p:=new(int); p^=42 }\n")
     yield "base"
     yield "unchanged"
+    shared = src/"supports.odin"
+    support = b"package edits\nfill :: proc() { global=give(); global=give() }\n"
+    shared.write_bytes(support)
+    yield "two_supports"
+    shared.write_bytes(support.replace(b"global=give(); ",b""))
+    yield "one_support"
+    shared.write_bytes(b"package edits\nfill :: proc() {}\n")
+    yield "no_support"
+    shared.unlink()
+    yield "remove_producer"
     mutations = [
         ("early_body", early, b"free(q)", b"q^ = 42"),
         ("late_body", late, b"p^=42", b"free(p)"),
@@ -141,32 +191,35 @@ def main():
         odin = Path(checked(["odin","root"]).decode().strip())
         roots = [(str(odin),"$ODIN"), (str(root),"$CORPUS")]
         roots += [(s.replace("\\","/"),t) for s,t in roots]
-        for step, label in enumerate(changes(src,rng,args.rounds)):
-            clean = root/f"clean-{step}"
-            clean.mkdir()
-            def capture(work, phase, workers):
-                return parse(checked([exe,src,work,"exclude",phase,str(workers),str(rng.randrange(1,2**30)),"scopes"],
-                                     cwd=exe.parent,timeout=90),roots)
-            ref, baseline = capture(clean, "clean", 1)
-            assert not baseline["hit"] and not baseline["indexed"] and not baseline["reused"] and not baseline["trace_hits"]
-            actual, meta = capture(rolling, "edit", rng.choice([1,2,4,8]))
-            row = compare_run(out, f"{step}-{label}", ref, actual, meta)
-            row.update(step=step, label=label, seed=args.seed)
-            print(encode(row),file=log,flush=True)
-            if row["status"]=="DIFFERENT":
-                save(out/f"{step}-clean.json.gz",ref)
-                raise SystemExit(f"drift after {label} at step {step}")
-            if meta["hit"] != (label in ("unchanged","trailing_comment")):
-                raise SystemExit(f"unexpected cache behavior at {step} {label}: {meta}")
-            totals[row["status"]] += 1
-            for field in ("walked","replayed","verified","captured","body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
-                totals[field]+=meta[field]
-            print(step,label,row["status"],meta["trace_hits"],meta["reused"],meta["replayed"],meta["verified"],meta["captured"],flush=True)
-            if not meta["hit"]:
-                if meta["walked"] + meta["replayed"] != meta["bodies"]:
-                    raise SystemExit(f"unaccounted procedure at {step} {label}")
-                if step and not (meta["replayed"] or meta["verified"]):
-                    raise SystemExit(f"no leaf coverage at {step} {label}")
+        with rolling_capture(exe, src, rolling, roots) as request:
+            for step, label in enumerate(changes(src,rng,args.rounds)):
+                clean = root/f"clean-{step}"
+                clean.mkdir()
+                def capture(work, phase, workers):
+                    return parse(checked([exe,src,work,"exclude",phase,str(workers),str(rng.randrange(1,2**30)),"scopes"],
+                                         cwd=exe.parent,timeout=90),roots)
+                ref, baseline = capture(clean, "clean", 1)
+                assert not baseline["hit"] and not baseline["indexed"] and not baseline["reused"] and not baseline["trace_hits"]
+                actual, meta = request(rng.choice([1,2,4,8]),rng.randrange(1,2**30))
+                row = compare_run(out, f"{step}-{label}", ref, actual, meta)
+                row.update(step=step, label=label, seed=args.seed)
+                print(encode(row),file=log,flush=True)
+                if row["status"]=="DIFFERENT":
+                    save(out/f"{step}-clean.json.gz",ref)
+                    raise SystemExit(f"drift after {label} at step {step}")
+                if meta["hit"] != (label in ("unchanged","trailing_comment")):
+                    raise SystemExit(f"unexpected cache behavior at {step} {label}: {meta}")
+                totals[row["status"]] += 1
+                for field in ("forward_rows","backward_rows","link_hits","walked","replayed","verified","captured","body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
+                    totals[field]+=meta[field]
+                print(step,label,row["status"],meta["trace_hits"],meta["reused"],meta["replayed"],meta["verified"],meta["captured"],flush=True)
+                if not meta["hit"]:
+                    if meta["walked"] + meta["replayed"] != meta["bodies"]:
+                        raise SystemExit(f"unaccounted procedure at {step} {label}")
+                    if step and not (meta["replayed"] or meta["verified"]):
+                        raise SystemExit(f"no leaf coverage at {step} {label}")
+    if not min(totals[k] for k in ("forward_rows","backward_rows","link_hits")):
+        raise SystemExit("no physical row reuse")
     if not totals["body_hits"] or not totals["trace_hits"] or not totals["reused"] or not totals["trivia"]:
         raise SystemExit("missing reuse coverage")
     print(json.dumps(totals))

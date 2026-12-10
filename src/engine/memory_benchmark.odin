@@ -12,7 +12,7 @@ import "core:time"
 MEMORY_BENCH :: #config(ODVISER_MEMORY_BENCH, false)
 Bench_Time :: enum {
     transfer_build, transfer_fallback, catalog, discovery, parse_waves, syntax_tasks, deferred_syntax, index_load, index_save,
-    index, declarations, procedures, linking, points_to, field_versions, field_emit, field_origins,
+    index, declarations, procedures, linking, row_freeze, points_to, field_versions, field_emit, field_origins,
     point_setup, point_wave, point_fallback, field_prepare, field_closure, field_receivers, field_schedule, field_bodies, field_flush,
     allocator_groups, allocator_slices, allocator_roles, allocator_plan, other_origins, release_seeds,
     overview, preparation, allocator_search, allocator_merge, allocator_followup,
@@ -26,6 +26,8 @@ Bench_Time :: enum {
     flow_tasks, trace_tasks, search_tasks, search_batch, order_tasks, lifetime_tasks,
 }
 Bench_Count :: enum {
+    rows_forward_shared, rows_backward_shared, row_bytes, row_obsolete_bytes, row_links_avoided,
+    row_values_new, row_values_removed, row_values_bound, row_links_new, row_links_removed, row_links_replaced,
     transfer_queries, transfer_hits, transfer_entries, transfer_rows, transfer_retries, transfer_order_declines, transfer_one_off,
     transfer_names, transfer_ancestors, transfer_interfaces, transfer_owners,
     transfer_avoided_states, transfer_avoided_edges, transfer_arena_bytes,

@@ -12,9 +12,14 @@ import e "../engine"
 import gfx "../desktop"
 import ui "../ui"
 
+// Retaining both generations raises peak memory on dense projects. Keep
+// the resident path available for explicit evaluation and editor tests.
+MEMORY_RESIDENT_ROWS :: #config(ODVISER_MEMORY_ROWS,ODIN_TEST)
+
 Cleanup_Review_View :: struct {
     catalog:^e.Catalog,
     pending:^Cleanup_Review_Build,
+    rows:e.Memory_Row_Image,
     index_arena, result_arena:mem.Dynamic_Arena,
     ready, tests,cache_hit:bool,
     check_on_use:bool, // A retained preload may predate edits made before the first visit.
@@ -66,6 +71,8 @@ Cleanup_Review_View :: struct {
     path_steps_closed:bool,
 }
 Cleanup_Review_Build :: struct {
+    previous_rows:^e.Memory_Row_Image,
+    rows:e.Memory_Row_Image,
     owner:e.Project_Root,
     catalog:^e.Catalog,
     tests,stop:bool,
@@ -126,7 +133,10 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
     if !job.cache_hit {
         increment:^e.Memory_Increment
         if inc.active && (!job.read_only_cache || len(inc.prior)>0 || len(inc.bodies)>0) { increment=&inc }
-        job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress,increment=increment)
+        image:^e.Memory_Row_Image
+        when MEMORY_RESIDENT_ROWS { image=&job.rows }
+        job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress,increment=increment,
+                                        previous_rows=job.previous_rows,rows=image)
         if sync.atomic_load(&job.stop) { return }
         job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress,prepared=&job.lookup)
         job.index.stop=nil
@@ -170,12 +180,13 @@ dismiss_cleanup_review :: proc(v:^Cleanup_Review_View) {
 reap_cleanup_review :: proc(v:^Cleanup_Review_View) {
     if job:=v.pending; job!=nil && sync.atomic_load(&job.stop) && thread.is_done(job.worker) { clear_cleanup_review(v) }
 }
-clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
+clear_cleanup_review :: proc(v:^Cleanup_Review_View,keep_rows:=false) {
     clear_memory_reviews(&v.reviews)
     has_results:=v.ready
     if job:=v.pending; job!=nil {
         sync.atomic_store(&job.stop,true)
         thread.destroy(job.worker)
+        e.memory_rows_destroy(&job.rows)
         e.destroy_source_guard(&job.guard)
         if job.verify_only { has_results=true } else { mem.dynamic_arena_destroy(&v.index_arena) }
         delete(job.cache_path,runtime.heap_allocator())
@@ -188,11 +199,12 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View) {
         delete(v.evidence.confirmed); delete(v.evidence.possible)
         mem.dynamic_arena_destroy(&v.result_arena); mem.dynamic_arena_destroy(&v.index_arena)
     }
-    // Rebuilding analysis must not erase workspace preferences. Retain only
-    // value fields, never rows, evidence, selections or worker-owned strings.
+    // During reindex only, retain a numeric image without catalog pointers.
+    // Project close/switch and dismissal release it after joining the worker.
+    if !keep_rows { e.memory_rows_destroy(&v.rows) }
     preferences:[Overview_Section]struct { filter:Memory_List_Filter, scroll:i32, restore_scroll:bool }
     for &list,section in v.lists { preferences[section]={list.filter,list.scroll,list.restore_scroll} }
-    v^={generation=v.generation+1,page=v.page,overview_section=v.overview_section,
+    v^={rows=v.rows,generation=v.generation+1,page=v.page,overview_section=v.overview_section,
         filter=v.filter,channel_filter=v.channel_filter,show_limits=v.show_limits,handoff_stage=v.handoff_stage}
     for &list,section in v.lists {
         p:=&preferences[section]
@@ -256,11 +268,12 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
             if !selecting && a.local_root=="" { return }
             v.ready=false
         } else {
-            clear_cleanup_review(v)
+            clear_cleanup_review(v,keep_rows=true)
             mem.dynamic_arena_init(&v.index_arena,heap,heap)
             v.check_on_use=preload && a.local_root!=""
         }
         job=new(Cleanup_Review_Build,heap); v.pending=job
+        job.previous_rows=&v.rows
         job.catalog=a.catalog; job.tests=a.include_tests; job.arena=&v.index_arena; job.verify_only=retained
         if selecting {
             mem.dynamic_arena_free_all(&v.result_arena)
@@ -315,6 +328,8 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     }
     if job.verify_only { v.ready=true; return }
     a.persistence.memory_failed=job.cache_failed || job.verify_sources && job.cache_path==""
+    e.memory_rows_destroy(&v.rows)
+    v.rows=job.rows
     v.index=job.index; v.overview=job.overview; v.cache_hit=job.cache_hit
     v.map_model=job.map_model
     v.lookup=job.lookup; v.lookup.index=&v.index; v.lookup.overview=&v.overview

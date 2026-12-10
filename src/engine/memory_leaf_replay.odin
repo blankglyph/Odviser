@@ -8,11 +8,12 @@ import "core:strings"
 memory_leaf_valid :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,e:^Catalog_Entry)->bool {
     n:=c.source.end_offset-c.source.offset
     if n<=0 || c.source.offset<0 || c.source.end_offset>len(e.file.src) ||
-       x.values<0 || x.values>=LEAF_AMBIENT || x.values>max(int)-c.start ||
-       len(x.evidence)>max(int)-c.proof || x.exit_order<0 || len(x.releases)>1 { return false }
+       x.values<0 || x.values>=LEAF_TEMP || x.values>max(int)-c.start ||
+       len(x.evidence)>max(int)-c.proof || x.exit_order<0 || len(x.snapshots)!=0 && len(x.snapshots)!=len(x.releases) ||
+       len(x.explicit)!=0 && len(x.explicit)!=len(x.allocations) || len(x.aliases)>max(int)-c.borrow { return false }
     value :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,id:int)->bool {
         return id>=0 && id<=x.values || id==LEAF_PARAM && c.param>0 ||
-               id==LEAF_RESULT && c.result>0 || id==LEAF_AMBIENT && c.ambient>0
+               id==LEAF_RESULT && c.result>0 || id==LEAF_AMBIENT && c.ambient>0 || id==LEAF_TEMP && c.temp>0
     }
     proof :: proc(x:^Memory_Leaf,id:int)->bool { return id>=0 && id<=len(x.evidence) }
     body:=e.file.src[c.source.offset:c.source.end_offset]
@@ -34,7 +35,13 @@ memory_leaf_valid :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,e:^Catalog_Entry
     for a in x.snapshots {
         if a.input.link!=0 || a.guard!=GUARD_TRUE || !value(x,c,a.input.storage) || !proof(x,a.access) || !proof(x,a.evidence) { return false }
     }
-    for a in x.returns { if a.link!=0 || !site(x,c,body,a.site) || !value(x,c,a.storage) { return false } }
+    for a in x.aliases {
+        if !a.copy_only || a.parent!=0 || a.local!=0 || a.alternatives!={} || a.guards!={} ||
+           !site(x,c,body,a.site) || !proof(x,a.binding) || !value(x,c,a.storage) { return false }
+    }
+    for a in x.uses { if a.link<=0 || a.link>len(x.aliases) || !site(x,c,body,a.site) { return false } }
+    for s in x.explicit { if s!="" && s!="context.allocator" && s!="context.temp_allocator" { return false } }
+    for a in x.returns { if a.link<0 || a.link>len(x.aliases) || !site(x,c,body,a.site) || !value(x,c,a.storage) { return false } }
     for a in x.bindings { if !value(x,c,a[0]) || !proof(x,a[1]) { return false } }
     for a in x.scopes { if a[0]<=0 || a[0]>x.values || a[1]<=0 || !proof(x,a[1]) { return false } }
     for rows in ([3][]Memory_Leaf_Access{x.reads,x.dereferences,x.references}) {
@@ -52,6 +59,7 @@ leaf_value :: proc(c:^Memory_Leaf_Capture,id:int)->int {
     case LEAF_PARAM: return c.param
     case LEAF_RESULT: return c.result
     case LEAF_AMBIENT: return c.ambient
+    case LEAF_TEMP: return c.temp
     }
     return c.start+id
 }
@@ -83,7 +91,7 @@ memory_leaf_replay :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Cap
         step.site=leaf_site(c,e,s.site)
         append(&idx.evidence,step)
     }
-    for a in x.allocations {
+    for a,i in x.allocations {
         a:=a
         a.value=leaf_value(c,a.value)
         a.arena=leaf_value(c,a.arena)
@@ -91,11 +99,22 @@ memory_leaf_replay :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Cap
         append(&idx.allocations,a)
         if b.allocated_values==nil { b.allocated_values=make(map[int]bool,b.work) }
         b.allocated_values[a.value]=true
-        append(&idx.context_events,Allocator_Context_Event{.Allocate,a.site,a.arena,"context.allocator",0})
+        ev:=Allocator_Context_Event{.Allocate,a.site,a.arena,"context.allocator",0}
+        if len(x.explicit)>0 && x.explicit[i]!="" { ev.kind=.Explicit; ev.detail=strings.clone(x.explicit[i]) }
+        append(&idx.context_events,ev)
+    }
+    for a in x.aliases {
+        a:=a
+        a.site=leaf_site(c,e,a.site)
+        a.storage=leaf_value(c,a.storage)
+        a.binding=leaf_proof(c,a.binding)
+        append(&idx.backing_borrows,a)
+    }
+    for a in x.uses { append(&idx.borrow_uses,Borrow_Observation{c.borrow+a.link,leaf_site(c,e,a.site)})
     }
     for a in x.bindings { append(&idx.local_bindings,[2]int{leaf_value(c,a[0]),leaf_proof(c,a[1])}) }
     for a in x.scopes { b.local_scopes[leaf_value(c,a[0])]={b.next_scope,idx.evidence[leaf_proof(c,a[1])-1].site} }
-    for a in x.releases {
+    for a,i in x.releases {
         a:=a
         a.site=leaf_site(c,e,a.site)
         a.value=leaf_value(c,a.value)
@@ -103,7 +122,7 @@ memory_leaf_replay :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Cap
         a.allocator=leaf_value(c,a.allocator)
         append(&idx.releases,a)
         if len(x.snapshots)>0 {
-            rows:=slice.clone(x.snapshots)
+            rows:=slice.clone(x.snapshots[i:i+1])
             for &s in rows {
                 s.input.storage=leaf_value(c,s.input.storage)
                 s.evidence=leaf_proof(c,s.evidence)
@@ -116,6 +135,7 @@ memory_leaf_replay :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Cap
         a:=a
         a.site=leaf_site(c,e,a.site)
         a.storage=leaf_value(c,a.storage)
+        if a.link!=0 { a.link+=c.borrow }
         rows:=idx.borrow_returns[c.result]
         append(&rows,a)
         idx.borrow_returns[c.result]=rows

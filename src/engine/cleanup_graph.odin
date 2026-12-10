@@ -84,6 +84,12 @@ CLEANUP_EDGE_BATCH_SIZE :: 32_768
 cleanup_flush_edges :: proc(idx:^Cleanup_Index) {
     b:=idx.batch
     if len(b.links)==0 { return }
+    if idx.row_build!=nil && idx.row_build.old!=nil {
+        // Preserve the batch's visibility boundary and producer order.
+        for link in b.links { memory_rows_link(idx,link.from,cleanup_expand(link.edge)) }
+        clear(&b.links)
+        return
+    }
     for link in b.links {
         for row in ([2]^Cleanup_Adjacency{cleanup_graph_row(&idx.forward,link.from),cleanup_graph_row(&idx.backward,abs(link.edge.endpoint))}) {
             // During this exclusive sizing pass, negative counts mark a

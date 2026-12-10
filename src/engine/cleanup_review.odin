@@ -146,6 +146,7 @@ Cleanup_Path :: struct { parent, fork, arm:int, iteration:int, test:Cleanup_Pred
 Cleanup_Edge_Kind :: enum u8 { Flow, Contains, Extract, Record_Member, Contains_Key, Extract_Key, Backing, Contents }
 Cleanup_Edge :: struct { to, call, path:int, kind:Cleanup_Edge_Kind, evidence:int } // positive call enters a callee; negative returns from it
 Cleanup_Index :: struct {
+    row_build:^Memory_Row_Build `memory_cache:"transient"`,
     increment:^Memory_Increment `memory_cache:"transient"`,
     allocator_frames:map[int]Cleanup_Context, // incoming handles by procedure
     context_events:[dynamic]Allocator_Context_Event,
@@ -414,6 +415,15 @@ cleanup_link :: proc(idx:^Cleanup_Index,from,to:int,call:=0,path:=0,kind:=Cleanu
     if from==0 || to==0 || from==to { return }
     if inc:=idx.increment; inc!=nil && inc.recording!=nil {
         memory_leaf_link(inc.recording,from,to,call,path,kind,evidence)
+    }
+    if rows:=idx.row_build; rows!=nil {
+        append(&rows.out.sources,from)
+        rows.out.links+=1
+        rows.out.producers[len(rows.out.producers)-1].links+=1
+        if rows.old!=nil && idx.batch==nil {
+            memory_rows_link(idx,from,{to,call,path,kind,evidence})
+            return
+        }
     }
     arc:=cleanup_arc({to,call,path,kind,evidence},idx.forward.allocator)
     if b:=idx.batch; b!=nil {
@@ -2997,9 +3007,21 @@ cleanup_defaults :: proc(e:^Catalog_Entry) -> [dynamic]string {
 cleanup_stopping :: proc(idx:^Cleanup_Index)->bool {
     return idx.stop!=nil && sync.atomic_load(idx.stop)
 }
-build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil,progress:^Memory_Progress=nil,increment:^Memory_Increment=nil) -> Cleanup_Index {
+build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil,progress:^Memory_Progress=nil,increment:^Memory_Increment=nil,previous_rows:^Memory_Row_Image=nil,rows:^Memory_Row_Image=nil) -> Cleanup_Index {
     index_clock:=bench_now(); defer bench_end(.index,index_clock)
-    idx:=cleanup_grow_index(c,include_tests,measure_selectors,stop,progress,index_clock,increment)
+    builder_arena:mem.Dynamic_Arena
+    builder_blocks:Bench_Backing
+    backing:=bench_backing(&builder_blocks)
+    when MEMORY_BENCH { defer bench_release(&builder_blocks) }
+    mem.dynamic_arena_init(&builder_arena,backing,backing)
+    defer mem.dynamic_arena_destroy(&builder_arena)
+    when MEMORY_BENCH { defer { bench_storage.builder=bench_region(&builder_blocks) } }
+    work:=mem.dynamic_arena_allocator(&builder_arena)
+    idx:=cleanup_grow_index(c,include_tests,measure_selectors,stop,progress,index_clock,increment,previous_rows,rows,work)
+    if idx.row_build!=nil {
+        // Early cancellation never publishes temporary graph storage.
+        idx.row_build=nil; idx.forward={}; idx.backward={}
+    }
     // Only these flat tables are built on the heap. They contain value
     // records and indices, never pointers into each other's buffers. Move
     // one at a time, including on cancellation, before publishing the index.
@@ -3026,11 +3048,12 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
     freeze_map(&idx.order_exit_guards)
     freeze_map(&idx.order_guards)
     freeze_map(&idx.receiver_edges)
+    idx.forward.allocator=context.allocator; idx.backward.allocator=context.allocator
     return idx
 }
 
 @(private="file")
-cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:^bool,progress:^Memory_Progress,index_clock:i64,increment:^Memory_Increment) -> Cleanup_Index {
+cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:^bool,progress:^Memory_Progress,index_clock:i64,increment:^Memory_Increment,previous_rows,rows:^Memory_Row_Image,work:mem.Allocator) -> Cleanup_Index {
     phase_clock:=index_clock
     memory_progress_begin(progress,.Indexing)
     idx:=Cleanup_Index{names=make(map[string]int),forward={allocator=context.allocator},backward={allocator=context.allocator},call_sites=make(map[int]Cleanup_Site)}
@@ -3084,14 +3107,10 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
     scratch:mem.Dynamic_Arena
     mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
     defer mem.dynamic_arena_destroy(&scratch)
-    builder_arena:mem.Dynamic_Arena
-    builder_blocks:Bench_Backing
-    backing:=bench_backing(&builder_blocks)
-    when MEMORY_BENCH { defer bench_release(&builder_blocks) }
-    mem.dynamic_arena_init(&builder_arena,backing,backing)
-    defer mem.dynamic_arena_destroy(&builder_arena)
-    when MEMORY_BENCH { defer { bench_storage.builder=bench_region(&builder_blocks) } }
-    work:=mem.dynamic_arena_allocator(&builder_arena)
+    if rows!=nil {
+        scope:=index_order_append(c.analysis_configuration,c.root)
+        memory_rows_begin(&idx,previous_rows,rows,index_order_append(scope,c.build_target),work)
+    }
     b:=Cleanup_Builder{
         index=&idx,catalog=c,procs=make(map[int]Cleanup_Proc,work),targets=make(map[string]int,work),
         declarations=make(map[string]int,work),forwarded_callees=make(map[string]Cleanup_Callee,work),
@@ -3140,6 +3159,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         if cleanup_stopping(&idx) { return idx }
         if e.project_source && e.kind==.Procedure && (!e.active || declarations[e.source]==.No) { b.inactive_procs[e.key]=i+1 }
         if declarations[e.source]==.No { continue }
+        if idx.row_build!=nil { memory_rows_owner(&idx,.Declaration,&e) }
         if e.active && !(e.test_file && !include_tests) {
             if e.key in b.declarations { b.declarations[e.key]= -1 } else { b.declarations[e.key]=i+1 }
         }
@@ -3182,6 +3202,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         b.procs[i]=info
         if _,exists:=b.targets[e.key]; exists { b.targets[e.key]= -1 } else { b.targets[e.key]=i+1 }
     }
+    memory_rows_owner(&idx,.Defaults)
     cleanup_record_aliases(&b)
     cleanup_forwarded_callees(&b,declarations)
     for rel in c.relations { if rel.kind==.Call {
@@ -3248,6 +3269,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
     for &e,i in c.entries {
         if !e.active || !e.project_source || e.test_file && !include_tests || declarations[e.source]==.No { continue }
         if e.kind!=.Global && e.kind!=.Constant { continue }
+        memory_rows_owner(&idx,.Initializer,&e)
         slot:=b.globals[e.key]
         literal:^ast.Comp_Lit
         if e.value!=nil { literal,_=ast.unparen_expr(e.value).derived.(^ast.Comp_Lit) }
@@ -3279,6 +3301,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         info,ok:=b.procs[i]; if !ok { continue }
         if cleanup_stopping(&idx) { return idx }
         defer memory_progress_advance(progress)
+        memory_rows_owner(&idx,.Body,&e)
         if e.nested_literal && b.proc_values[i]==0 { continue }
         if e.nested_literal { cleanup_default_callables(&b,&e,i,info.params[:]) }
         order:=0
@@ -3359,6 +3382,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         }
     }
     bench_lap(.procedures,&phase_clock)
+    memory_rows_owner(&idx,.Linker)
     memory_progress_begin(progress,.Linking)
     field_by_node:=make(map[int]int,b.scratch)
     for field,i in idx.fields { if field.write { field_by_node[field.node]=i } }
@@ -3394,6 +3418,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
     memory_type_release_index(&idx,work)
     handoff_build(&b)
     bench_lap(.linking,&phase_clock)
+    if idx.row_build!=nil { memory_rows_freeze(&idx) }
     return idx
 }
 
@@ -3494,6 +3519,49 @@ cleanup_point_add :: proc(has:^Cleanup_State_Set,pts:^map[int][dynamic]int,queue
     row.allocator=pts^.allocator
     append(row,fact)
     append(queue,[2]int{node,fact})
+}
+
+// Open actuals and joins form a dependency graph. A newly opened formal
+// may itself be an actual at another call. A single pass in map order can
+// miss that predecessor. Compute the closure before seeding the FIFO so
+// branch order and hash table layout cannot affect receiver alternatives.
+cleanup_open_inputs :: proc(b:^Cleanup_Builder,formal,joins:map[int]bool,points:map[int][dynamic]int)->[]int {
+    context.allocator=b.scratch
+    needed:=make(map[int][dynamic]int)
+    for key in b.call_operands {
+        param,actual:=key[1],key[2]
+        if !formal[param] || actual==0 || len(points[actual])!=0 { continue }
+        _,row,_,_:=map_entry(&needed,param)
+        row.allocator=b.scratch
+        append(row,actual)
+    }
+    for base in joins {
+        if base in b.index.objects { continue }
+        incoming:=cleanup_edges(b.index.backward,base)
+        if len(incoming)<2 { continue }
+        for arc in incoming {
+            edge:=cleanup_expand(arc)
+            if edge.kind!=.Flow || len(points[edge.to])!=0 { continue }
+            _,row,_,_:=map_entry(&needed,base)
+            row.allocator=b.scratch
+            append(row,edge.to)
+        }
+    }
+    work:=make([dynamic]int)
+    seen:=make(map[int]bool)
+    for base in needed { if len(points[base])!=0 { append(&work,base) } }
+    start:=len(work)
+    for head:=0; head<len(work); head+=1 {
+        if head%4096==0 && cleanup_stopping(b.index) { return nil }
+        for id in needed[work[head]] {
+            if seen[id] { continue }
+            seen[id]=true
+            append(&work,id)
+        }
+    }
+    ids:=work[start:]
+    slice.sort(ids)
+    return ids
 }
 
 cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,storage:map[int]Cleanup_Field_Storage) {
@@ -3711,12 +3779,6 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
                     }
                 }
             }
-            for key in b.call_operands {
-                actual:=key[2]
-                if receiver_params[key[1]] && actual!=0 && len(pts[actual])==0 && len(pts[key[1]])>0 {
-                    cleanup_point_add(&has,&pts,&queue,actual,cleanup_fact(unknown,1))
-                }
-            }
             joins:=make(map[int]bool,b.scratch)
             for base in by_base { joins[base]=true }
             for entry,info in b.procs {
@@ -3724,14 +3786,8 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
                     if strings.has_prefix(res.type_name,"^") { joins[info.results[i]]=true }
                 }
             }
-            for base in joins {
-                if len(pts[base])==0 || base in idx.objects { continue }
-                incoming:=cleanup_edges(idx.backward,base)
-                if len(incoming)<2 { continue }
-                for arc in incoming {
-                    edge:=cleanup_expand(arc)
-                    if edge.kind==.Flow && len(pts[edge.to])==0 { cleanup_point_add(&has,&pts,&queue,edge.to,cleanup_fact(unknown,1)) }
-                }
+            for actual in cleanup_open_inputs(b,receiver_params,joins,pts) {
+                cleanup_point_add(&has,&pts,&queue,actual,cleanup_fact(unknown,1))
             }
             if head<len(queue) { continue }
         }

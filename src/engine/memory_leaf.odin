@@ -9,7 +9,7 @@ import "core:reflect"
 // Unsupported procedures still enter cleanup_statement in catalog order.
 MEMORY_LEAVES :: #config(ODVISER_MEMORY_LEAVES,true)
 VERIFY_LEAVES :: #config(ODVISER_VERIFY_LEAVES,false)
-MEMORY_LEAF_REVISION :: 1
+MEMORY_LEAF_REVISION :: 2
 LEAF_SPACE :: 32*mem.Megabyte
 
 Memory_Leaf :: struct {
@@ -19,6 +19,9 @@ Memory_Leaf :: struct {
     evidence:[]Memory_Evidence_Step,
     allocations:[]Cleanup_Allocation,
     releases:[]Cleanup_Release,
+    explicit:[]string, // exact explicit allocator expressions, empty for implicit calls
+    aliases:[]Borrow_Link,
+    uses:[]Borrow_Observation,
     bindings:[][2]int,
     scopes:[][2]int, // slot and local assignment evidence
     returns:[]Borrow_Return,
@@ -33,8 +36,9 @@ Memory_Leaf_Access :: distinct [8]u16
 LEAF_PARAM :: 65535
 LEAF_RESULT :: 65534
 LEAF_AMBIENT :: 65533
+LEAF_TEMP :: 65532
 Memory_Leaf_Capture :: struct {
-    start,proof,param,result,ambient,entry,scope:int,
+    start,proof,param,result,ambient,temp,entry,scope,borrow:int,
     source:Source_Location,
     links:[dynamic][3]int,
     failed:bool,
@@ -45,10 +49,14 @@ memory_leaf_link :: proc(c:^Memory_Leaf_Capture,from,to,call,path:int,kind:Clean
     append(&c.links,[3]int{from,to,evidence})
 }
 
-memory_leaf_builtin :: proc(x:^ast.Expr,name,arg:string)->bool {
+memory_leaf_builtin :: proc(e:^Catalog_Entry,x:^ast.Expr,name,arg:string)->bool {
     if x==nil { return false }
     call,ok:=x.derived.(^ast.Call_Expr)
-    return ok && name_of(call.expr)==name && len(call.args)==1 && name_of(call.args[0])==arg
+    if !ok || name_of(call.expr)!=name || len(call.args)==0 || name_of(call.args[0])!=arg { return false }
+    if len(call.args)==1 { return true }
+    if len(call.args)!=2 { return false }
+    source:=source_slice(e.file,call.args[1])
+    return source=="context.allocator" || source=="context.temp_allocator"
 }
 
 memory_leaf_deref :: proc(x:^ast.Expr,pointer:string)->bool {
@@ -84,32 +92,35 @@ memory_leaf_shape :: proc(e:^Catalog_Entry)->bool {
         if result!="int" && result!="^int" { return false }
     }
     formal_pointer:=pointer!=""
-    released,returned:=false,false
+    released,returned,alias:=false,false,false
     for stmt,i in block.stmts {
         if stmt==nil { return false }
         #partial switch n in stmt.derived {
         case ^ast.Value_Decl:
-            if i!=0 || pointer!="" || !n.is_mutable || n.type!=nil || len(n.names)!=1 || len(n.values)!=1 ||
-               !memory_leaf_builtin(n.values[0],"new","int") { return false }
+            if !n.is_mutable || n.type!=nil || len(n.names)!=1 || len(n.values)!=1 { return false }
+            if pointer!="" {
+                if released || alias || name_of(n.values[0])!=pointer || name_of(n.names[0])==pointer { return false }
+                alias=true
+            } else if i!=0 || !memory_leaf_builtin(e,n.values[0],"new","int") { return false }
             pointer=name_of(n.names[0])
             if pointer=="" || pointer=="_" || pointer==param || pointer=="context" || pointer=="free" || pointer=="new" || pointer=="int" { return false }
         case ^ast.Assign_Stmt:
             if formal_pointer || n.op.text!="=" || len(n.lhs)!=1 || len(n.rhs)!=1 || !memory_leaf_deref(n.lhs[0],pointer) ||
                !memory_leaf_integer(n.rhs[0],pointer,param) { return false }
         case ^ast.Defer_Stmt:
-            if released || pointer=="" || n.stmt==nil { return false }
+            if alias || pointer=="" || n.stmt==nil { return false }
             call,valid:=n.stmt.derived.(^ast.Expr_Stmt)
-            if !valid || !memory_leaf_builtin(call.expr,"free",pointer) { return false }
+            if !valid || !memory_leaf_builtin(e,call.expr,"free",pointer) { return false }
             released=true
         case ^ast.Expr_Stmt:
-            if released || pointer=="" || !memory_leaf_builtin(n.expr,"free",pointer) { return false }
+            if alias || pointer=="" || !memory_leaf_builtin(e,n.expr,"free",pointer) { return false }
             released=true
         case ^ast.Return_Stmt:
             if i!=len(block.stmts)-1 || len(n.results)!=1 { return false }
             value:=n.results[0]
             if result=="int" {
                 if formal_pointer || !memory_leaf_integer(value,pointer,param) { return false }
-            } else if result!="^int" || !(pointer!="" && name_of(value)==pointer || memory_leaf_builtin(value,"new","int")) { return false }
+            } else if result!="^int" || !(pointer!="" && name_of(value)==pointer || memory_leaf_builtin(e,value,"new","int")) { return false }
             returned=true
         case: return false
         }
@@ -148,7 +159,7 @@ memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc)->
         if candidate.identity==summary.identity { old=candidate }
     }
     c:=Memory_Leaf_Capture{start=idx.next,proof=len(idx.evidence),source=location(e.body),entry=r.entry,
-                           scope=b.next_scope,result=info.result,ambient=info.ambient}
+                           scope=b.next_scope,result=info.result,ambient=info.ambient,temp=info.temp,borrow=len(idx.backing_borrows)}
     if len(info.params)>0 { c.param=info.params[0] }
     if old!=nil && !memory_leaf_valid(old,&c,e) { old=nil }
     if old!=nil && !VERIFY_LEAVES {
@@ -181,6 +192,7 @@ memory_leaf_keep :: proc(inc:^Memory_Increment,summary:^Memory_Body_Summary,leaf
     size:=size_of(Memory_Leaf)+len(leaf.links)*size_of([3]int)+len(leaf.evidence)*size_of(Memory_Evidence_Step)+
           len(leaf.allocations)*size_of(Cleanup_Allocation)+len(leaf.releases)*size_of(Cleanup_Release)+
           (len(leaf.bindings)+len(leaf.scopes))*size_of([2]int)+len(leaf.returns)*size_of(Borrow_Return)+
+          len(leaf.explicit)*size_of(string)+len(leaf.aliases)*size_of(Borrow_Link)+len(leaf.uses)*size_of(Borrow_Observation)+
           len(leaf.snapshots)*size_of(Invalidation_Binding)+
           (len(leaf.reads)+len(leaf.dereferences)+len(leaf.references))*size_of(Memory_Leaf_Access)
     if size>LEAF_SPACE-inc.leaf_bytes { return }

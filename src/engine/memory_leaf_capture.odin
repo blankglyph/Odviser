@@ -21,7 +21,8 @@ leaf_local_value :: proc(c:^Memory_Leaf_Capture,v:int)->int {
     if v==c.param { return LEAF_PARAM }
     if v==c.result { return LEAF_RESULT }
     if v==c.ambient { return LEAF_AMBIENT }
-    if v<=c.start || v-c.start>=LEAF_AMBIENT { c.failed=true; return 0 }
+    if v==c.temp { return LEAF_TEMP }
+    if v<=c.start || v-c.start>=LEAF_TEMP { c.failed=true; return 0 }
     return v-c.start
 }
 
@@ -65,12 +66,12 @@ memory_leaf_capture :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Ca
     now:=memory_leaf_mark(idx,b)
     events:=b.field_events[r.entry]
     if c.failed || b.next_scope!=c.scope+1 || now.fields!=m.fields || now.stores!=m.stores || now.calls!=m.calls ||
-       now.paths!=m.paths || now.decisions!=m.decisions || now.borrows!=m.borrows ||
+       now.paths!=m.paths || now.decisions!=m.decisions ||
        len(events)!=1 || events[0].kind!=.Exit || events[0].previous!=0 || events[0].id!=0 ||
        events[0].guards!=([2]Cleanup_Predicate{GUARD_TRUE,GUARD_TRUE}) || len(events[0].returning)!=0 { return {},false }
     leaf:=Memory_Leaf{identity=id,values=idx.next-c.start,exit_order=events[0].order}
-    if leaf.values>=LEAF_AMBIENT || now.allocations-m.allocations!=now.contexts-m.contexts ||
-       now.allocated-m.allocated!=now.allocations-m.allocations || now.releases-m.releases>1 { return {},false }
+    if leaf.values>=LEAF_TEMP || now.allocations-m.allocations!=now.contexts-m.contexts ||
+       now.allocated-m.allocated!=now.allocations-m.allocations { return {},false }
     context.allocator=b.scratch
     leaf.links=c.links[:]
     for &link in leaf.links {
@@ -83,17 +84,26 @@ memory_leaf_capture :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Ca
     }
     leaf.allocations=slice.clone(idx.allocations[m.allocations:])
     for &a,i in leaf.allocations {
-        if idx.context_events[m.contexts+i]!=(Allocator_Context_Event{.Allocate,a.site,a.arena,"context.allocator",0}) ||
-           !b.allocated_values[a.value] { return {},false }
+        event:=idx.context_events[m.contexts+i]
+        if event.site!=a.site || event.value!=a.arena || event.call!=0 || !b.allocated_values[a.value] { return {},false }
+        if event.kind==.Explicit {
+            if event.detail!="context.allocator" && event.detail!="context.temp_allocator" { return {},false }
+            if leaf.explicit==nil { leaf.explicit=make([]string,len(leaf.allocations)) }
+            leaf.explicit[i]=event.detail
+        } else if event.kind!=.Allocate || event.detail!="context.allocator" { return {},false }
         a.site=leaf_local_site(c,a.site)
         a.value=leaf_local_value(c,a.value)
         a.arena=leaf_local_value(c,a.arena)
     }
     leaf.releases=slice.clone(idx.releases[m.releases:])
-    for &x in leaf.releases {
+    if now.snapshots>m.snapshots { leaf.snapshots=make([]Invalidation_Binding,len(leaf.releases)) }
+    for &x,i in leaf.releases {
         if x.through!=0 || x.guard!=GUARD_TRUE || x.evidence!=0 { return {},false }
-        leaf.snapshots=slice.clone(idx.invalidation_snapshots[{r.entry,x.site.order}])
-        for &s in leaf.snapshots {
+        refs:=idx.invalidation_snapshots[{r.entry,x.site.order}]
+        if len(refs)!=int(len(leaf.snapshots)>0) { return {},false }
+        if len(refs)>0 {
+            s:=&leaf.snapshots[i]
+            s^=refs[0]
             if s.input.link!=0 || s.guard!=GUARD_TRUE { return {},false }
             s.evidence=leaf_local_proof(c,s.evidence)
             s.access=leaf_local_proof(c,s.access)
@@ -104,7 +114,20 @@ memory_leaf_capture :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Ca
         x.slot=leaf_local_value(c,x.slot)
         x.allocator=leaf_local_value(c,x.allocator)
     }
-    if now.snapshots-m.snapshots!=int(len(leaf.snapshots)>0) { return {},false }
+    if now.snapshots-m.snapshots!=len(leaf.snapshots) { return {},false }
+    leaf.aliases=slice.clone(idx.backing_borrows[c.borrow:])
+    for &a in leaf.aliases {
+        if !a.copy_only || a.parent!=0 || a.local!=0 || a.alternatives!={} || a.guards!={} { return {},false }
+        a.site=leaf_local_site(c,a.site)
+        a.binding=leaf_local_proof(c,a.binding)
+        a.storage=leaf_local_value(c,a.storage)
+    }
+    leaf.uses=slice.clone(idx.borrow_uses[m.borrows:])
+    for &a in leaf.uses {
+        if a.link<=c.borrow { return {},false }
+        a.link-=c.borrow
+        a.site=leaf_local_site(c,a.site)
+    }
     leaf.bindings=slice.clone(idx.local_bindings[m.bindings:])
     for &pair in leaf.bindings { pair={leaf_local_value(c,pair[0]),leaf_local_proof(c,pair[1])} }
     scopes:[dynamic][2]int
@@ -120,7 +143,7 @@ memory_leaf_capture :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Ca
     leaf.scopes=scopes[:]
     leaf.returns=slice.clone(idx.borrow_returns[c.result][:])
     for &x in leaf.returns {
-        if x.link!=0 { return {},false }
+        if x.link!=0 { if x.link<=c.borrow { return {},false }; x.link-=c.borrow }
         x.storage=leaf_local_value(c,x.storage)
         x.site=leaf_local_site(c,x.site)
     }
@@ -147,6 +170,9 @@ memory_leaf_capture :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Ca
 // or result arena and lives through publication.
 memory_leaf_copy :: proc(x:Memory_Leaf)->Memory_Leaf {
     r:=x
+    r.explicit=slice.clone(x.explicit)
+    r.aliases=slice.clone(x.aliases)
+    r.uses=slice.clone(x.uses)
     r.links=slice.clone(x.links)
     r.evidence=slice.clone(x.evidence)
     r.allocations=slice.clone(x.allocations)

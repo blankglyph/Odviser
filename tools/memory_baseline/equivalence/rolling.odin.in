@@ -1,0 +1,23 @@
+// Only the edit process survives between requests. Drop the entire prior
+// catalog and index arena. The only retained graph state is the row image.
+eq_previous:e.Memory_Row_Image
+main :: proc() {
+    defer e.memory_rows_destroy(&eq_previous)
+    if len(os.args)!=8 || os.args[4]!="edit" { capture_generation(); return }
+    for {
+        request:[2]u32le
+        remaining:=mem.ptr_to_bytes(&request)
+        for len(remaining)>0 {
+            n,err:=os.read(os.stdin,remaining)
+            if err!=nil || n<=0 { return }
+            remaining=remaining[n:]
+        }
+        sites={}; variables=nil; predicates=nil; decisions=nil
+        e.eq_tasks=0; e.eq_peak=0; e.eq_cached_files=0
+        capture_generation(int(request[0]),int(request[1]))
+        free_all(context.temp_allocator)
+        fmt.println("generation-end")
+    }
+}
+
+capture_generation :: proc(workers:=0,seed:=0) {
