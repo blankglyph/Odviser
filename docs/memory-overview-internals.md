@@ -107,11 +107,11 @@ if verify_sources: verify_cleanup_sources()        // sets job.stale if files ch
 if !cache_hit && !stale: save_memory_cache(path, key, &index, &overview)
 ```
 
-**The cache** ([src/engine/memory_cache.odin](../src/engine/memory_cache.odin)):
+**Persistent Memory cache**
 
-* `memory_cache_path` stores it as `memory.bin` (or `memory-tests.bin`) in the project cache directory.
-* `memory_cache_key` ([L25](../src/engine/memory_cache.odin#L25)) is an xxHash64 over the analysis configuration, project root, Odin version, build target and defines, the tests flag, every source file's path, size and content hash, and every catalog entry's key, span, kind and flags. Any source change produces a new key and a cache miss.
-* `save_memory_cache` / `load_memory_cache` ([L323](../src/engine/memory_cache.odin#L323), [L340](../src/engine/memory_cache.odin#L340)) serialize the `Cleanup_Index` and `Memory_Overview` together through a reflection-based "wire" format. The header holds a magic number, `MEMORY_CACHE_REVISION` (bump it when analyzer semantics change), the key, the size and a checksum. The map is not cached; it is cheap to rebuild.
+* [The key and wire format](../src/engine/memory_cache.odin) bind a generation to the compiler, settings, root, platform, scope, dependencies, source contents and ordered declaration identities. Bump `MEMORY_CACHE_REVISION` for wire or analyzer changes.
+* [Publication and restore](../src/engine/memory_partitions.odin) use `memory.bin` or `memory-tests.bin` as a manifest. The sibling `.bin.parts` directory stores bounded index, forward graph, backward graph and overview records. Each graph group covers up to 128 pages. The writer publishes the manifest last and then reclaims superseded records.
+* The worker validates the complete generation before exposing results. A miss or damaged record triggers fresh analysis. Read-only projects skip writes. The worker rebuilds the memory map from the restored index and overview.
 
 Every long loop in stages 1 and 2 checks `cleanup_stopping(idx)` (which reads the `stop` flag) so a superseded job can exit early.
 

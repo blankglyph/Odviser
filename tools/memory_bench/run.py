@@ -113,7 +113,7 @@ def run_one(mode, folder, warm, args, *, engine_exe=None):
     if available < (args.reserve_mib + 256)*MIB or shutil.disk_usage(folder).free < 2*1024*MIB:
         return dict(row, status="preflight_guard")
     row.update(measure(cmd, folder, args.timeout, cap, args.reserve_mib*MIB))
-    row["cache_files"] = {p.name: p.stat().st_size for p in folder.rglob("*.bin")}
+    row["cache_files"] = {p.relative_to(folder).as_posix(): p.stat().st_size for p in folder.rglob("*.bin")}
     row["cache_bytes"] = sum(row["cache_files"].values())
     if row["status"] == "ok":
         lines = (folder / "output.log").read_text(errors="replace").splitlines()
@@ -279,8 +279,13 @@ def main():
     parser.add_argument("--available-percent", type=int, default=55,
                         help="cap each sample at 1–75 percent of initially available RAM, still enforcing the absolute cap and live reserve")
     parser.add_argument("--skip-build", action="store_true")
+    parser.add_argument("--raw-memory", action="store_true", help="compare partition storage without LZ4")
     parser.add_argument("--output", type=Path, default=BUILD/f"samples-{time.time_ns()}.jsonl")
     args = parser.parse_args()
+    if args.raw_memory:
+        if args.skip_build:
+            parser.error("--raw-memory requires building the comparison executable")
+        FLAGS.append("-define:ODVISER_MEMORY_COMPRESS=false")
     if args.workers < 0 or (args.workers and "desktop" in args.mode):
         parser.error("--workers requires engine or inspection mode and a nonnegative count")
     if not 1 <= args.available_percent <= 75:

@@ -3,17 +3,14 @@ package engine
 import "base:runtime"
 import "core:hash/xxhash"
 import "core:mem"
-import "core:os"
-import "core:path/filepath"
 import "core:reflect"
 import "core:sync"
 
 // A static overview and its query index form one snapshot. Their integer IDs
 // refer to each other and to catalog entries in this exact order. Bump the
 // revision for changes to analyzer semantics or the on-disk representation.
-MEMORY_CACHE_REVISION :: 19 // Dependency-local guard reserves and sparse points-to extension.
+MEMORY_CACHE_REVISION :: 20 // Ordered manifest with independently verified data partitions.
 MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
-MEMORY_CACHE_MAX_FILE :: 512 * mem.Megabyte
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
 
 memory_cache_path :: proc(root:string,include_tests:bool) -> string {
@@ -24,9 +21,15 @@ memory_cache_path :: proc(root:string,include_tests:bool) -> string {
 memory_cache_key :: proc(c:^Catalog,include_tests:bool) -> u64 {
     bench_begin:=bench_now(); defer bench_end(.memory_key,bench_begin)
     key:=index_order_append(c.analysis_configuration,c.root)
+    key=index_order_append(key,ODIN_VERSION)
     key=index_order_append(key,ODIN_VERSION_HASH)
+    layout:=[5]int{MEMORY_CACHE_REVISION,int(ODIN_OS),int(ODIN_ARCH),size_of(Cleanup_Index),size_of(Memory_Overview)}
+    key=xxhash.XXH64(mem.ptr_to_bytes(&layout),key)
     key=index_order_append(key,c.build_target)
+    counts:=[4]int{len(c.build_defines),len(c.imported_directories),len(c.sources),len(c.entries)}
+    key=xxhash.XXH64(mem.ptr_to_bytes(&counts),key)
     for define in c.build_defines { key=index_order_append(key,define) }
+    for dir in c.imported_directories { key=index_order_append(key,dir) }
     tests:=include_tests
     key=xxhash.XXH64(mem.ptr_to_bytes(&tests),key)
     for &source in c.sources {
@@ -36,9 +39,13 @@ memory_cache_key :: proc(c:^Catalog,include_tests:bool) -> u64 {
     }
     for &entry in c.entries {
         key=index_order_append(key,entry.key)
+        key=index_order_append(key,entry.source.file)
+        key=index_order_append(key,entry.package_path)
+        key=index_order_append(key,entry.signature)
+        key=index_order_append(key,entry.foreign_link_name)
         identity:=[3]int{entry.source.offset,entry.source.end_offset,int(entry.kind)}
         key=xxhash.XXH64(mem.ptr_to_bytes(&identity),key)
-        flags:=[5]bool{entry.active,entry.conditional,entry.project_source,entry.test_file,entry.nested_literal}
+        flags:=[7]bool{entry.callable,entry.foreign_c_abi,entry.active,entry.conditional,entry.project_source,entry.test_file,entry.nested_literal}
         key=xxhash.XXH64(mem.ptr_to_bytes(&flags),key)
     }
     return key
@@ -58,7 +65,7 @@ Memory_Wire_Object :: struct { data:rawptr, plan:^Memory_Wire_Type }
 Memory_Wire :: struct {
     reading,failed:bool, stop:^bool, budget:int,
     reader:Cache_Reader, writer:Cache_Writer,
-    file:^os.File, window:[]u8, unread,written:int, hash:xxhash.XXH64_state,
+    storage:Memory_Part_Storage, window:[]u8, unread:int,
     strings:[dynamic]string, object_ids:map[rawptr]int, objects:[dynamic]Memory_Wire_Object,
     plans:map[typeid]^Memory_Wire_Type, scratch:mem.Allocator,
 }
@@ -119,10 +126,10 @@ memory_wire_destroy :: proc(w:^Memory_Wire) {
     delete(w.strings); delete(w.objects)
 }
 memory_wire_stopped :: proc(w:^Memory_Wire) -> bool {
-    w.failed=w.failed || w.stop!=nil && sync.atomic_load(w.stop) || w.written+len(w.writer.body)>MEMORY_CACHE_MAX_FILE-size_of(Memory_Cache_Header)
+    w.failed=w.failed || w.stop!=nil && sync.atomic_load(w.stop)
     return w.failed
 }
-// Keep the wire format and the checked, atomic metadata publication path.
+// Flush only between scalars. A large span can cross partitions.
 // A scalar varint needs at most ten bytes. Larger spans cross as many
 // windows as necessary, including a single string larger than the window.
 MEMORY_WIRE_WINDOW :: mem.Megabyte
@@ -130,12 +137,7 @@ MEMORY_WIRE_WINDOW :: mem.Megabyte
 memory_wire_flush :: proc(w:^Memory_Wire) {
     bytes:=w.writer.body[:]
     if memory_wire_stopped(w) || len(bytes)==0 { return }
-    n,err:=os.write(w.file,bytes)
-    if err!=nil || n!=len(bytes) || xxhash.XXH64_update(&w.hash,bytes)!=.None {
-        w.failed=true
-        return
-    }
-    w.written+=n
+    if !memory_store_part(w,bytes) { w.failed=true; return }
     clear(&w.writer.body)
 }
 
@@ -145,11 +147,10 @@ memory_wire_remaining :: #force_inline proc(w:^Memory_Wire)->int {
 
 memory_wire_fill :: proc(w:^Memory_Wire)->bool {
     if memory_wire_stopped(w) || w.unread<=0 { w.failed=true; return false }
-    data:=w.window[:min(w.unread,len(w.window))]
-    n,err:=os.read_full(w.file,data)
-    if err!=nil || n!=len(data) || xxhash.XXH64_update(&w.hash,data)!=.None { w.failed=true; return false }
+    data:=memory_fetch_part(w)
+    if len(data)==0 { w.failed=true; return false }
     w.reader={data=data,ok=true}
-    w.unread-=n
+    w.unread-=len(data)
     return true
 }
 
@@ -366,12 +367,15 @@ memory_wire_signed :: #force_inline proc(w:^Memory_Wire,x:int) -> int {
     memory_wire_uint(w,int(u32(i32(x)<<1) ~ u32(i32(x)>>31))); return x
 }
 memory_wire_graph :: proc(w:^Memory_Wire,g:^Cleanup_Graph) {
+    memory_section(w,.Forward if g==&w.storage.index.forward else .Backward)
+    defer memory_section(w,.Index)
     pages:=memory_wire_uint(w,len(g.pages))
     if w.reading {
         if pages>memory_wire_remaining(w) || !memory_wire_extent(w,pages,size_of(^Cleanup_Graph_Page)) { w.failed=true; return }
         g.allocator=context.allocator; g.pages=make([dynamic]^Cleanup_Graph_Page,pages)
     }
-    for &page in g.pages {
+    for &page,i in g.pages {
+        if i>0 && i%MEMORY_GRAPH_GROUP_PAGES==0 { memory_section(w,w.storage.section,i) }
         if memory_wire_stopped(w) { return }
         total:=0
         if !w.reading && page!=nil { for &row in page { total+=row.count } }
@@ -383,15 +387,20 @@ memory_wire_graph :: proc(w:^Memory_Wire,g:^Cleanup_Graph) {
             if !memory_wire_extent(w,1,size_of(Cleanup_Graph_Page)) || !memory_wire_extent(w,total,size_of(Cleanup_Arc)) { return }
             page=new(Cleanup_Graph_Page); block=make([]Cleanup_Arc,total)
         }
-        for &row in page {
+        for &row,j in page {
             n:=memory_wire_uint(w,row.count)
             if w.reading {
                 if n>len(block) { w.failed=true; return }
+                if n>0 { w.storage.largest_value=max(w.storage.largest_value,i*len(Cleanup_Graph_Page)+j) }
                 row.count=n; row.buffer=block[:n]; block=block[n:]
             }
             for &arc in row.buffer[:n] {
                 // Use locals so saving never writes through the live graph.
                 endpoint:=memory_wire_signed(w,arc.endpoint)
+                if w.reading {
+                    if endpoint==0 || endpoint==int(min(i32)) { w.failed=true; return }
+                    w.storage.largest_value=max(w.storage.largest_value,abs(endpoint))
+                }
                 if endpoint>=0 {
                     call:=memory_wire_signed(w,arc.call)
                     if w.reading { arc.endpoint=endpoint; arc.call=call }
@@ -414,74 +423,9 @@ memory_wire_graph :: proc(w:^Memory_Wire,g:^Cleanup_Graph) {
 memory_wire_snapshot :: proc(w:^Memory_Wire,idx:^Cleanup_Index,o:^Memory_Overview) {
     index_plan:=memory_wire_plan(w,type_info_of(Cleanup_Index))
     overview_plan:=memory_wire_plan(w,type_info_of(Memory_Overview))
+    w.storage.index=idx
     memory_wire_value(w,idx,index_plan,0)
+    if w.reading && w.storage.largest_value>idx.next { w.failed=true; return }
+    memory_section(w,.Overview)
     memory_wire_value(w,o,overview_plan,0)
-}
-
-save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overview,stop:^bool=nil,owner:=Project_Root{}) -> bool {
-    bench_begin:=bench_now(); defer bench_end(.memory_save,bench_begin)
-    if path=="" || o.interrupted || cleanup_stopping(idx) { return false }
-    heap:=runtime.heap_allocator()
-    scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
-    w:=Memory_Wire{stop=stop}; memory_wire_init(&w,&scratch); defer memory_wire_destroy(&w)
-    if ensure_cache_ignore(filepath.dir(path),owner)!="" { return false }
-    file,tmp,failure:=open_metadata_stage(path,context.temp_allocator,owner)
-    if failure!="" { return false }
-    defer remove_metadata(tmp,owner)
-    defer if file!=nil { os.close(file) }
-    header:Memory_Cache_Header
-    n,err:=os.write(file,mem.ptr_to_bytes(&header))
-    if err!=nil || n!=size_of(header) { return false }
-    w.file=file
-    xxhash.XXH64_reset_state(&w.hash)
-    w.writer.body=make([dynamic]u8,0,MEMORY_WIRE_WINDOW,heap); defer delete(w.writer.body)
-    when MEMORY_BENCH { bench_storage.rss_before_save=bench_resident(); bench_storage.wire_capacity=cap(w.writer.body) }
-    bt_encode:=bench_now()
-    memory_wire_snapshot(&w,idx,o)
-    memory_wire_flush(&w)
-    bench_end(.encode,bt_encode)
-    if memory_wire_stopped(&w) { return false }
-    header={MEMORY_CACHE_MAGIC,MEMORY_CACHE_REVISION,key,u64(w.written),xxhash.XXH64_digest(&w.hash)}
-    n,err=os.write_at(file,mem.ptr_to_bytes(&header),0)
-    close_err:=os.close(file); file=nil
-    if err!=nil || n!=size_of(header) || close_err!=nil || memory_wire_stopped(&w) { return false }
-    saved:=publish_staged_metadata(tmp,path,true,false,owner)==""
-    if saved { bench_add(.memory_saves,1) }
-    return saved
-}
-
-// Both results are published together. The caller owns the destination arena
-// and can discard any partial decode before falling back to fresh analysis.
-load_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overview,stop:^bool=nil) -> bool {
-    bench_begin:=bench_now(); defer bench_end(.memory_load,bench_begin)
-    if path=="" || validate_plain_path(path)!="" { return false }
-    file,open_err:=os.open(path); if open_err!=nil { return false }; defer os.close(file)
-    header:Memory_Cache_Header
-    n,err:=os.read_full(file,mem.ptr_to_bytes(&header))
-    if err!=nil || n!=size_of(header) || header.magic!=MEMORY_CACHE_MAGIC || header.revision!=MEMORY_CACHE_REVISION ||
-       header.key!=key || header.size>MEMORY_CACHE_MAX_FILE || header.size==0 { return false }
-    stat,stat_err:=os.fstat(file,context.temp_allocator)
-    if stat_err!=nil || u64(stat.size)!=u64(size_of(header))+header.size { return false }
-    heap:=runtime.heap_allocator()
-    window:=make([]u8,min(int(header.size),MEMORY_WIRE_WINDOW),heap); defer delete(window,heap)
-    when MEMORY_BENCH { bench_storage.wire_capacity=len(window) }
-    // Reject corrupt files before allocating the object graph. Recheck the
-    // bytes actually decoded as well, even if a file changes in place.
-    w:=Memory_Wire{reading=true,stop=stop,file=file,window=window,unread=int(header.size),budget=max(32*mem.Megabyte,int(header.size)*16)}
-    xxhash.XXH64_reset_state(&w.hash)
-    for w.unread>0 { if !memory_wire_fill(&w) { return false } }
-    if xxhash.XXH64_digest(&w.hash)!=header.checksum { return false }
-    if _,seek_err:=os.seek(file,size_of(header),.Start); seek_err!=nil { return false }
-    w.reader={}; w.unread=int(header.size)
-    xxhash.XXH64_reset_state(&w.hash)
-    scratch:mem.Dynamic_Arena; mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
-    memory_wire_init(&w,&scratch); defer memory_wire_destroy(&w)
-    loaded:Cleanup_Index; overview:Memory_Overview
-    bt_decode:=bench_now()
-    memory_wire_snapshot(&w,&loaded,&overview)
-    bench_end(.decode,bt_decode)
-    if memory_wire_stopped(&w) || memory_wire_remaining(&w)!=0 || xxhash.XXH64_digest(&w.hash)!=header.checksum || len(loaded.allocations)!=len(overview.allocations) { return false }
-    idx^=loaded; o^=overview
-    bench_add(.memory_loads,1)
-    return true
 }

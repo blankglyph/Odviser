@@ -89,3 +89,8 @@ resolve_temporary_directory :: proc(directory:string) -> string {
     defer posix.free(resolved)
     return strings.clone(string(resolved))
 }
+
+try_lock_memory_cache :: proc(file:^os.File)->bool {
+    lock:=posix.flock{l_type=.WRLCK}
+    return posix.fcntl(posix.FD(os.fd(file)),.SETLK,&lock)==0
+}

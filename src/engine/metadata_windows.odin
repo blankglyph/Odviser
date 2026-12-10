@@ -47,3 +47,8 @@ lock_metadata_file :: proc(file:^os.File) -> bool {
 }
 
 resolve_temporary_directory :: proc(directory:string) -> string { return directory }
+
+try_lock_memory_cache :: proc(file:^os.File)->bool {
+    offset:win.OVERLAPPED
+    return bool(win.LockFileEx(win.HANDLE(os.fd(file)),win.LOCKFILE_EXCLUSIVE_LOCK|win.LOCKFILE_FAIL_IMMEDIATELY,0,1,0,&offset))
+}
