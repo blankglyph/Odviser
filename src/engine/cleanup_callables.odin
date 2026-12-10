@@ -25,8 +25,8 @@ cleanup_callable_field :: proc(r:^Cleanup_Reader,base:Cleanup_Value,name:string,
                 return fallback
             }
             input:=cleanup_edges(idx.backward,field.node)
-            if field.replace && len(input)==1 {
-                edge:=cleanup_expand(input[0])
+            if field.replace && len(input.arcs)==1 {
+                edge:=cleanup_at(input,0)
                 if edge.kind==.Flow && edge.call==0 { return edge.to }
             }
             return fallback
@@ -164,8 +164,8 @@ cleanup_callable_guards :: proc(b:^Cleanup_Builder,pts:map[int][dynamic]int) {
     for head:=0;head<len(queue);head+=1 {
         pair:=queue[head]; param,target:=pair[0],pair[1]
         incoming:=cleanup_edges(idx.backward,param)
-        for arc in incoming {
-            edge:=cleanup_expand(arc)
+        for arc in incoming.arcs {
+            edge:=cleanup_bound(incoming,arc)
             if edge.kind!=.Flow || edge.call>=0 { continue }
             call:= -edge.call; actual:=edge.to
             truth:=GUARD_UNKNOWN

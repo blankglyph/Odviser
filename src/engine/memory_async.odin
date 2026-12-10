@@ -144,7 +144,7 @@ async_origins :: proc(s:^Memory_Async_Search,value,frame:int,site:Cleanup_Site)-
         if idx.shared[v] || idx.fallback[v] { open=true; continue }
         if idx.uncertain_receiver[v] { open=true }
         incoming:=cleanup_edges(idx.backward,v)
-        if len(incoming)==0 {
+        if len(incoming.arcs)==0 {
             append(&list,Memory_Async_Origin{v,n.frame,-1,n.guard,0}); continue
         }
         previous:=len(s.nodes); evidence_expand(&s.query,head,true)
@@ -160,8 +160,8 @@ async_consumer :: proc(s:^Memory_Async_Search,r:Cleanup_Indirect,arg,target,work
     if arg>=len(r.args) { return nil }
     outgoing:=cleanup_edges(idx.forward,r.args[arg])
     formal:=0
-    for arc in outgoing {
-        edge:=cleanup_expand(arc)
+    for arc in outgoing.arcs {
+        edge:=cleanup_bound(outgoing,arc)
         if edge.evidence==0 { continue }
         step:=idx.evidence[edge.evidence-1]
         if step.call!=r.call || step.kind!=.Thread && step.kind!=.Callback { continue }

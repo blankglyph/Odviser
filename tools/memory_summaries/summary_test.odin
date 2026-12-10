@@ -58,7 +58,7 @@ matched_recursive_exits :: proc(t:^testing.T) {
             testing.expect(t,row.complete && row.input==input)
             for call,edges in row.exits {
                 for link in edges {
-                    edge:=e.cleanup_expand(e.cleanup_edges(idx.forward,e.cleanup_fact_value(link.from))[link.ordinal])
+                    edge:=e.cleanup_at(e.cleanup_edges(idx.forward,e.cleanup_fact_value(link.from)),link.ordinal)
                     testing.expect(t,edge.call== -call && edge.to==e.cleanup_fact_value(link.target))
                 }
             }
@@ -153,11 +153,11 @@ distinct_provenance_on_parallel_edges :: proc(t:^testing.T) {
     links:=s.rows[e.cleanup_fact(2,1)].children
     testing.expect_value(t,len(links),2)
     for link,i in links {
-        original:=e.cleanup_expand(e.cleanup_edges(idx.forward,2)[link.ordinal])
+        original:=e.cleanup_at(e.cleanup_edges(idx.forward,2),link.ordinal)
         testing.expect_value(t,idx.evidence[original.evidence-1].site.source.line,i+1)
     }
     exit:=s.rows[e.cleanup_fact(3,1)].exits[8][0]
-    original:=e.cleanup_expand(e.cleanup_edges(idx.forward,3)[exit.ordinal])
+    original:=e.cleanup_at(e.cleanup_edges(idx.forward,3),exit.ordinal)
     testing.expect_value(t,idx.evidence[original.evidence-1].site.source.file,"callee.odin")
 }
 

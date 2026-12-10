@@ -207,8 +207,8 @@ memory_slice_queue :: proc($ID:typeid,edges:Cleanup_Graph,seeds:[]int,reached:[]
     for head:=0;head<len(queue);head+=1 {
         if idx!=nil && head%4096==0 && cleanup_stopping(idx) { return }
         links:=cleanup_edges(edges,int(queue[head]))
-        for arc in links {
-            to:=abs(arc.endpoint)
+        for arc in links.arcs {
+            to:=cleanup_bound(links,arc).to
             if !reached[to] { reached[to]=true; append(&queue,ID(to)) }
         }
     }
@@ -241,8 +241,8 @@ memory_role_queue :: proc($ID:typeid,idx:^Cleanup_Index,roots:[]int)->[]u8 {
         if head%4096==0 && cleanup_stopping(idx) { break }
         fact:=int(work[head])
         edges:=cleanup_edges(idx.forward,cleanup_fact_value(fact))
-        for arc in edges {
-            edge:=cleanup_expand(arc)
+        for arc in edges.arcs {
+            edge:=cleanup_bound(edges,arc)
             layers,count:=cleanup_layers_after(edge.kind,fact%CLEANUP_LAYERS,false)
             for i in 0..<count {
                 bit:=u8(1)<<uint(layers[i])
@@ -572,7 +572,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     context_group:=new_group(&groups,.Context,"context.allocator",out)
     context_group.allocator.identity=idx.heap_allocator; context_group.mode=.Individual
     append(&context_group.seeds,cleanup_fact(idx.heap_allocator,0))
-    for ambient in idx.ambients { if len(cleanup_edges(idx.backward,ambient))==0 { append(&context_group.seeds,cleanup_fact(ambient,0)) } }
+    for ambient in idx.ambients { if len(cleanup_edges(idx.backward,ambient).arcs)==0 { append(&context_group.seeds,cleanup_fact(ambient,0)) } }
     context_values:Cleanup_Reached
     referenced:=make(map[int]bool)
     for id,info in idx.interfaces {
@@ -887,7 +887,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     for result in idx.results {
         // A result nobody in the project receives leaves the project.
         links:=cleanup_edges(idx.forward,result); returned:=false
-        for arc in links { edge:=cleanup_expand(arc); if edge.call<0 { returned=true; break } }
+        for arc in links.arcs { edge:=cleanup_bound(links,arc); if edge.call<0 { returned=true; break } }
         if !returned { memory_value_seeds(&escape_seeds,result) }
     }
     discarded_seeds:[dynamic]int

@@ -1,0 +1,30 @@
+// Verification-only. The extra analysis invalidates timing and RSS samples.
+verify_graph :: proc(root:string,current:^e.Cleanup_Index) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena)
+    defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    catalog:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT})
+    clean:=e.build_cleanup_index(&catalog)
+    _=e.memory_overview(&clean,&catalog)
+    if current.next!=clean.next {
+        fmt.eprintln("Value count",current.next,clean.next)
+        os.exit(6)
+    }
+    for graph,d in ([2]e.Cleanup_Graph{current.forward,current.backward}) {
+        other:=clean.forward if d==0 else clean.backward
+        for id in 1..=clean.next {
+            a,b:=e.cleanup_edges(graph,id),e.cleanup_edges(other,id)
+            if len(a.arcs)!=len(b.arcs) {
+                fmt.eprintln("Row length",d,id,len(a.arcs),len(b.arcs))
+                os.exit(7)
+            }
+            for arc,j in a.arcs {
+                if e.cleanup_bound(a,arc)!=e.cleanup_at(b,j) {
+                    fmt.eprintln("Arc",d,id,j,e.cleanup_bound(a,arc),e.cleanup_at(b,j))
+                    os.exit(8)
+                }
+            }
+        }
+    }
+}

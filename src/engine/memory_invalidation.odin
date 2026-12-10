@@ -24,8 +24,8 @@ invalidation_snapshot :: proc(r:^Cleanup_Reader,site:Cleanup_Site) {
             // After a control-flow join, accesses name the joined value;
             // each incoming assignment still has its own source and guard.
             edges:=cleanup_edges(r.b.index.backward,v.id)
-            for arc in edges {
-                edge:=cleanup_expand(arc)
+            for arc in edges.arcs {
+                edge:=cleanup_bound(edges,arc)
                 if edge.evidence<=0 { continue }
                 step:=r.b.index.evidence[edge.evidence-1]
                 if step.kind==.Condition && step.site.binding>0 {

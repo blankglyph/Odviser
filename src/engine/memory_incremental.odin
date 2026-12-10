@@ -34,7 +34,7 @@ Memory_Increment :: struct {
     prior_group:Memory_Procedure_Group,
     group_capture:^Memory_Group_Capture,
     group_hits,group_checked,group_leaves:int,
-    walked,replayed,verified,leaf_bytes,replayed_links:int,
+    walked,replayed,verified,leaf_bytes,replayed_links,resident_only:int,
     bodies:map[u64]^Memory_Body_Summary,
     by_entry:map[int]int,
     present:map[u64]bool,

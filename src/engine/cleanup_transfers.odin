@@ -97,7 +97,7 @@ cleanup_transfer_learn :: proc(b:^Cleanup_Transfers,f:^Cleanup_Flow_State,edges:
         value:=cleanup_fact_value(fact)
         if b.family==.Owner_Exact && b.index.uncertain_receiver[value] { continue }
         if b.index.shared[value] { append(&row.shared,fact) }
-        else { when MEMORY_BENCH { row.arcs+=len(cleanup_edges(edges,value)) } }
+        else { when MEMORY_BENCH { row.arcs+=len(cleanup_edges(edges,value).arcs) } }
     }
     for target in keys {
         for c in f.callers[target] {

@@ -156,7 +156,7 @@ memory_leaf_eligible :: proc(r:^Cleanup_Reader,e:^Catalog_Entry)->bool {
     return true
 }
 
-memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc)->bool {
+memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc,only_resident:=false)->bool {
     when !MEMORY_LEAVES && !VERIFY_LEAVES { return false }
     b:=r.b
     idx:=b.index
@@ -172,6 +172,15 @@ memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc)->
     c:=Memory_Leaf_Capture{start=idx.next,proof=len(idx.evidence),source=location(e.body),entry=r.entry,
                            scope=b.next_scope,result=info.result,ambient=info.ambient,temp=info.temp,borrow=len(idx.backing_borrows)}
     c.params=info.params[:]
+    if resident:=memory_partition_attach(idx,&c,summary.identity); resident!=nil {
+        memory_leaf_replay(r,e,&c,resident,true)
+        inc.replayed+=1
+        if old!=nil { inc.replayed_links+=len(old.links) } else { inc.resident_only+=1 }
+        bench_add(.body_replays,1)
+        memory_leaf_keep(inc,summary,resident)
+        return true
+    }
+    if only_resident { return false }
     if old!=nil && !memory_leaf_valid(old,&c,e) { old=nil }
     if old!=nil && !VERIFY_LEAVES && !(VERIFY_GROUPS && inc.group_capture!=nil) {
         memory_leaf_replay(r,e,&c,old)
@@ -180,7 +189,7 @@ memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc)->
         memory_leaf_keep(inc,summary,old)
         return true
     }
-    if inc.leaf_bytes>=LEAF_SPACE || !memory_leaf_shape(e) { return false }
+    if inc.leaf_bytes>=LEAF_SPACE && (!MEMORY_CONTRIBUTIONS || idx.row_build==nil) || !memory_leaf_shape(e) { return false }
     c.links.allocator=b.scratch
     before:=memory_leaf_mark(idx,b)
     inc.recording=&c
@@ -195,17 +204,20 @@ memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc)->
             inc.verified+=1; inc.replayed_links+=len(old.links); bench_add(.body_verified,1)
         }
     }
-    if ok { memory_leaf_keep(inc,summary,&leaf,true); bench_add(.body_captures,1) }
+    if ok {
+        memory_partition_capture(idx,&c,&leaf,b.scratch)
+        if b:=idx.row_build; b!=nil && b.out.producers[len(b.out.producers)-1].partition!=nil {
+            memory_leaf_keep(inc,summary,&b.out.producers[len(b.out.producers)-1].partition.record.leaf)
+        } else {
+            memory_leaf_keep(inc,summary,&leaf,true)
+        }
+        bench_add(.body_captures,1)
+    }
     return true
 }
 
 memory_leaf_keep :: proc(inc:^Memory_Increment,summary:^Memory_Body_Summary,leaf:^Memory_Leaf,promote:=false) {
-    size:=size_of(Memory_Leaf)+len(leaf.links)*size_of([3]int)+len(leaf.evidence)*size_of(Memory_Evidence_Step)+
-          len(leaf.allocations)*size_of(Cleanup_Allocation)+len(leaf.releases)*size_of(Cleanup_Release)+
-          (len(leaf.bindings)+len(leaf.scopes))*size_of([2]int)+len(leaf.returns)*size_of(Borrow_Return)+
-          len(leaf.explicit)*size_of(string)+len(leaf.aliases)*size_of(Borrow_Link)+len(leaf.uses)*size_of(Borrow_Observation)+
-          len(leaf.snapshots)*size_of(Invalidation_Binding)+
-          (len(leaf.reads)+len(leaf.dereferences)+len(leaf.references))*size_of(Memory_Leaf_Access)
+    size:=memory_leaf_size(leaf)
     if size>LEAF_SPACE-inc.leaf_bytes { return }
     context.allocator=mem.dynamic_arena_allocator(&inc.arena)
     inc.leaf_bytes+=size
@@ -215,4 +227,13 @@ memory_leaf_keep :: proc(inc:^Memory_Increment,summary:^Memory_Body_Summary,leaf
     if promote { row=memory_leaf_copy(row) }
     append(&inc.current.leaves,row)
     summary.leaf=len(inc.current.leaves)
+}
+
+memory_leaf_size :: proc(leaf:^Memory_Leaf)->int {
+    return size_of(Memory_Leaf)+len(leaf.links)*size_of([3]int)+len(leaf.evidence)*size_of(Memory_Evidence_Step)+
+          len(leaf.allocations)*size_of(Cleanup_Allocation)+len(leaf.releases)*size_of(Cleanup_Release)+
+          (len(leaf.bindings)+len(leaf.scopes))*size_of([2]int)+len(leaf.returns)*size_of(Borrow_Return)+
+          len(leaf.explicit)*size_of(string)+len(leaf.aliases)*size_of(Borrow_Link)+len(leaf.uses)*size_of(Borrow_Observation)+
+          len(leaf.snapshots)*size_of(Invalidation_Binding)+
+          (len(leaf.reads)+len(leaf.dereferences)+len(leaf.references))*size_of(Memory_Leaf_Access)
 }

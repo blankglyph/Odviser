@@ -342,8 +342,8 @@ memory_field_alternatives :: proc(e:^Memory_Evidence_Index,i:int)->Memory_Field_
         }
         if idx.fallback[value] || idx.shared[value] { continue }
         edges:=cleanup_edges(idx.backward,value)
-        for arc in edges {
-            edge:=cleanup_expand(arc)
+        for arc in edges.arcs {
+            edge:=cleanup_bound(edges,arc)
             budget-=1
             if budget<=0 { result.limited=true; return result }
             if edge.kind!=.Flow || seen[edge.to] { continue }

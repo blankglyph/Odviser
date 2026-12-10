@@ -354,8 +354,8 @@ allocator_tracker_arguments :: proc(b:^Cleanup_Builder) {
         id:=queue[head]; if seen[id] { continue }; seen[id]=true
         info:=idx.interfaces[id]
         incoming:=cleanup_edges(idx.backward,info.state)
-        for arc in incoming {
-            edge:=cleanup_expand(arc)
+        for arc in incoming.arcs {
+            edge:=cleanup_bound(incoming,arc)
             if edge.call>=0 || edge.kind!=.Flow { continue }
             call:= -edge.call; site:=idx.call_sites[call]
             calls:=idx.entry_calls[site.entry]; callees:=idx.call_targets[call]
@@ -373,7 +373,7 @@ allocator_tracker_arguments :: proc(b:^Cleanup_Builder) {
     if len(targets)==0 { return }
     argument :: proc(idx:^Cleanup_Index,formal,call:int)->int {
         incoming:=cleanup_edges(idx.backward,formal)
-        for arc in incoming { edge:=cleanup_expand(arc); if edge.call== -call && edge.kind==.Flow { return edge.to } }
+        for arc in incoming.arcs { edge:=cleanup_bound(incoming,arc); if edge.call== -call && edge.kind==.Flow { return edge.to } }
         return formal
     }
     memo:=make(map[Cleanup_Predicate]Cleanup_Predicate,b.scratch)
@@ -458,7 +458,7 @@ allocator_resolve_interfaces :: proc(idx:^Cleanup_Index) {
     seeds:=make(map[int]int)
     for id in idx.boundary_domains { seeds[id]=id }
     seeds[idx.heap_allocator]=idx.heap_allocator
-    for id in idx.ambients { if len(cleanup_edges(idx.backward,id))==0 { seeds[id]=idx.external_backing_context } }
+    for id in idx.ambients { if len(cleanup_edges(idx.backward,id).arcs)==0 { seeds[id]=idx.external_backing_context } }
     for id in idx.arena_values { seeds[id]=id }
     for id in idx.interfaces { seeds[id]=id }
     seeds[idx.temp_allocator]=idx.temp_allocator

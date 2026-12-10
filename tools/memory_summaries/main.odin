@@ -85,13 +85,13 @@ run :: proc(idx:^e.Cleanup_Index,mask:[]bool,seeds:[]int,mode:Mode)->(result:Res
         for _,row in s.rows {
             if !row.complete { os.exit(8) }
             for link in row.children {
-                edge:=e.cleanup_expand(e.cleanup_edges(idx.forward,e.cleanup_fact_value(link.from))[link.ordinal])
+                edge:=e.cleanup_at(e.cleanup_edges(idx.forward,e.cleanup_fact_value(link.from)),link.ordinal)
                 if edge.call<=0 || edge.to!=e.cleanup_fact_value(link.target) || edge.evidence>len(idx.evidence) { os.exit(8) }
                 result.verified_links+=1
             }
             for call,links in row.exits {
                 for link in links {
-                    edge:=e.cleanup_expand(e.cleanup_edges(idx.forward,e.cleanup_fact_value(link.from))[link.ordinal])
+                    edge:=e.cleanup_at(e.cleanup_edges(idx.forward,e.cleanup_fact_value(link.from)),link.ordinal)
                     if edge.call!= -call || edge.to!=e.cleanup_fact_value(link.target) || edge.evidence>len(idx.evidence) { os.exit(8) }
                     result.verified_links+=1
                 }

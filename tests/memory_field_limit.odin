@@ -48,9 +48,9 @@ when #config(ODVISER_TEST_POINTS_LIMIT,false) {
             testing.expect_value(t,idx.points_limited,exhausted)
             testing.expect_value(t,idx.fallback[read],exhausted)
             input:=e.cleanup_edges(idx.backward,read)
-            testing.expect_value(t,len(input),1)
-            if len(input)==1 {
-                source:=e.cleanup_expand(input[0]).to
+            testing.expect_value(t,len(input.arcs),1)
+            if len(input.arcs)==1 {
+                source:=e.cleanup_at(input,0).to
                 testing.expect_value(t,source==idx.field_slot[read],exhausted)
                 if !exhausted { testing.expect_value(t,source,idx.names["@2000.value"]) }
             }

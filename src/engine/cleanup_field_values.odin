@@ -281,7 +281,7 @@ cleanup_borrowed_receivers :: proc(b:^Cleanup_Builder) -> map[int]int {
         // edge for value traces and seed receiver discovery from this actual.
         result:=cleanup_id(idx)
         incoming:=cleanup_edges(idx.backward,b.procs[p.entry].result)
-        annotation:=cleanup_expand(incoming[0]).evidence if len(incoming)==1 else 0
+        annotation:=cleanup_at(incoming,0).evidence if len(incoming.arcs)==1 else 0
         cleanup_link(idx,p.formal,result,evidence=annotation)
         cleanup_link(idx,result,p.value,-p.call,evidence=memory_add_evidence(idx,.Result,idx.call_sites[p.call],p.call))
         borrowed[p.value]=p.actual
@@ -299,8 +299,8 @@ cleanup_borrowed_receivers :: proc(b:^Cleanup_Builder) -> map[int]int {
                !b.owns[cleanup_type_key(b,decl,decl.results[0].type_name)] { continue }
             info:=b.procs[entry]; returns:=cleanup_edges(idx.backward,info.result)
             formal:=0
-            for arc in returns {
-                edge:=cleanup_expand(arc)
+            for arc in returns.arcs {
+                edge:=cleanup_bound(returns,arc)
                 operand:=sources[edge.to]
                 if operand==0 || edge.kind!=.Flow || edge.call!=0 || formal!=0 && operand!=formal { formal=0; break }
                 formal=operand
@@ -340,16 +340,16 @@ cleanup_bind_record_result :: proc(b:^Cleanup_Builder,call,entry:int,births:map[
     if !b.owns[record] { return false }
     pointer:=strings.has_prefix(typ,"^")
     sources:=cleanup_edges(idx.backward,b.procs[entry].result)
-    if len(sources)==0 { return false }
-    for arc in sources {
-        source:=cleanup_expand(arc)
+    if len(sources.arcs)==0 { return false }
+    for arc in sources.arcs {
+        source:=cleanup_bound(sources,arc)
         owner,local:=births[source.to]
         if pointer && (!local || owner!=entry) || idx.objects[source.to]!=record ||
            source.evidence==0 || idx.evidence[source.evidence-1].kind!=.Return { return false }
     }
     objects:=b.fresh_results[call]
-    for arc in sources {
-        source:=cleanup_expand(arc)
+    for arc in sources.arcs {
+        source:=cleanup_bound(sources,arc)
         memory_append_unique(&objects,source.to)
         b.returned_objects[source.evidence]=source.to
     }
@@ -410,7 +410,7 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
     // value on the path where the receiver was a different object.
     unknown_writes:=make(map[int][dynamic]int,b.scratch)
     for access,i in idx.fields {
-        if !access.write || !idx.fallback[access.node] || len(cleanup_edges(idx.backward,access.node))==0 { continue }
+        if !access.write || !idx.fallback[access.node] || len(cleanup_edges(idx.backward,access.node).arcs)==0 { continue }
         slot:=idx.field_slot[access.node]; list:=unknown_writes[slot]
         append(&list,i); unknown_writes[slot]=list
     }
@@ -496,7 +496,10 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
         append(&ordered,Field_Key{field.object,idx.fields[field.accesses[0]].name,slot})
     }
     slice.sort_by(ordered[:],proc(a,b:Field_Key)->bool {
-        return a.object<b.object if a.object!=b.object else a.name<b.name
+        if a.object!=b.object { return a.object<b.object }
+        // Unknown receivers of unrelated record types can share a field
+        // name. Break that tie by the unique slot, never by map iteration.
+        return a.name<b.name if a.name!=b.name else a.slot<b.slot
     })
     batch:=Cleanup_Edge_Batch{links=make([dynamic]Cleanup_Buffered_Link,b.scratch),rows=make([dynamic]Cleanup_Pending_Row,b.scratch)}
     idx.batch=&batch
@@ -619,7 +622,7 @@ cleanup_link_field :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,
     _,any_write:=pass.builder.fresh_results[field.object]
     for fi in field.accesses {
         access:=idx.fields[fi]
-        if access.write && len(cleanup_edges(idx.backward,access.node))>0 { any_write=true; break }
+        if access.write && len(cleanup_edges(idx.backward,access.node).arcs)>0 { any_write=true; break }
     }
     if !any_write {
         for fi in field.accesses {
@@ -644,7 +647,7 @@ cleanup_link_field :: proc(pass:^Cleanup_Field_Pass,field:Cleanup_Field_Storage,
         access:=idx.fields[fi]
         // An address passed to a callee only writes here when a write
         // through that parameter was actually found.
-        if access.write && len(cleanup_edges(idx.backward,access.node))==0 { continue }
+        if access.write && len(cleanup_edges(idx.backward,access.node).arcs)==0 { continue }
         entry:=pass.access_entry[fi]
         info,seen:=summaries[entry]
         info.accesses.allocator=temp
@@ -870,8 +873,8 @@ cleanup_field_origins :: proc(idx:^Cleanup_Index,scratch:mem.Allocator) {
     for field in idx.fields {
         if !field.replace { continue }
         incoming:=cleanup_edges(idx.backward,field.node)
-        if len(incoming)==1 {
-            edge:=cleanup_expand(incoming[0])
+        if len(incoming.arcs)==1 {
+            edge:=cleanup_at(incoming,0)
             if edge.call==0 && edge.kind==.Flow { copies[field.node]=edge.to }
         }
     }

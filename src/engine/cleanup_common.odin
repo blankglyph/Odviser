@@ -24,7 +24,7 @@ cleanup_shared_store_seed :: proc(idx:^Cleanup_Index,bits:[]u16) -> int {
     best,degree:=0,0
     for id in idx.shared {
         if bits[id]&0xfe==0 { continue }
-        n:=len(cleanup_edges(idx.backward,id))
+        n:=len(cleanup_edges(idx.backward,id).arcs)
         if n>degree || n==degree && id<best { best=id; degree=n }
     }
     if degree<2 { return 0 }

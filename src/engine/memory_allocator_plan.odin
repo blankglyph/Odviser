@@ -35,7 +35,7 @@ memory_allocator_plan :: proc(inputs:^Memory_Search_Inputs,groups:int)->(plan:Me
     count:=0
     for value in 0..=idx.next {
         if value%4096==0 && cleanup_stopping(idx) { return }
-        count+=len(cleanup_edges(idx.forward,value))
+        count+=len(cleanup_edges(idx.forward,value).arcs)
         if bytes+count*size_of(Memory_Allocator_Arc)>256<<20 { return }
     }
     plan.offsets=make([]u32,idx.next+2,runtime.heap_allocator())
@@ -45,8 +45,9 @@ memory_allocator_plan :: proc(inputs:^Memory_Search_Inputs,groups:int)->(plan:Me
         if value%4096==0 && cleanup_stopping(idx) { memory_free_allocator_plan(&plan); return }
         plan.offsets[value]=u32(pos)
         if idx.shared[value] { plan.offsets[value]|=ALLOCATOR_SHARED }
-        for arc in cleanup_edges(idx.forward,value) {
-            edge:=cleanup_expand(arc)
+        window:=cleanup_edges(idx.forward,value)
+        for arc in window.arcs {
+            edge:=cleanup_bound(window,arc)
             if edge.call < -int(max(i32)) || edge.call>int(max(i32)) { memory_free_allocator_plan(&plan); return }
             bits:=u32(edge.to) | u32(edge.kind)<<26
             if inputs.to_site[edge.to] { bits|=ALLOCATOR_SITE }

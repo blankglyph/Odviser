@@ -54,12 +54,15 @@ def instrument(src):
         ("cleanup_statement(r,e.body)", """diag.admission+=int(bench_now()-t0)
     cleanup_statement(r,e.body)
     tc:=bench_now(); defer { diag.capture+=int(bench_now()-tc); t0=bench_now() }"""))
+    # The retired ownership stream is reconstructed in this diagnostic
+    # copy only. Charge entries only for actually executed link producers.
     patch("cleanup_review",
-        ("append(&rows.out.sources,from)", """if variant!="streamless" {
+        ("        rows.out.links+=1", """        if variant!="streamless" {
             old_cap:=cap(rows.out.sources)
             append(&rows.out.sources,from)
             if cap(rows.out.sources)!=old_cap { diag.source_growth+=1; diag.source_copy+=old_cap*size_of(int) }
-        }"""))
+        }
+        rows.out.links+=1"""))
     patch("cleanup_graph",
         ("detail:=new(Cleanup_Arc_Detail,allocator)", "diag.detail_bytes+=size_of(Cleanup_Arc_Detail); detail:=new(Cleanup_Arc_Detail,allocator)"),
         ("reverse.detail=new(Cleanup_Arc_Detail,allocator)", "diag.detail_bytes+=size_of(Cleanup_Arc_Detail); reverse.detail=new(Cleanup_Arc_Detail,allocator)"),
@@ -70,6 +73,9 @@ def instrument(src):
         ("block:=make([]Cleanup_Arc,size,", "diag.allocations+=1; diag.grow_bytes+=size*size_of(Cleanup_Arc)\n    block:=make([]Cleanup_Arc,size,"),
         ("copy(block[:n],row.buffer[:row.count])", "diag.copy_bytes+=row.count*size_of(Cleanup_Arc); copy(block[:n],row.buffer[:row.count])"))
     patch("memory_rows",
+        ("Memory_Row_Image :: struct {", "Memory_Row_Image :: struct {\n    sources:[dynamic]int,"),
+        ("out.producers.allocator=runtime.heap_allocator()", "out.producers.allocator=runtime.heap_allocator()\n    out.sources.allocator=runtime.heap_allocator()"),
+        ("delete(image.producers)", "delete(image.sources)\n    delete(image.producers)"),
         ("memory_rows_destroy :: proc(image:^Memory_Row_Image) {", """memory_rows_destroy :: proc(image:^Memory_Row_Image) {
     st:=bench_now(); defer { diag.retire+=int(bench_now()-st) }"""),
         ("if b!=nil && sync.atomic_sub", "if b!=nil { diag.retired_refs+=1 }; if b!=nil && sync.atomic_sub"),
@@ -92,13 +98,15 @@ def instrument(src):
     if !f { diag.forward_new+=1 }
     if !r { diag.reverse_new+=1 }
     if f && r {"""),
-        ("cleanup_expand(prior.arcs[n])!=edge { return false }", """cleanup_expand(prior.arcs[n])!=edge {
-        if n>0 && raw_data(row.buffer)==raw_data(prior.arcs) {
+        ("n:=row.count", """n:=row.count
+    accepted:=false
+    defer {
+        if accepted { diag.matches+=1 }
+        else if n>0 && raw_data(row.buffer)==raw_data(prior.arcs) {
             diag.detached+=1; diag.detach_bytes+=n*size_of(Cleanup_Arc)
         }
-        return false
-    }
-    diag.matches+=1"""),
+    }"""),
+        ("row.buffer=prior.arcs[:n+1]", "accepted=true; row.buffer=prior.arcs[:n+1]"),
         ("out.values=idx.next", """out.values=idx.next
     diag.prior_capacity=cap(b.prior)*size_of(int)
     diag.before_freeze=bench_resident()
@@ -108,7 +116,7 @@ def instrument(src):
         ("sync.atomic_add(&old.block.refs,1)", "sync.atomic_add(&old.block.refs,1); diag.refs+=1"),
         ("slab:=new(Memory_Row_Block,heap)", "diag.blocks+=1; diag.slab_bytes+=count*size_of(Cleanup_Arc)+details*size_of(Cleanup_Arc_Detail)\n            slab:=new(Memory_Row_Block,heap)"),
         ("// Publish independent", "diag.pack=int(bench_now()-lap); lap=bench_now()\n    // Publish independent"),
-        ("when MEMORY_BENCH {", "diag.publish=int(bench_now()-lap); lap=bench_now()\n    when MEMORY_BENCH {"),
+        ("when MEMORY_BENCH {\n        old_values", "diag.publish=int(bench_now()-lap); lap=bench_now()\n    when MEMORY_BENCH {\n        old_values"),
         ("idx.row_build=nil", "diag.audit=int(bench_now()-lap); diag.after_freeze=bench_resident()\n    idx.row_build=nil"))
     patch("memory_partitions",
         ("memory_wire_dependencies(&w,&idx.increment.current)", "t0:=bench_now(); memory_wire_dependencies(&w,&idx.increment.current); diag.leaf_wire=int(bench_now()-t0)"),

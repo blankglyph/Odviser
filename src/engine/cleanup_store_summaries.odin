@@ -109,8 +109,9 @@ cleanup_prepare_store_summaries :: proc(s:^Cleanup_Store_Summaries,f:^Cleanup_Fl
         } else {
             fact:= -key; layer:=fact%CLEANUP_LAYERS
             if ai,ok:=q.facts[fact]; ok { append(&s.hits,{node,ai,0}) }
-            for arc in cleanup_edges(idx.backward,cleanup_fact_value(fact)) {
-                edge:=cleanup_expand(arc)
+            window:=cleanup_edges(idx.backward,cleanup_fact_value(fact))
+            for arc in window.arcs {
+                edge:=cleanup_bound(window,arc)
                 target:=cleanup_fact(edge.to,layer)
                 if edge.call>0 {
                     // Enter the callee for its allocation and caller evidence.

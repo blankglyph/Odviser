@@ -39,10 +39,13 @@ when ODIN_TEST {
             await_reindexed_memory(t,a)
             if !testing.expect(t,v.ready && !v.cache_hit && len(v.overview.allocations)==2) { return }
             testing.expect(t,v.rows.shared_forward>0 && v.rows.shared_backward>0)
+            when e.MEMORY_CONTRIBUTIONS && e.MEMORY_LEAVES && !e.MEMORY_GROUPS && !e.VERIFY_LEAVES {
+                testing.expect_value(t,v.rows.attached,1)
+            }
             testing.expect_value(t,v.overview.allocations[0].fate,e.Memory_Fate.Released)
             testing.expect_value(t,v.overview.allocations[1].fate,e.Memory_Fate.Released if i==1 else e.Memory_Fate.Unreleased)
         }
         dismiss_cleanup_review(v)
-        testing.expect(t,len(v.rows.pages[0])==0 && len(v.rows.pages[1])==0 && len(v.rows.sources)==0)
+        testing.expect(t,len(v.rows.pages[0])==0 && len(v.rows.pages[1])==0 && len(v.rows.producers)==0 && v.rows.arena==nil)
     }
 }

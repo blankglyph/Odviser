@@ -45,16 +45,16 @@ cleanup_graph_preserves_parallel_edges_and_annotations_across_flushes :: proc(t:
                                 {target,0,0,.Backing,22},{target,31,14,.Flow,23},{target,0,0,.Flow,0}}
     outgoing:=e.cleanup_edges(idx.forward,root)
     incoming:=e.cleanup_edges(idx.backward,target)
-    testing.expect_value(t,len(outgoing),len(expected))
-    testing.expect_value(t,len(incoming),len(expected))
+    testing.expect_value(t,len(outgoing.arcs),len(expected))
+    testing.expect_value(t,len(incoming.arcs),len(expected))
     for edge,i in expected {
-        if i>=len(outgoing) || i>=len(incoming) { break }
-        testing.expect_value(t,e.cleanup_expand(outgoing[i]),edge)
+        if i>=len(outgoing.arcs) || i>=len(incoming.arcs) { break }
+        testing.expect_value(t,e.cleanup_at(outgoing,i),edge)
         reverse:=edge; reverse.to=root; reverse.call= -edge.call
-        testing.expect_value(t,e.cleanup_expand(incoming[i]),reverse)
+        testing.expect_value(t,e.cleanup_at(incoming,i),reverse)
     }
     for missing in ([]int{-1,0,1024,2047,5000}) {
-        testing.expect_value(t,len(e.cleanup_edges(idx.backward,missing)),0)
+        testing.expect_value(t,len(e.cleanup_edges(idx.backward,missing).arcs),0)
     }
 }
 

@@ -43,30 +43,31 @@ cleanup_reverse :: #force_inline proc(arc:Cleanup_Arc,from:int,allocator:mem.All
 // the table neither rehashes it nor copies millions of row descriptors.
 Cleanup_Adjacency :: struct { buffer:[]Cleanup_Arc, count:int }
 Cleanup_Graph_Page :: [1024]Cleanup_Adjacency
-Cleanup_Graph :: struct { pages:[dynamic]^Cleanup_Graph_Page, allocator:mem.Allocator }
+Cleanup_Graph :: struct { pages:[dynamic]^Cleanup_Graph_Page, allocator:mem.Allocator, bindings:^Cleanup_Bindings }
 
-cleanup_edges :: #force_inline proc(g:Cleanup_Graph,value:int) -> []Cleanup_Arc {
-    if value<0 { return nil }
+cleanup_edges :: #force_inline proc(g:Cleanup_Graph,value:int) -> Cleanup_Edges {
+    if value<0 { return {} }
     page:=value/len(Cleanup_Graph_Page)
-    if page>=len(g.pages) || g.pages[page]==nil { return nil }
+    if page>=len(g.pages) || g.pages[page]==nil { return {} }
     row:=&g.pages[page][value%len(Cleanup_Graph_Page)]
-    return row.buffer[:row.count]
+    return {row.buffer[:row.count],cleanup_shift(g.bindings,value)}
 }
 
 cleanup_graph_row :: #force_inline proc(g:^Cleanup_Graph,value:int) -> ^Cleanup_Adjacency {
     page:=value/len(Cleanup_Graph_Page)
     if page>=len(g.pages) {
-        if cap(g.pages)==0 { g.pages.allocator=g.allocator }
+        if g.pages.allocator.procedure==nil { g.pages.allocator=g.allocator }
         if page>=cap(g.pages) { reserve(&g.pages,max(page+1,2*cap(g.pages))) }
         resize(&g.pages,page+1)
     }
-    if g.pages[page]==nil { g.pages[page]=new(Cleanup_Graph_Page,g.allocator) }
+    if g.pages[page]==nil { g.pages[page]=new(Cleanup_Graph_Page,g.pages.allocator) }
     return &g.pages[page][value%len(Cleanup_Graph_Page)]
 }
 cleanup_insert_edge :: proc(g:^Cleanup_Graph,value:int,edge:Cleanup_Arc) {
     row:=cleanup_graph_row(g,value)
     if row.count==len(row.buffer) {
         buffer:=make([]Cleanup_Arc,max(1,2*row.count),g.allocator)
+        bench_add(.graph_temp_allocations,1); bench_add(.graph_temp_bytes,len(buffer)*size_of(Cleanup_Arc))
         copy(buffer,row.buffer); row.buffer=buffer
     }
     row.buffer[row.count]=edge; row.count+=1
@@ -108,6 +109,7 @@ cleanup_flush_edges :: proc(idx:^Cleanup_Index) {
         if required>len(item.row.buffer) { size+=max(required,2*item.original) }
     }
     block:=make([]Cleanup_Arc,size,idx.forward.allocator)
+    bench_add(.graph_temp_allocations,1); bench_add(.graph_temp_bytes,size*size_of(Cleanup_Arc))
     for item in b.rows {
         row:=item.row
         required:= -row.count; row.count=item.original

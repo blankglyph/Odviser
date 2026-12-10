@@ -89,7 +89,15 @@ cleanup_finish_descriptor_calls :: proc(b:^Cleanup_Builder) {
     for call in idx.indirect {
         if call.mode==.Call && (call.possible_external || len(idx.call_targets[call.call])==0 || idx.points_limited) { unknown_target[call.call]=true }
     }
-    for key,inv in b.descriptor_calls {
+    // The map groups writes by invocation, but its iteration order must
+    // not choose the order of graph edges or predicate construction.
+    keys:=make([dynamic][2]int,0,len(b.descriptor_calls),b.scratch)
+    for key in b.descriptor_calls { append(&keys,key) }
+    slice.sort_by(keys[:],proc(a,b:[2]int)->bool {
+        return a[0]<b[0] if a[0]!=b[0] else a[1]<b[1]
+    })
+    for key in keys {
+        inv:=b.descriptor_calls[key]
         call:=key[0]
         written:=GUARD_FALSE
         all_zero:=len(inv.outputs)>0
@@ -99,7 +107,7 @@ cleanup_finish_descriptor_calls :: proc(b:^Cleanup_Builder) {
                 written=cleanup_or(&idx.conditions,written,cleanup_substitute_guard(b,guard,call,&memo))
             }
             writes:=cleanup_edges(idx.backward,out)
-            for arc in writes { edge:=cleanup_expand(arc); if !b.zero_arrays[edge.to] { all_zero=false } }
+            for arc in writes.arcs { edge:=cleanup_bound(writes,arc); if !b.zero_arrays[edge.to] { all_zero=false } }
         }
         if unknown_target[call] || len(idx.call_targets[call])>1 && written!=GUARD_FALSE { written=GUARD_UNKNOWN }
         if written==GUARD_TRUE {

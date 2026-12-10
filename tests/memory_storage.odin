@@ -106,9 +106,9 @@ memory_cache_partition_recovery :: proc(t:^testing.T) {
     if !testing.expect(t,e.load_memory_cache(path,11,&restored,&saved)) { return }
     forward:=e.cleanup_edges(restored.forward,far)
     backward:=e.cleanup_edges(restored.backward,far)
-    if !testing.expect(t,len(forward)==1 && len(backward)==1) { return }
-    testing.expect_value(t,e.cleanup_expand(forward[0]).evidence,23)
-    testing.expect_value(t,e.cleanup_expand(backward[0]).call,-777)
+    if !testing.expect(t,len(forward.arcs)==1 && len(backward.arcs)==1) { return }
+    testing.expect_value(t,e.cleanup_at(forward,0).evidence,23)
+    testing.expect_value(t,e.cleanup_at(backward,0).call,-777)
     // A contending writer and an interrupted result cannot replace this generation.
     identity:=e.canonical_path(path)
     if !testing.expect(t,e.memory_writer_claim(identity)) { return }
@@ -122,14 +122,14 @@ memory_cache_partition_recovery :: proc(t:^testing.T) {
     when size_of(int)>4 {
         first:=e.cleanup_edges(idx.forward,1)
         last:=e.cleanup_edges(idx.forward,far)
-        first[0].call=888
-        last[0].detail.call=max(int)
+        first.arcs[0].call=888
+        last.arcs[0].detail.call=max(int)
         testing.expect(t,!e.save_memory_cache(path,12,&idx,&o))
-        last[0].detail.call=-777
-        first[0].call=777
+        last.arcs[0].detail.call=-777
+        first.arcs[0].call=777
     }
     testing.expect(t,e.load_memory_cache(path,11,&restored,&saved))
-    testing.expect_value(t,e.cleanup_edges(restored.forward,1)[0].call,777)
+    testing.expect_value(t,e.cleanup_at(e.cleanup_edges(restored.forward,1),0).call,777)
     bytes,failure:=os.read_entire_file(target,context.allocator)
     if !testing.expect(t,failure==nil && len(bytes)>0) { return }
     bytes[0]~=1

@@ -403,7 +403,12 @@ Cleanup_Reader :: struct {
     joining_loop:bool,
     loop_room:int,
 }
-cleanup_id :: proc(idx:^Cleanup_Index) -> int { idx.next+=1; return idx.next }
+cleanup_id :: proc(idx:^Cleanup_Index) -> int {
+    // Dense tables also need a zero sentinel. Never wrap into another slot.
+    if idx.next>=max(int)-1 { panic("Memory graph value space exhausted") }
+    idx.next+=1
+    return idx.next
+}
 cleanup_named :: proc(idx:^Cleanup_Index,key:string) -> int {
     if id,ok:=idx.names[key]; ok { return id }
     id:=cleanup_id(idx); idx.names[key]=id
@@ -431,7 +436,10 @@ cleanup_link :: proc(idx:^Cleanup_Index,from,to:int,call:=0,path:=0,kind:=Cleanu
         }
     }
     if rows:=idx.row_build; rows!=nil {
-        append(&rows.out.sources,from)
+        when MEMORY_BENCH {
+            rows.out.emitted+=1
+            if rows.out.producers[len(rows.out.producers)-1].key.kind==.Linker { rows.out.synthetic+=1 }
+        }
         rows.out.links+=1
         rows.out.producers[len(rows.out.producers)-1].links+=1
         if rows.old!=nil && idx.batch==nil {
@@ -3134,7 +3142,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
     defer mem.dynamic_arena_destroy(&scratch)
     if rows!=nil {
         scope:=index_order_append(c.analysis_configuration,c.root)
-        memory_rows_begin(&idx,previous_rows,rows,index_order_append(scope,c.build_target),work)
+        memory_rows_begin(&idx,previous_rows,rows,index_order_append(scope,c.build_target),work,c)
     }
     b:=Cleanup_Builder{
         index=&idx,catalog=c,procs=make(map[int]Cleanup_Proc,work),targets=make(map[string]int,work),
@@ -3344,6 +3352,17 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         r:=Cleanup_Reader{b=&b,entry=i,order=&order,names=make(map[string]int,b.scratch),values=make(map[int]Cleanup_Binding,b.scratch),context_values=info.context_values,field_reads=&field_reads,guard=reachable,when_scope=&scope}
         b.slot_types=make(map[int]string,b.scratch)
         b.local_groups=make(map[int]Cleanup_Local_Group,b.scratch)
+        // A certified scalar body needs no parameter bindings in private
+        // reader maps. Pointer formals still run normal descriptor setup.
+        if rows:=idx.row_build; rows!=nil && rows.previous.partition!=nil && idx.increment!=nil &&
+           !measure_selectors && len(b.imports[e.file])==0 {
+            scalar:=true
+            for p in e.params { if p.type_name!="int" { scalar=false; break } }
+            if scalar && memory_leaf_body(&r,&e,info,true) {
+                bench_add(.partition_headers,1)
+                continue
+            }
+        }
         param_names:[dynamic]^ast.Expr
         param_types:[dynamic]^ast.Expr
         if e.value!=nil {
@@ -3406,11 +3425,12 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         if inc:=idx.increment; inc!=nil {
             prior_links:=0
             for leaf in inc.old_leaves { prior_links+=len(leaf.links) }
-            bench_add(.body_invalidated,len(inc.old_leaves)-inc.replayed-inc.verified-inc.group_leaves)
+            bench_add(.body_invalidated,len(inc.old_leaves)-inc.replayed+inc.resident_only-inc.verified-inc.group_leaves)
             bench_add(.body_invalidated_links,prior_links-inc.replayed_links)
         }
     }
     bench_lap(.procedures,&phase_clock)
+    bench_add(.graph_link_inputs,len(b.out_calls)+len(idx.fields)+len(idx.indirect)+len(b.call_operands))
     memory_rows_owner(&idx,.Linker)
     memory_progress_begin(progress,.Linking)
     field_by_node:=make(map[int]int,b.scratch)
@@ -3425,7 +3445,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
                 b.field_write_guards[fi]=written
             }
         }
-        if len(cleanup_edges(idx.backward,out[0]))!=0 { cleanup_link(&idx,out[0],out[1],-out[2]) }
+        if len(cleanup_edges(idx.backward,out[0]).arcs)!=0 { cleanup_link(&idx,out[0],out[1],-out[2]) }
     }
     ownership_finish_outputs(&b,field_by_node)
     idx.field_types=b.field_types
@@ -3464,8 +3484,8 @@ cleanup_index_retirements :: proc(b:^Cleanup_Builder) {
         // the corresponding caller allocation at the synchronous call site.
         operand:=reset.requested if reset.requested!=0 else reset.arena
         incoming:=cleanup_edges(idx.backward,operand)
-        for arc in incoming {
-            edge:=cleanup_expand(arc)
+        for arc in incoming.arcs {
+            edge:=cleanup_bound(incoming,arc)
             if edge.call>=0 { continue }
             call:= -edge.call
             if _,ok:=idx.call_bindings[call]; !ok { continue }
@@ -3567,9 +3587,9 @@ cleanup_open_inputs :: proc(b:^Cleanup_Builder,formal,joins:map[int]bool,points:
     for base in joins {
         if base in b.index.objects { continue }
         incoming:=cleanup_edges(b.index.backward,base)
-        if len(incoming)<2 { continue }
-        for arc in incoming {
-            edge:=cleanup_expand(arc)
+        if len(incoming.arcs)<2 { continue }
+        for arc in incoming.arcs {
+            edge:=cleanup_bound(incoming,arc)
             if edge.kind!=.Flow || len(points[edge.to])!=0 { continue }
             _,row,_,_:=map_entry(&needed,base)
             row.allocator=b.scratch
@@ -3654,10 +3674,19 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
         } }
     }
     borrowed:=cleanup_borrowed_receivers(b)
-    for call,actual in borrowed {
+    // Both alias sources seed the FIFO. Fresh results also allocate
+    // named field slots. Neither order may depend on a map seed.
+    calls:=make([dynamic]int,0,max(len(borrowed),len(b.fresh_results)),b.scratch)
+    for call in borrowed { append(&calls,call) }
+    slice.sort(calls[:])
+    for call in calls {
+        actual:=borrowed[call]
         list:=alias_edges[actual]; append(&list,call); alias_edges[actual]=list
     }
-    for call in b.fresh_results { result_aliases(b,call,&alias_edges,&has,&pts,&queue) }
+    clear(&calls)
+    for call in b.fresh_results { append(&calls,call) }
+    slice.sort(calls[:])
+    for call in calls { result_aliases(b,call,&alias_edges,&has,&pts,&queue) }
     storage=make(map[int]Cleanup_Field_Storage,b.scratch)
     // Object identity follows the same container roles as allocation flow.
     // An object inside a map is a field receiver only after extracting it.
@@ -3756,8 +3785,8 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
             edges:=cleanup_edges(idx.forward,node)
             // A record carries its member's storage when returned or handed
             // off, while keeping a distinct receiver identity.
-            for arc in edges {
-                edge:=cleanup_expand(arc)
+            for arc in edges.arcs {
+                edge:=cleanup_bound(edges,arc)
                 if edge.kind==.Record_Member { continue }
                 // A returned fresh record gets a receiver identity per call.
                 // Its pointer flow is retained for allocation/release queries.
@@ -3770,7 +3799,7 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
                 for k in 0..<count { cleanup_point_add(&has,&pts,&queue,edge.to,cleanup_fact(object,layers[k])) }
             }
             aliases:=alias_edges[node]
-            when MEMORY_BENCH { edge_count+=len(edges); alias_count+=len(aliases) }
+            when MEMORY_BENCH { edge_count+=len(edges.arcs); alias_count+=len(aliases) }
             for to in aliases { cleanup_point_add(&has,&pts,&queue,to,fact) }
         }
         bench_lap(.point_wave,&wave)
@@ -3847,7 +3876,7 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
                 link(idx,&has,&pts,&queue,write[1],write[2]); write[0]=0
             }
             for param in b.callable_formals {
-                if len(pts[param])!=0 || len(cleanup_edges(idx.backward,param))!=0 { continue }
+                if len(pts[param])!=0 || len(cleanup_edges(idx.backward,param).arcs)!=0 { continue }
                 idx.objects[param]="#caller_proc"
                 cleanup_point_add(&has,&pts,&queue,param,cleanup_fact(param,1))
             }
@@ -3940,7 +3969,7 @@ cleanup_resolve_call :: proc(b:^Cleanup_Builder,ci,entry:int,has:^Cleanup_State_
             flow(idx,has,pts,queue,arg,info.params[pos],call,memory_add_evidence(idx,.Argument,site,call))
             out:=arg
             if ([2]int{call,arg}) in b.descriptor_calls { out=cleanup_descriptor_output(b,call,arg,info.outs[pos]) }
-            if len(cleanup_edges(idx.backward,info.outs[pos]))!=0 {
+            if len(cleanup_edges(idx.backward,info.outs[pos]).arcs)!=0 {
                 flow(idx,has,pts,queue,info.outs[pos],out,-call)
             }
         }
@@ -4016,8 +4045,8 @@ cleanup_release_summaries :: proc(b:^Cleanup_Builder) {
             if previous==guard { continue }
         }
         summaries[key]=guard
-        for arc in incoming {
-            edge:=cleanup_expand(arc)
+        for arc in incoming.arcs {
+            edge:=cleanup_bound(incoming,arc)
             if edge.call>=0 || async[-edge.call] { continue }
             call:= -edge.call
             site:=idx.call_sites[call]; site.label=site.text
@@ -4038,7 +4067,7 @@ cleanup_release_summaries :: proc(b:^Cleanup_Builder) {
             if applied==GUARD_FALSE { continue }
             allocator:=release.allocator
             inputs:=cleanup_edges(idx.backward,allocator)
-            for arc in inputs { input:=cleanup_expand(arc); if input.call==edge.call { allocator=input.to; break } }
+            for arc in inputs.arcs { input:=cleanup_bound(inputs,arc); if input.call==edge.call { allocator=input.to; break } }
             instance:=[3]int{call,edge.to,allocator}
             if ri,exists:=at_call[instance]; exists {
                 combined:=cleanup_or(&idx.conditions,idx.releases[ri].guard,applied)
@@ -4062,11 +4091,11 @@ cleanup_release_summaries :: proc(b:^Cleanup_Builder) {
         if id,seen:=sources[release.value]; seen { release.evidence=id; continue }
         inputs:=cleanup_edges(idx.backward,release.value)
         specialized:=false
-        for arc in inputs { edge:=cleanup_expand(arc); if edge.call<0 && !async[-edge.call] { specialized=true; break } }
+        for arc in inputs.arcs { edge:=cleanup_bound(inputs,arc); if edge.call<0 && !async[-edge.call] { specialized=true; break } }
         if !specialized { continue }
         release.evidence=0
-        for arc in inputs {
-            edge:=cleanup_expand(arc)
+        for arc in inputs.arcs {
+            edge:=cleanup_bound(inputs,arc)
             if edge.call<0 && !async[-edge.call] { continue }
             if release.evidence==0 { release.evidence=cleanup_id(idx) }
             cleanup_link(idx,edge.to,release.evidence,-edge.call,edge.path,edge.kind)

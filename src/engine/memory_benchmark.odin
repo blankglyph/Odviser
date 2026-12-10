@@ -11,9 +11,9 @@ import "core:time"
 // or query tracking in a normal build. Times are inclusive unless split by lap.
 MEMORY_BENCH :: #config(ODVISER_MEMORY_BENCH, false)
 Bench_Time :: enum {
-    group_validate, group_capture, group_replay, group_walk, group_check,
+    partition_attach, partition_capture, group_validate, group_capture, group_replay, group_walk, group_check,
     transfer_build, transfer_fallback, catalog, discovery, parse_waves, syntax_tasks, deferred_syntax, index_load, index_save,
-    index, declarations, procedures, linking, row_freeze, points_to, field_versions, field_emit, field_origins,
+    index, declarations, procedures, linking, row_freeze, row_identity, row_rebind, row_shift, points_to, field_versions, field_emit, field_origins,
     point_setup, point_wave, point_fallback, field_prepare, field_closure, field_receivers, field_schedule, field_bodies, field_flush,
     allocator_groups, allocator_slices, allocator_roles, allocator_plan, other_origins, release_seeds,
     overview, preparation, allocator_search, allocator_merge, allocator_followup,
@@ -28,7 +28,11 @@ Bench_Time :: enum {
 }
 Bench_Count :: enum {
     group_candidates, group_hits, group_verified, group_bytes, group_links, group_invalid, group_declines,
+    partition_headers,graph_link_inputs,external_shared,partition_hits,partition_edges,partition_values,partition_rows,partition_created,partition_bytes,
+    graph_producers,graph_skipped,graph_emitted,graph_compared,graph_synthetic,graph_values,
+    graph_forward_written,graph_reverse_written,graph_arcs_packed,graph_temp_allocations,graph_temp_bytes,
     rows_forward_shared, rows_backward_shared, row_bytes, row_obsolete_bytes, row_links_avoided,
+    row_identity_bytes,row_translated,row_translated_arcs,row_ambiguous,row_rejected,
     row_values_new, row_values_removed, row_values_bound, row_links_new, row_links_removed, row_links_replaced,
     transfer_queries, transfer_hits, transfer_entries, transfer_rows, transfer_retries, transfer_order_declines, transfer_one_off,
     transfer_names, transfer_ancestors, transfer_interfaces, transfer_owners,

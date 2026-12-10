@@ -8,7 +8,7 @@ import "core:strings"
 memory_leaf_valid :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,e:^Catalog_Entry)->bool {
     n:=c.source.end_offset-c.source.offset
     if n<=0 || c.source.offset<0 || c.source.end_offset>len(e.file.src) ||
-       x.values<0 || x.values>LEAF_PARAM-len(c.params) || x.values>max(int)-c.start ||
+       x.values<0 || x.values>LEAF_PARAM-len(c.params) || x.values>=max(int)-c.start ||
        len(x.evidence)>max(int)-c.proof || x.exit_order<0 || len(x.snapshots)!=0 && len(x.snapshots)!=len(x.releases) ||
        len(x.explicit)!=0 && len(x.explicit)!=len(x.allocations) || len(x.aliases)>max(int)-c.borrow { return false }
     value :: proc(x:^Memory_Leaf,c:^Memory_Leaf_Capture,id:int)->bool {
@@ -81,7 +81,7 @@ leaf_site :: proc(c:^Memory_Leaf_Capture,e:^Catalog_Entry,s:Cleanup_Site)->Clean
     return s
 }
 
-memory_leaf_replay :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Capture,x:^Memory_Leaf) {
+memory_leaf_replay :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Capture,x:^Memory_Leaf,attached:=false) {
     b:=r.b
     idx:=b.index
     idx.next+=x.values
@@ -140,7 +140,9 @@ memory_leaf_replay :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,c:^Memory_Leaf_Cap
         append(&rows,a)
         idx.borrow_returns[c.result]=rows
     }
-    for a in x.links { cleanup_link(idx,leaf_value(c,a[0]),leaf_value(c,a[1]),evidence=leaf_proof(c,a[2])) }
+    if !attached {
+        for a in x.links { cleanup_link(idx,leaf_value(c,a[0]),leaf_value(c,a[1]),evidence=leaf_proof(c,a[2])) }
+    }
     for rows,i in ([3][]Memory_Leaf_Access{x.reads,x.dereferences,x.references}) {
         for a in rows {
             p:=Source_Location{offset=int(a[0]),end_offset=int(a[0])+int(a[1]),line=int(a[2]),column=int(a[3])}

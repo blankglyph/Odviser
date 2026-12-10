@@ -100,13 +100,14 @@ resolve :: proc(s:^Session,input:int)->^Row {
             append(&row.shared,fact)
             continue
         }
-        for arc,i in e.cleanup_edges(s.idx.forward,v) {
+        window:=e.cleanup_edges(s.idx.forward,v)
+        for arc,i in window.arcs {
             if s.disabled || s.stats.arcs>=MAX_CACHED_ARCS || (i%1024==0 && e.cleanup_stopping(s.idx)) {
                 s.disabled=true
                 return nil
             }
             s.stats.arcs+=1
-            edge:=e.cleanup_expand(arc)
+            edge:=e.cleanup_bound(window,arc)
             target:=e.cleanup_fact(edge.to,layer)
             if edge.call==0 {
                 layers,n:=e.cleanup_layers_after(edge.kind,layer,false)
@@ -187,9 +188,10 @@ try_summary :: proc(s:^Session,seed,limit:int)->(Answer,bool) {
         fact:=q.facts[head]
         v,layer:=e.cleanup_fact_value(fact),fact%e.CLEANUP_LAYERS
         if s.observed[v] { q.result[fact]={.Reached,.Unmatched} }
-        for arc,i in e.cleanup_edges(s.idx.forward,v) {
+        window:=e.cleanup_edges(s.idx.forward,v)
+        for arc,i in window.arcs {
             if q.count>bound || (i%1024==0 && e.cleanup_stopping(s.idx)) { return {},false }
-            edge:=e.cleanup_expand(arc)
+            edge:=e.cleanup_bound(window,arc)
             target:=e.cleanup_fact(edge.to,layer)
             if edge.call>0 {
                 child:=resolve(s,target)

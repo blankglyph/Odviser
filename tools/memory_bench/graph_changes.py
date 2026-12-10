@@ -19,8 +19,9 @@ main :: proc() {
     for d in c.diagnostics { assert(d.warning) }
     idx:=e.build_cleanup_index(&c)
     for v in 1..=idx.next {
-        for arc in e.cleanup_edges(idx.forward,v) {
-            a:=e.cleanup_expand(arc)
+        window:=e.cleanup_edges(idx.forward,v)
+        for arc in window.arcs {
+            a:=e.cleanup_bound(window,arc)
             fmt.println("edge",v,a.to,a.call,int(a.kind),a.path,a.evidence)
         }
     }

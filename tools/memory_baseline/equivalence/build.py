@@ -49,6 +49,10 @@ def stage(root, folder):
         e.memory_rows_destroy(&eq_previous)
         eq_previous=current''')
             patch(views, '"walked",inc.walked', '"forward_rows",current.shared_forward,"backward_rows",current.shared_backward,"link_hits",current.shared_links,"walked",inc.walked')
+            if (engine/"memory_identity.odin").exists():
+                patch(views, '"forward_rows",current.shared_forward', '"translated",current.translated,"translated_arcs",current.translated_arcs,"row_live",current.live_bytes,"row_dead",current.obsolete_bytes,"identity_bytes",current.identity_bytes,"forward_rows",current.shared_forward')
+            if (engine/"memory_contributions.odin").exists():
+                patch(views, '"translated",current.translated', '"attached",current.attached,"attached_edges",current.attached_edges,"external_shared",current.external_shared,"translated",current.translated')
     adaptive = (engine/"memory_workers.odin").exists()
     for name, task in [("catalog", "index:=sync.atomic_add(&work.next,1)"),
                        ("memory_parallel_searches", "i:=sync.atomic_add(&job.next,1)"),

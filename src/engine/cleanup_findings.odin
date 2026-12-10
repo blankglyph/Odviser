@@ -312,7 +312,7 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
             allocated:=options.allocates[value]
             for target in allocated { cleanup_propagate(&f,entry,cleanup_fact(target,1)) }
         }
-        links:[]Cleanup_Arc
+        links:Cleanup_Edges
         compact:[]Memory_Allocator_Arc
         degree:int
         when planned {
@@ -321,7 +321,7 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
             degree=len(compact)
         } else {
             links=cleanup_edges(edges,value)
-            degree=len(links)
+            degree=len(links.arcs)
         }
         when MEMORY_BENCH { edge_count+=degree }
         for j in 0..<degree {
@@ -331,7 +331,7 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
                 if arc.target & options.mask==0 { continue }
                 edge={to=int(arc.target&ALLOCATOR_VALUE),kind=Cleanup_Edge_Kind((arc.target>>26)&7),call=int(arc.call)}
             } else {
-                edge=cleanup_expand(links[j])
+                edge=cleanup_at(links,j)
                 when partitioned {
                     if options.partitions[edge.to] & options.partition==0 { continue }
                 } else {
@@ -542,7 +542,7 @@ cleanup_query :: proc(idx:^Cleanup_Index,reset:^Cleanup_Reset,only_allocation:in
     for fact in ancestors {
         id:=cleanup_fact_value(fact)
         if cleanup_native_temp(idx,id) { has_native=true }
-        else if len(cleanup_edges(idx.backward,id))==0 { other_backing=true }
+        else if len(cleanup_edges(idx.backward,id).arcs)==0 { other_backing=true }
         if reset.default_temp_only {
             if fact%CLEANUP_LAYERS==0 && cleanup_native_temp(idx,id) { append(&seeds,fact) }
         } else if reset.allocator_cleanup {
@@ -551,7 +551,7 @@ cleanup_query :: proc(idx:^Cleanup_Index,reset:^Cleanup_Reset,only_allocation:in
             if info:=idx.interfaces[id]; info!=nil && info.caps[.Free_All]!=.Unsupported && info.caps[.Free_All]!=.No_Effect {
                 append(&seeds,fact,cleanup_fact(allocator_storage(idx,id),0))
             }
-        } else if id==reset.arena || len(cleanup_edges(idx.backward,id))==0 {
+        } else if id==reset.arena || len(cleanup_edges(idx.backward,id).arcs)==0 {
             append(&seeds,fact)
         }
     }

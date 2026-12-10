@@ -225,7 +225,7 @@ borrow_outcome :: proc(s:^Borrow_Search,root:Borrow_Link,branch:Cleanup_Predicat
             if frame==0 { break }
             call:=s.chain[frame].call
             incoming:=cleanup_edges(idx.backward,arena)
-            for arc in incoming { edge:=cleanup_expand(arc); if edge.call== -call { arena=edge.to; break } }
+            for arc in incoming.arcs { edge:=cleanup_bound(incoming,arc); if edge.call== -call { arena=edge.to; break } }
             created=idx.call_sites[call]
         }
     }

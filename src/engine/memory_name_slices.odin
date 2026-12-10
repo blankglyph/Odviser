@@ -31,11 +31,11 @@ memory_name_slices :: proc(idx:^Cleanup_Index,requests:[]Memory_Name_Request)->[
                 if work%4096==0 && cleanup_stopping(idx) { return nil }
                 top:=&stack[len(stack)-1]
                 edges:=cleanup_edges(idx.backward,top.value)
-                if top.next==len(edges) {
+                if top.next==len(edges.arcs) {
                     append(&order,top.value); pop(&stack)
                     continue
                 }
-                next:=abs(edges[top.next].endpoint); top.next+=1
+                next:=cleanup_at(edges,top.next).to; top.next+=1
                 if state[next]==.Unseen { state[next]=.Found; append(&stack,{next,0}) }
             }
         }
@@ -53,8 +53,9 @@ memory_name_slices :: proc(idx:^Cleanup_Index,requests:[]Memory_Name_Request)->[
         bits:=masks[root]
         for head:=0;head<len(component);head+=1 {
             if head%4096==0 && cleanup_stopping(idx) { return nil }
-            for arc in cleanup_edges(idx.forward,component[head]) {
-                next:=abs(arc.endpoint)
+            window:=cleanup_edges(idx.forward,component[head])
+            for arc in window.arcs {
+                next:=cleanup_bound(window,arc).to
                 if state[next]==.Unseen { continue }
                 bits|=masks[next]
                 if state[next]==.Found { state[next]=.Assigned; append(&component,next) }

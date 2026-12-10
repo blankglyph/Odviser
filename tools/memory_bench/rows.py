@@ -17,7 +17,7 @@ CASES = {"scale": 100000, "early": 100000, "connected": 2000,
          "recursive": 2000, "aliases": 2000, "ui": 0, "engine": 0}
 
 
-def build(folder, revision, check=False, groups=None, resident=True, probe=False):
+def build(folder, revision, check=False, groups=None, resident=True, probe=False, identity=False, verify_graph=False, contributions=None, graph_only=False):
     if revision and revision != "clean":
         path = folder/"previous.zip"
         subprocess.run(["git","archive","--format=zip","-o",path,revision,"src"],check=True,cwd=ROOT)
@@ -28,7 +28,7 @@ def build(folder, revision, check=False, groups=None, resident=True, probe=False
     driver = folder/"tools/rows"
     driver.mkdir(parents=True)
     code = (HERE/"rows.odin.in").read_text(encoding="utf8")
-    if not revision and resident:
+    if (not revision or identity) and resident:
         for key, replacement in {
             "IMAGES":"previous,current:^e.Memory_Row_Image",
             "INPUT":",previous_rows=previous,rows=current",
@@ -39,6 +39,22 @@ def build(folder, revision, check=False, groups=None, resident=True, probe=False
             code = code.replace(f"/* {key} */",replacement)
     else:
         code = code.replace("work:string, /* IMAGES */", "work:string")
+    if identity:
+        scan = (HERE/"row_scan.odin.in").read_text(encoding="utf8")
+        if not (folder/"src/engine/memory_identity.odin").exists():
+            scan = scan.replace("in row.arcs", "in row").replace("e.cleanup_bound(row,arc)", "e.cleanup_expand(arc)")
+        code = code.replace("false,first,ready,&arena)", "false,first,ready,&arena)\n    scan(&idx)") + "\n" + scan
+    if graph_only:
+        # Private graph probe only. No incomplete overview may enter a cache.
+        assert identity and not verify_graph and not probe and not revision
+        for line in ("    overview=e.memory_overview(&idx,&c)",
+                     "    if !e.save_memory_cache(path,key,&idx,&overview) { os.exit(5) }"):
+            if code.count(line)!=1:
+                raise ValueError("review graph probe staging")
+            code=code.replace(line,"")
+    if verify_graph:
+        code = code.replace("    scan(&idx)", "    scan(&idx)\n    verify_graph(root,&idx)")
+        code += "\n" + (HERE/"row_compare.odin.in").read_text(encoding="utf8")
     if probe:
         # This path exists only in the private benchmark tree. An incomplete
         # index is never presented as an overview or stored in an app cache.
@@ -61,6 +77,8 @@ def build(folder, revision, check=False, groups=None, resident=True, probe=False
     (driver/"main.odin").write_text(code,encoding="utf8")
     exe = folder/("rows.exe" if WINDOWS else "rows")
     cmd = ["odin","check" if check else "build","tools/rows",*FLAGS]
+    if contributions is not None:
+        cmd.append("-define:ODVISER_MEMORY_CONTRIBUTIONS="+str(contributions).lower())
     if groups:
         cmd.append(f"-define:ODVISER_{groups}_GROUPS=true")
     subprocess.run([x for x in cmd if not x.startswith('-o:')] if check else [*cmd,"-out:"+str(exe)],cwd=folder,check=True)
@@ -90,7 +108,7 @@ def populate(folder, shape):
     return target,original
 
 
-def run(exe, folder, target, original, prelink=False):
+def run(exe, folder, target, original, prelink=False, graph_only=False):
     target.write_bytes(original)
     work = folder/"work"
     work.mkdir()
@@ -105,7 +123,11 @@ def run(exe, folder, target, original, prelink=False):
     published = [int(x.split()[1]) for x in lines if x.startswith("PUBLISHED ")]
     assert len(reports)==len(published)==2
     for r in reports:
-        assert not r["errors"] and r["counts"]["memory_saves"] and not r["cache_hit"]
+        assert not r["errors"] and bool(r["counts"]["memory_saves"]) == (not graph_only) and not r["cache_hit"]
+    scans = [list(map(int,x.split()[1:])) for x in lines if x.startswith("ROW_SCAN ")]
+    if scans:
+        assert len(scans)==2
+        observation["scans"]=scans
     observation.update(initial=reports[0],edited=reports[1],published_ns=published,
                        cache_bytes=sum(p.stat().st_size for p in work.rglob("*.bin")))
     return observation

@@ -154,8 +154,9 @@ memory_group_inputs :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture,input:^Me
     for graph,direction in ([2]Cleanup_Graph{b.index.forward,b.index.backward}) {
         for node in 1..=b.index.next {
             if node%4096==0 && cleanup_stopping(b.index) { return false }
-            for arc in cleanup_edges(graph,node) {
-                append(&input.prelude[direction],Memory_Group_Link{node,cleanup_expand(arc)})
+            window:=cleanup_edges(graph,node)
+            for arc in window.arcs {
+                append(&input.prelude[direction],Memory_Group_Link{node,cleanup_bound(window,arc)})
             }
         }
     }

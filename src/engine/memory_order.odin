@@ -53,8 +53,8 @@ memory_order_receiver :: proc(q:^Evidence_Search,value,frame,object,depth:int) -
     if depth>=MEMORY_EVIDENCE_CALL_DEPTH || !evidence_charge(q) { q.limited=true; return result }
     q.ordered.receivers[key]=result
     incoming:=cleanup_edges(idx.backward,value)
-    for arc in incoming {
-        edge:=cleanup_expand(arc)
+    for arc in incoming.arcs {
+        edge:=cleanup_bound(incoming,arc)
         if edge.kind!=.Flow || idx.shared[edge.to] || q.e.modes[abs(edge.call)]!=.Call { continue }
         parent:=frame
         if edge.call<0 {
@@ -245,8 +245,8 @@ memory_order_allocator_source :: proc(q:^Evidence_Search,value,frame:int) -> [2]
         if value==idx.heap_allocator { return {value,0} }
         if idx.arena_values[value] || idx.shared[value] { return {value,frame} }
         edges:=cleanup_edges(idx.backward,value); parent:=[2]int{}
-        for arc in edges {
-            edge:=cleanup_expand(arc)
+        for arc in edges.arcs {
+            edge:=cleanup_bound(edges,arc)
             if edge.kind!=.Flow || edge.call>0 { return {} }
             outer:=frame
             if edge.call<0 {
@@ -461,8 +461,8 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
             if head%1024==0 && cleanup_stopping(idx) { return }
             if fresh[queue[head]] { continue }
             edges:=cleanup_edges(idx.backward,queue[head])
-            for arc in edges {
-                edge:=cleanup_expand(arc)
+            for arc in edges.arcs {
+                edge:=cleanup_bound(edges,arc)
                 v:=edge.to
                 if edge.kind!=.Flow || relevant[v] || allocation_roles[v] & (1<<1)==0 || idx.shared[v] || idx.fallback[v] { continue }
                 relevant[v]=true; append(&queue,v)
@@ -487,11 +487,12 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
     return_edges:map[[2]int][dynamic]Cleanup_Arc
     for value in queue {
         list:=cleanup_edges(idx.forward,value)
-        for arc in list {
-            edge:=cleanup_expand(arc)
+        for arc in list.arcs {
+            edge:=cleanup_bound(list,arc)
             if edge.kind!=.Flow || fresh[edge.to] || !relevant[edge.to] || lookup.modes[abs(edge.call)]!=.Call { continue }
             if edge.evidence!=0 && idx.evidence[edge.evidence-1].kind==.Callback { continue }
             kept:=arc
+            if list.shift!=nil { kept=cleanup_arc(edge,context.allocator) }
             if transfer,ok:=idx.order_transfers[{value,edge.to}]; ok {
                 edge.evidence=transfer
                 kept=cleanup_arc(edge,context.allocator)
@@ -513,9 +514,10 @@ memory_order_hazards :: proc(idx:^Cleanup_Index,o:^Memory_Overview,out:mem.Alloc
     if len(needed)>0 {
         for actual in 1..=idx.next {
             if actual%4096==0 && cleanup_stopping(idx) { return }
-            for arc in cleanup_edges(idx.forward,actual) {
+            window:=cleanup_edges(idx.forward,actual)
+            for arc in window.arcs {
                 if arc.endpoint>=0 { continue } // unannotated Flow
-                edge:=arc.detail
+                edge:=cleanup_bound(window,arc)
                 if edge.call<=0 || edge.evidence==0 || !needed[edge.call] || idx.evidence[edge.evidence-1].kind!=.Argument { continue }
                 _,args,_,_:=map_entry(&arguments,edge.call)
                 append(args,[2]int{actual,edge.evidence})

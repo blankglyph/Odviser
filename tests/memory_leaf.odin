@@ -11,8 +11,8 @@ import e "../src/engine"
 leaf_graph_equal :: proc(t:^testing.T,a,b:e.Cleanup_Graph,n:int) {
     for v in 0..=n {
         x,y:=e.cleanup_edges(a,v),e.cleanup_edges(b,v)
-        if !testing.expect_value(t,len(x),len(y)) { return }
-        for arc,i in x { testing.expect_value(t,e.cleanup_expand(arc),e.cleanup_expand(y[i])) }
+        if !testing.expect_value(t,len(x.arcs),len(y.arcs)) { return }
+        for arc,i in x.arcs { testing.expect_value(t,e.cleanup_bound(x,arc),e.cleanup_at(y,i)) }
     }
 }
 
@@ -61,14 +61,15 @@ leaf_relocation_case :: proc(t:^testing.T,multi:string) {
         testing.expect(t,!e.memory_prepare_increment(&inc,&c,false,path,key,&idx,&o))
         // Simulate an invalid local reference after decoding. A partial
         // replay followed by a walk would duplicate earlier contributions.
-        if i==3 {
+        damage :: proc(inc:^e.Memory_Increment) {
             for &record in inc.old_leaves {
                 if len(record.dereferences)>0 {
                     record.dereferences[0][5]=max(u16)
-                    break
+                    return
                 }
             }
         }
+        if i==3 { damage(&inc) }
         owned:e.Memory_Row_Image
         idx=e.build_cleanup_index(&c,increment=&inc,previous_rows=&previous,rows=&owned)
         // Inserting declarations shifts even unchanged dense endpoints.
@@ -83,6 +84,26 @@ leaf_relocation_case :: proc(t:^testing.T,multi:string) {
                 if i>0 { hits[i]+=1 }
             }
             expected:=hits[i]
+            when e.MEMORY_CONTRIBUTIONS && !e.VERIFY_LEAVES && !e.MEMORY_GROUPS {
+                if i==3 {
+                    // The resident recipe is independent of the corrupt
+                    // decoded copy. Keep the original rejection assertion
+                    // on a second run that has only the disk record.
+                    disk:e.Memory_Increment
+                    defer e.memory_finish_increment(&disk)
+                    fallback:e.Cleanup_Index
+                    unused:e.Memory_Overview
+                    testing.expect(t,!e.memory_prepare_increment(&disk,&c,false,path,key,&fallback,&unused))
+                    damage(&disk)
+                    fallback=e.build_cleanup_index(&c,increment=&disk)
+                    testing.expect_value(t,disk.replayed,expected)
+                    testing.expect_value(t,disk.walked+disk.replayed,len(disk.current.bodies))
+                    leaf_graph_equal(t,idx.forward,fallback.forward,idx.next)
+                    leaf_graph_equal(t,idx.backward,fallback.backward,idx.next)
+                    testing.expect(t,owned.attached>0)
+                    expected+=1
+                }
+            }
             testing.expect_value(t,inc.replayed+inc.verified,expected)
             testing.expect_value(t,inc.walked+inc.replayed,len(inc.current.bodies))
             testing.expect_value(t,len(inc.current.leaves),records[i])

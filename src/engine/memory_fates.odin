@@ -47,15 +47,15 @@ cleanup_released_results :: proc(b:^Cleanup_Builder) {
                 continue
             }
             edges:=cleanup_edges(idx.backward,node.value)
-            if len(edges)==0 { complete=false; break }
-            if len(work)+len(edges)>128 {
+            if len(edges.arcs)==0 { complete=false; break }
+            if len(work)+len(edges.arcs)>128 {
                 truncated[call]=true
                 idx.return_limited=true
                 complete=false
                 break
             }
-            for arc in edges {
-                edge:=cleanup_expand(arc)
+            for arc in edges.arcs {
+                edge:=cleanup_bound(edges,arc)
                 if edge.call!=0 || edge.kind!=.Flow { complete=false; break }
                 guard:=node.guard
                 if edge.evidence!=0 { guard=cleanup_and(&idx.conditions,guard,idx.evidence[edge.evidence-1].site.guard) }

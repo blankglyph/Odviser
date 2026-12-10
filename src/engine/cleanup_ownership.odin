@@ -183,7 +183,7 @@ ownership_write :: proc(r:^Cleanup_Reader,base:int,record,name:string,v:Cleanup_
 ownership_finish_outputs :: proc(b:^Cleanup_Builder,field_by_node:map[int]int) {
     idx:=b.index
     for item in b.ownership.pending {
-        if len(cleanup_edges(idx.backward,item.output))==0 { continue }
+        if len(cleanup_edges(idx.backward,item.output).arcs)==0 { continue }
         guard,known:=b.out_writes[item.output]
         memo:=make(map[Cleanup_Predicate]Cleanup_Predicate,b.scratch)
         guard=cleanup_substitute_guard(b,guard,item.call,&memo) if known else GUARD_UNKNOWN
@@ -405,10 +405,10 @@ ownership_walk :: proc(s:^Ownership_Search,node,frame:int,value,flag:Ownership_P
     edges:=cleanup_edges(idx.backward,node)
     bound_input:=false
     if frame!=0 && node in idx.order_field_inputs {
-        for arc in edges { edge:=cleanup_expand(arc); if edge.call== -s.frames[frame].call { bound_input=true; break } }
+        for arc in edges.arcs { edge:=cleanup_bound(edges,arc); if edge.call== -s.frames[frame].call { bound_input=true; break } }
     }
-    for arc in edges {
-        edge:=cleanup_expand(arc)
+    for arc in edges.arcs {
+        edge:=cleanup_bound(edges,arc)
         if s.work>=OWNERSHIP_WORK_LIMIT { s.limited=true; break }
         if bound_input && edge.call==0 && idx.shared[edge.to] && !idx.uncertain_receiver[edge.to] { continue }
         if choice,ok:=idx.receiver_edges[{edge.to,node}]; ok {

@@ -46,7 +46,7 @@ def rolling_capture(exe, src, work, roots):
                 raise RuntimeError(f"rolling capture exited {proc.returncode}")
 
 
-def changes(src, rng, rounds):
+def changes(src, rng, rounds, identity=False):
     base = src / "types.odin"
     owner = src / "owner.odin"
     clients = src / "clients.odin"
@@ -97,6 +97,13 @@ shared_use :: proc() { p:=copy_ref(); free(p) }
 backing :: proc() { a: [dynamic]^int; append(&a,give()); free(a[0]); delete(a) }
 """)
     late.write_bytes(b"package edits\nlast :: proc() { p:=new(int); p^=42 }\n")
+    if identity:
+        (src/"identity.odin").write_bytes(b"""package edits
+relay :: proc(v: $T) -> T { return v }
+two_calls :: proc() { p:=relay(factory()); q:=relay(factory()); free(q); free(p) }
+nested :: proc() { local :: proc() -> ^int { p:=factory(); return p }; p:=local(); free(p) }
+integer :: proc() -> int { p:=relay(int(7)); return p }
+""")
     yield "base"
     yield "unchanged"
     shared = src/"supports.odin"
@@ -167,13 +174,25 @@ backing :: proc() { a: [dynamic]^int; append(&a,give()); free(a[0]); delete(a) }
         clients.write_bytes(clients.read_bytes()+lines[2])
         renamed.unlink()
         yield "delete"
+        if identity:
+            extra = src/"a0_shift.odin"
+            extra.write_bytes(b"package edits\nshift :: proc() { p:=new(int); defer free(p); q:=factory(); free(q) }\n")
+            yield "insert_values"
+            extra = extra.rename(src/"zz_shift.odin")
+            yield "shift_values"
+            extra.unlink()
+            yield "delete_values"
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--seed", type=int, default=20261210)
     p.add_argument("--rounds", type=int, default=3)
+    p.add_argument("--identity", action="store_true")
+    p.add_argument("--contributions", action="store_true", help="Require resident attachment and check its cache round trips")
     args = p.parse_args()
+    if args.contributions:
+        args.identity = True
     if args.rounds < 1:
         p.error("need at least one round")
     out = ROOT / "build/memory-equivalence" / f"edits-{time.time_ns()}"
@@ -192,7 +211,7 @@ def main():
         roots = [(str(odin),"$ODIN"), (str(root),"$CORPUS")]
         roots += [(s.replace("\\","/"),t) for s,t in roots]
         with rolling_capture(exe, src, rolling, roots) as request:
-            for step, label in enumerate(changes(src,rng,args.rounds)):
+            for step, label in enumerate(changes(src,rng,args.rounds,args.identity)):
                 clean = root/f"clean-{step}"
                 clean.mkdir()
                 def capture(work, phase, workers):
@@ -209,6 +228,19 @@ def main():
                     raise SystemExit(f"drift after {label} at step {step}")
                 if meta["hit"] != (label in ("unchanged","trailing_comment")):
                     raise SystemExit(f"unexpected cache behavior at {step} {label}: {meta}")
+                if args.identity:
+                    if meta["row_dead"] > meta["row_live"]:
+                        raise SystemExit(f"excess obsolete storage at {step}")
+                    totals["translated"] += meta["translated"]
+                    if args.contributions:
+                        totals["attached"] += meta["attached"]
+                        totals["attached_edges"] += meta["attached_edges"]
+                    if meta["translated"] or args.contributions and meta["attached"]:
+                        cached, hit = capture(rolling, "cached", 1)
+                        check = compare_run(out, f"{step}-restored", ref, cached, hit)
+                        if not hit["hit"] or not hit["indexed"] or check["status"] == "DIFFERENT":
+                            raise SystemExit(f"restoration mismatch at {step}")
+                        totals["restored"] += 1
                 totals[row["status"]] += 1
                 for field in ("forward_rows","backward_rows","link_hits","group_hits","group_checked","walked","replayed","verified","captured","body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
                     totals[field]+=meta[field]
@@ -218,6 +250,10 @@ def main():
                         raise SystemExit(f"unaccounted procedure at {step} {label}")
                     if step and not (meta["replayed"] or meta["verified"] or meta["group_hits"]):
                         raise SystemExit(f"no procedure coverage at {step} {label}")
+    if args.contributions and not totals["attached_edges"]:
+        raise SystemExit("no certified relationships attached")
+    if args.identity and not totals["translated"]:
+        raise SystemExit("no translated rows")
     if not (totals["replayed"] or totals["verified"]):
         raise SystemExit("no independent leaf coverage")
     for flag,field in (("ODVISER_MEMORY_GROUPS","group_hits"), ("ODVISER_VERIFY_GROUPS","group_checked")):

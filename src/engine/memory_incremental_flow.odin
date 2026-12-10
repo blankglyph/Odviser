@@ -86,13 +86,13 @@ memory_walk_dependencies :: proc(idx:^Cleanup_Index,graph:Cleanup_Graph,seeds:[]
         if value<=0 || value>idx.next || state[0]<0 || cleanup_fact_value(state[0])>idx.next { return 0,false }
         edges:=cleanup_edges(graph,value)
         targets:=o.allocates[value]
-        inspected+=len(edges)+len(targets)
+        inspected+=len(edges.arcs)+len(targets)
         if inspected>MEMORY_SAVED_STATES { return 0,false }
-        row:=[4]int{value,int(idx.shared[value]),len(edges),len(targets)}
+        row:=[4]int{value,int(idx.shared[value]),len(edges.arcs),len(targets)}
         h=xxhash.XXH64(mem.ptr_to_bytes(&row),h)
         if len(targets)>0 { h=xxhash.XXH64(mem.slice_to_bytes(targets[:]),h) }
-        for arc in edges {
-            edge:=cleanup_expand(arc)
+        for arc in edges.arcs {
+            edge:=cleanup_bound(edges,arc)
             link:=[4]int{edge.to,edge.call,int(edge.kind),memory_walk_filter(o,edge.to)}
             h=xxhash.XXH64(mem.ptr_to_bytes(&link),h)
         }

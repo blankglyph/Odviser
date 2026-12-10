@@ -120,8 +120,9 @@ allocator_origin :: proc(idx:^Cleanup_Index,m:^Allocator_Context_Index,path:[]Al
             result=found; continue
         }
         advanced:=false
-        for arc in cleanup_edges(idx.backward,at.id) {
-            edge:=cleanup_expand(arc)
+        window:=cleanup_edges(idx.backward,at.id)
+        for arc in window.arcs {
+            edge:=cleanup_bound(window,arc)
             if edge.kind!=.Flow && edge.kind!=.Backing { continue }
             depth:=at.depth
             if edge.call!=0 {

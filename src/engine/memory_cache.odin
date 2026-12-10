@@ -9,7 +9,7 @@ import "core:sync"
 // A static overview and its query index form one snapshot. Their integer IDs
 // refer to each other and to catalog entries in this exact order. Bump the
 // revision for changes to analyzer semantics or the on-disk representation.
-MEMORY_CACHE_REVISION :: 27 when MEMORY_GROUPS else 25 // Relocatable procedure contributions.
+MEMORY_CACHE_REVISION :: 31 when MEMORY_GROUPS else 30 // Deterministic descriptor and result-alias order.
 MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
 
@@ -405,18 +405,30 @@ memory_wire_graph :: proc(w:^Memory_Wire,g:^Cleanup_Graph) {
                 if n>0 { w.storage.largest_value=max(w.storage.largest_value,i*len(Cleanup_Graph_Page)+j) }
                 row.count=n; row.buffer=block[:n]; block=block[n:]
             }
+            view:=Cleanup_Edges{row.buffer[:n],cleanup_shift(g.bindings,i*len(Cleanup_Graph_Page)+j)}
             for &arc in row.buffer[:n] {
-                // Use locals so saving never writes through the live graph.
-                endpoint:=memory_wire_signed(w,arc.endpoint)
+                // Flatten the view only on the wire. The cache has no
+                // dependency on any resident image or translation directory.
+                local:=arc
+                detail:Cleanup_Arc_Detail
+                if !w.reading && view.shift!=nil {
+                    e:=cleanup_bound(view,arc)
+                    if arc.endpoint>=0 { local.endpoint=e.to; local.call=e.call }
+                    else {
+                        detail={e.call,e.path,e.kind,e.evidence}
+                        local.endpoint= -e.to; local.detail=&detail
+                    }
+                }
+                endpoint:=memory_wire_signed(w,local.endpoint)
                 if w.reading {
                     if endpoint==0 || endpoint==int(min(i32)) { w.failed=true; return }
                     w.storage.largest_value=max(w.storage.largest_value,abs(endpoint))
                 }
                 if endpoint>=0 {
-                    call:=memory_wire_signed(w,arc.call)
+                    call:=memory_wire_signed(w,local.call)
                     if w.reading { arc.endpoint=endpoint; arc.call=call }
                 } else {
-                    d:=arc.detail
+                    d:=local.detail
                     if w.reading { d=new(Cleanup_Arc_Detail); arc.endpoint=endpoint; arc.detail=d }
                     call:=memory_wire_signed(w,d.call); path:=memory_wire_uint(w,d.path)
                     kind:=memory_wire_uint(w,int(d.kind)); evidence:=memory_wire_uint(w,d.evidence)

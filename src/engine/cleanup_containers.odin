@@ -543,17 +543,17 @@ container_resolve_queries :: proc(b:^Cleanup_Builder) {
                 continue
             }
             edges:=cleanup_edges(idx.backward,row.source)
-            copy_flow:=len(edges)>0 && len(queue)+len(edges)<=128 && !idx.shared[row.source] && !idx.fallback[row.source]
-            for arc in edges { edge:=cleanup_expand(arc); if edge.kind!=.Flow { copy_flow=false; break } }
+            copy_flow:=len(edges.arcs)>0 && len(queue)+len(edges.arcs)<=128 && !idx.shared[row.source] && !idx.fallback[row.source]
+            for arc in edges.arcs { edge:=cleanup_bound(edges,arc); if edge.kind!=.Flow { copy_flow=false; break } }
             if !copy_flow {
-                if len(queue)+len(edges)>128 { idx.summarized_containers[q.entry]=true }
+                if len(queue)+len(edges.arcs)>128 { idx.summarized_containers[q.entry]=true }
                 from:=cleanup_id(idx)
                 cleanup_link(idx,row.source,from,kind=kind)
                 cleanup_link(idx,container_guarded(&r,from,GUARD_UNKNOWN),row.projection)
                 continue
             }
-            for arc in edges {
-                edge:=cleanup_expand(arc)
+            for arc in edges.arcs {
+                edge:=cleanup_bound(edges,arc)
                 from,seen:=projected[edge.to]
                 if !seen { from=cleanup_id(idx); projected[edge.to]=from; append(&queue,Work{edge.to,from}) }
                 cleanup_link(idx,from,row.projection,-edge.call,edge.path,evidence=edge.evidence)

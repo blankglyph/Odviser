@@ -41,19 +41,19 @@ memory_row_supports :: proc(t:^testing.T) {
         if i>0 {
             testing.expect(t,next.shared_forward>=24 && next.shared_backward>=24 && next.shared_links>=24)
             for pair in ([2][2]e.Cleanup_Graph{{idx.forward,previous.forward},{idx.backward,previous.backward}}) {
-                testing.expect(t,raw_data(e.cleanup_edges(pair[0],12))==raw_data(e.cleanup_edges(pair[1],12)))
+                testing.expect(t,raw_data(e.cleanup_edges(pair[0],12).arcs)==raw_data(e.cleanup_edges(pair[1],12).arcs))
             }
             // The preceding generation is still readable, including the
             // deleted suffix and original evidence on the changed row.
-            testing.expect_value(t,len(e.cleanup_edges(previous.forward,30)),old.links-26)
-            if i==5 { testing.expect_value(t,e.cleanup_expand(e.cleanup_edges(previous.forward,30)[0]).evidence,1) }
+            testing.expect_value(t,len(e.cleanup_edges(previous.forward,30).arcs),old.links-26)
+            if i==5 { testing.expect_value(t,e.cleanup_at(e.cleanup_edges(previous.forward,30),0).evidence,1) }
         }
         e.memory_rows_destroy(&old)
         old=next
         previous=idx
         clean:=row_fixture(nil,nil,n,proof,false)
-        testing.expect_value(t,len(e.cleanup_edges(idx.forward,30)),n)
-        testing.expect_value(t,len(e.cleanup_edges(idx.backward,31)),n)
+        testing.expect_value(t,len(e.cleanup_edges(idx.forward,30).arcs),n)
+        testing.expect_value(t,len(e.cleanup_edges(idx.backward,31).arcs),n)
         leaf_graph_equal(t,idx.forward,clean.forward,40)
         leaf_graph_equal(t,idx.backward,clean.backward,40)
         testing.expect(t,next.obsolete_bytes<=next.live_bytes)
@@ -93,6 +93,11 @@ memory_row_aliases_and_context :: proc(t:^testing.T) {
         }
         overview=e.memory_overview(&idx,&c)
         testing.expect(t,e.save_memory_cache(path,key,&idx,&overview))
+        restored:e.Cleanup_Index
+        cached:e.Memory_Overview
+        testing.expect(t,e.load_memory_cache(path,key,&restored,&cached))
+        leaf_graph_equal(t,idx.forward,restored.forward,idx.next)
+        leaf_graph_equal(t,idx.backward,restored.backward,idx.next)
         idx.increment=nil
         e.memory_finish_increment(&inc)
         clean:=e.build_cleanup_index(&c)
@@ -131,13 +136,13 @@ memory_row_cancel_and_replace :: proc(t:^testing.T) {
         stop=true
         e.memory_rows_freeze(&idx)
         e.memory_rows_destroy(&partial)
-        testing.expect_value(t,len(e.cleanup_edges(published.forward,30)),2)
-        testing.expect_value(t,e.cleanup_expand(before[0]).evidence,1)
+        testing.expect_value(t,len(e.cleanup_edges(published.forward,30).arcs),2)
+        testing.expect_value(t,e.cleanup_at(before,0).evidence,1)
     }
     final:e.Memory_Row_Image
     defer e.memory_rows_destroy(&final)
     latest:=row_fixture(&prior,&final,2,1,false)
-    testing.expect(t,raw_data(e.cleanup_edges(latest.forward,30))==raw_data(before))
+    testing.expect(t,raw_data(e.cleanup_edges(latest.forward,30).arcs)==raw_data(before.arcs))
     testing.expect_value(t,final.obsolete_bytes,0)
 }
 

@@ -48,34 +48,35 @@ Cleanup_Thread_Context :: struct { input,output,backing,receiver,ambient:int }
 // override or worker backing on the chain that actually receives it.
 cleanup_external_temps :: proc(b:^Cleanup_Builder) {
     idx:=b.index
-    params:=make(map[int]bool,b.scratch)
     // Both passes emit graph arcs. Map iteration changes their order even
     // between two clean builds with identical inputs.
     ordered:=make([dynamic]int,0,2*len(b.procs),b.scratch)
     for _,entry in b.catalog.entries {
         if info,ok:=b.procs[entry]; ok {
-            params[info.temp]=true; params[info.thread_temp]=true
             append(&ordered,info.temp,info.thread_temp)
         }
     }
+    if memory_partition_temps(idx,ordered[:]) { return }
+    params:=make(map[int]bool,b.scratch)
+    for id in ordered { params[id]=true }
     reached:=make(map[int]bool,b.scratch)
     queue:=make([dynamic]int,b.scratch)
     for id in ordered {
         incoming:=cleanup_edges(idx.backward,id)
-        if len(incoming)==0 {
+        if len(incoming.arcs)==0 {
             cleanup_link(idx,idx.temp_allocator,id)
             append(&queue,id); reached[id]=true
         } else {
-            for arc in incoming {
-                edge:=cleanup_expand(arc)
+            for arc in incoming.arcs {
+                edge:=cleanup_bound(incoming,arc)
                 if !params[edge.to] { append(&queue,id); reached[id]=true; break }
             }
         }
     }
     for head:=0;head<len(queue);head+=1 {
         outgoing:=cleanup_edges(idx.forward,queue[head])
-        for arc in outgoing {
-            edge:=cleanup_expand(arc)
+        for arc in outgoing.arcs {
+            edge:=cleanup_bound(outgoing,arc)
             if params[edge.to] && !reached[edge.to] { reached[edge.to]=true; append(&queue,edge.to) }
         }
     }
@@ -124,7 +125,7 @@ cleanup_thread_contexts :: proc(b:^Cleanup_Builder) {
         if possible[id] { continue }
         possible[id]=true
         links:=cleanup_edges(idx.forward,id)
-        for arc in links { edge:=cleanup_expand(arc); append(&queue,edge.to) }
+        for arc in links.arcs { edge:=cleanup_bound(links,arc); append(&queue,edge.to) }
         more:=outputs[id]; append(&queue,..more[:])
     }
 
@@ -149,8 +150,8 @@ cleanup_thread_contexts :: proc(b:^Cleanup_Builder) {
                 continue
             }
             links:=cleanup_edges(idx.backward,id)
-            for arc in links {
-                edge:=cleanup_expand(arc)
+            for arc in links.arcs {
+                edge:=cleanup_bound(links,arc)
                 from:=project(b,edge.to,spawn.backing,possible,&copies,&queue)
                 cleanup_link(idx,from,into,-edge.call,edge.path,edge.kind)
             }

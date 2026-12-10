@@ -67,8 +67,9 @@ cleanup_compile_stores :: proc(idx:^Cleanup_Index,seeds:[]int,roles:[]u8,facts:m
             if a<0 || a>=int(max(i32)) { return }
             p.nodes[i].allocation=i32(a+1)
         }
-        for arc in cleanup_edges(idx.backward,value) {
-            edge:=cleanup_expand(arc)
+        window:=cleanup_edges(idx.backward,value)
+        for arc in window.arcs {
+            edge:=cleanup_bound(window,arc)
             if edge.call < -int(max(i32)) || edge.call>int(max(i32)) { return }
             layers,count:=[3]int{layer,0,0},1
             if edge.call==0 { layers,count=cleanup_layers_after(edge.kind,layer,true) }

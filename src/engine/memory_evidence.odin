@@ -339,8 +339,9 @@ evidence_expand_key :: proc(q:^Evidence_Search,at:int,backward:bool,n:Evidence_K
     idx:=q.e.index
     value,layer:=cleanup_fact_value(n.fact),n.fact%CLEANUP_LAYERS
     edges:=cleanup_edges(idx.backward,value) if backward else cleanup_edges(idx.forward,value)
-    batches:=[2][]Cleanup_Arc{edges[:],nil}
+    batches:=[2][]Cleanup_Arc{edges.arcs,nil}
     if batch:=q.ordered; batch!=nil && !q.identity_only {
+        edges.shift=nil // ordered arcs are already in this generation
         if n.frame==0 { batches[0]=batch.edges[value][:] }
         else {
             batches[0]=batch.local_edges[value][:]
@@ -348,7 +349,7 @@ evidence_expand_key :: proc(q:^Evidence_Search,at:int,backward:bool,n:Evidence_K
         }
     }
     for batch in batches { for arc in batch {
-        edge:=cleanup_expand(arc)
+        edge:=cleanup_bound(edges,arc)
         if !evidence_charge(q) { break }
         if q.identity_only && (edge.kind!=.Flow || q.e.modes[abs(edge.call)]!=.Call ||
            edge.evidence!=0 && idx.evidence[edge.evidence-1].kind==.Callback) { continue }
@@ -592,7 +593,7 @@ evidence_outcome :: proc(q:^Evidence_Search,x:Memory_Outcome,receiver_frame:int,
         }
         if x.boundary==0 && (other_branch || x.fate==.Handed_Off) && value in idx.results && n.edge.kind==.Return {
             edges:=cleanup_edges(idx.forward,value); has_receiver:=false
-            for arc in edges { edge:=cleanup_expand(arc); if !evidence_charge(q) { break }; if edge.call<0 { has_receiver=true; break } }
+            for arc in edges.arcs { edge:=cleanup_bound(edges,arc); if !evidence_charge(q) { break }; if edge.call<0 { has_receiver=true; break } }
             if !has_receiver && !q.limited { return {node=head,stop=.External_Result} }
             if other_branch && q.closed && n.frame==0 { return {node=head,stop=.Unknown_Continuation} }
         }
@@ -896,8 +897,8 @@ evidence_release_route :: proc(q:^Evidence_Search,ri,warning_frame:int,guard:Cle
             allowed:=cleanup_and(&q.conditions,active,test); if allowed==GUARD_FALSE { continue }
             step:=Memory_Evidence_Step{.Argument,site,call}
             edges:=cleanup_edges(idx.forward,release.value)
-            for arc in edges {
-                edge:=cleanup_expand(arc)
+            for arc in edges.arcs {
+                edge:=cleanup_bound(edges,arc)
                 if !evidence_charge(q) { return false }
                 if edge.call==call && edge.to==idx.releases[next].value && edge.evidence!=0 {
                     step.site.binding=idx.evidence[edge.evidence-1].site.binding; break

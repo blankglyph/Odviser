@@ -1,0 +1,22 @@
+// A separate, ordered traversal after publication. Include every reference.
+scan :: proc(idx:^e.Cleanup_Index) {
+    digest:u64
+    begin:=e.bench_now()
+    for iteration in 0..<8 {
+        for graph in ([2]e.Cleanup_Graph{idx.forward,idx.backward}) {
+            for id in 1..=idx.next {
+                row:=e.cleanup_edges(graph,id)
+                for arc in row.arcs {
+                    x:=e.cleanup_bound(row,arc)
+                    digest=digest*16777619 ~ u64(id)
+                    digest=digest*16777619 ~ u64(x.to)
+                    digest=digest*16777619 ~ u64(x.call)
+                    digest=digest*16777619 ~ u64(x.evidence)
+                    digest=digest*16777619 ~ u64(x.path)
+                    digest=digest*16777619 ~ u64(x.kind)
+                }
+            }
+        }
+    }
+    fmt.println("ROW_SCAN",e.bench_now()-begin,digest)
+}
