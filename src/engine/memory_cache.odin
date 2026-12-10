@@ -9,7 +9,7 @@ import "core:sync"
 // A static overview and its query index form one snapshot. Their integer IDs
 // refer to each other and to catalog entries in this exact order. Bump the
 // revision for changes to analyzer semantics or the on-disk representation.
-MEMORY_CACHE_REVISION :: 20 // Ordered manifest with independently verified data partitions.
+MEMORY_CACHE_REVISION :: 21 // Independent matched-flow dependencies and generation identity.
 MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
 
@@ -18,7 +18,7 @@ memory_cache_path :: proc(root:string,include_tests:bool) -> string {
     return join_path(project_cache_dir(root),name)
 }
 
-memory_cache_key :: proc(c:^Catalog,include_tests:bool) -> u64 {
+memory_cache_key :: proc(c:^Catalog,include_tests:bool,normalized:map[string][2]u64=nil) -> u64 {
     bench_begin:=bench_now(); defer bench_end(.memory_key,bench_begin)
     key:=index_order_append(c.analysis_configuration,c.root)
     key=index_order_append(key,ODIN_VERSION)
@@ -35,6 +35,7 @@ memory_cache_key :: proc(c:^Catalog,include_tests:bool) -> u64 {
     for &source in c.sources {
         key=index_order_append(key,source.path)
         identity:=[2]u64{u64(source.size),source.hash}
+        if value,ok:=normalized[source.path]; ok { identity=value }
         key=xxhash.XXH64(mem.ptr_to_bytes(&identity),key)
     }
     for &entry in c.entries {

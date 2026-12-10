@@ -44,6 +44,7 @@ Memory_Search_Inputs :: struct {
 @(private="file")
 Memory_Search_Job :: struct {
     inputs:^Memory_Search_Inputs, tasks:[]Memory_Search_Task, results:[]Memory_Search_Result,
+    attempts:[][2]Memory_Walk_Attempt,
     next:int, progress:^Memory_Progress,
 }
 @(private="file")
@@ -55,6 +56,7 @@ memory_run_searches :: proc(inputs:^Memory_Search_Inputs,tasks:[]Memory_Search_T
                             first_state:[]int,progress:^Memory_Progress) -> []Memory_Search_Result {
     job:=Memory_Search_Job{inputs=inputs,tasks=tasks,results=make([]Memory_Search_Result,len(tasks)),progress=progress}
     if len(tasks)==0 { return job.results }
+    job.attempts=memory_walk_attempts(inputs.index.increment,tasks)
     // General walks need a dense first-state vector per extra worker.
     // Compiled store walks use compact local visited sets instead.
     query:=tasks[0].query
@@ -90,6 +92,7 @@ memory_run_searches :: proc(inputs:^Memory_Search_Inputs,tasks:[]Memory_Search_T
     memory_search_worker(&workers[0])
     for t in threads { thread.join(t); thread.destroy(t) }
     bench_end(.search_batch,batch_clock)
+    if !cleanup_stopping(inputs.index) { memory_walk_commit(inputs.index.increment,job.attempts) }
     when MEMORY_BENCH { bench_add(.search_slots_ns,int(bench_now()-batch_clock)*(1+len(threads))) }
     for w in workers { if w.owns_first_state { delete(w.first_state,runtime.heap_allocator()) } }
     return job.results
@@ -116,10 +119,12 @@ memory_search_worker :: proc(w:^Memory_Search_Worker) {
         task_clock:=bench_now()
         r:=&job.results[i]
         search:=Cleanup_Search{index=idx,first_state=w.first_state}
+        if job.attempts!=nil && !compiled { search.attempt=&job.attempts[i][0] }
         switch task.query {
         case .Reach:
             r.origins=memory_origins(&search,task.seeds,inputs.allocator_facts,allocator_inputs=inputs.to_site,profile=.Origins,owner=task.owner)
             search.limited=false
+            if job.attempts!=nil { search.attempt=&job.attempts[i][1] }
             r.reached=cleanup_flow(&search,idx.forward,task.seeds,{allocates=inputs.allocates,relevant=inputs.to_site,observations=inputs.observed,
                 plan=inputs.allocator_plan,mask=ALLOCATOR_SITE},profile=.Reach,owner=task.owner)
         case .Strict:

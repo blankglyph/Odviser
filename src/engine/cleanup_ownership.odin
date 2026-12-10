@@ -111,9 +111,7 @@ ownership_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
 ownership_discover :: proc(b:^Cleanup_Builder) {
     for &entry,i in b.catalog.entries {
         if i not_in b.procs { continue }
-        d:=Ownership_Discovery{flags=make([dynamic]Ownership_Selector,b.scratch),pairs=make(map[[2]Ownership_Selector]bool,b.scratch)}
-        visitor:=ast.Visitor{visit=ownership_visit,data=&d}; ast.walk(&visitor,entry.body)
-        for pair in d.pairs {
+        for pair in memory_body_ownership(b,&entry,i) {
             field,flag:=pair[0],pair[1]
             formal_record:=""
             for p in entry.params { if p.name==field.base { formal_record=cleanup_type_key(b,&entry,p.type_name); break } }

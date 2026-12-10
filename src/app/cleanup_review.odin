@@ -110,15 +110,23 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
     if job.verify_only { verify_cleanup_sources(t); return }
     context.allocator=mem.dynamic_arena_allocator(job.arena)
     key:u64
+    inc:e.Memory_Increment
+    defer { job.index.increment=nil; e.memory_finish_increment(&inc) }
     if job.cache_path!="" {
         key=e.memory_cache_key(job.catalog,job.tests)
         e.memory_progress_begin(&job.progress,.Loading)
         job.cache_hit=e.load_memory_cache(job.cache_path,key,&job.index,&job.overview,&job.stop)
-        if !job.cache_hit { mem.dynamic_arena_free_all(job.arena) }
+        if !job.cache_hit {
+            mem.dynamic_arena_free_all(job.arena)
+            job.cache_hit=e.memory_prepare_increment(&inc,job.catalog,job.tests,job.cache_path,key,&job.index,&job.overview,&job.stop)
+            if !job.cache_hit { mem.dynamic_arena_free_all(job.arena) }
+        }
     }
     if sync.atomic_load(&job.stop) { return }
     if !job.cache_hit {
-        job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress)
+        increment:^e.Memory_Increment
+        if inc.active && (!job.read_only_cache || len(inc.prior)>0 || len(inc.bodies)>0) { increment=&inc }
+        job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress,increment=increment)
         if sync.atomic_load(&job.stop) { return }
         job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress,prepared=&job.lookup)
         job.index.stop=nil

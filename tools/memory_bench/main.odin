@@ -31,9 +31,12 @@ main :: proc() {
         path:=e.memory_cache_path(work,false)
         idx:e.Cleanup_Index
         overview:e.Memory_Overview
+        inc:e.Memory_Increment
+        defer e.memory_finish_increment(&inc)
         hit:=e.load_memory_cache(path,key,&idx,&overview)
+        if !hit { hit=e.memory_prepare_increment(&inc,&c,false,path,key,&idx,&overview) }
         if !hit {
-            idx=e.build_cleanup_index(&c)
+            idx=e.build_cleanup_index(&c,increment=&inc)
             e.bench_storage.rss_after_index=e.bench_resident()
             overview=e.memory_overview(&idx,&c)
             e.bench_storage.rss_after_overview=e.bench_resident()

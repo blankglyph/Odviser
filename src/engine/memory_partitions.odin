@@ -13,7 +13,7 @@ import "core:sync"
 // The manifest orders immutable records. No filesystem path comes from disk.
 // Field references, interned strings and shared objects retain generation
 // identity. Graph records use only signed endpoints and integer metadata.
-Memory_Section :: enum u64 { Index, Forward, Backward, Overview }
+Memory_Section :: enum u64 { Index, Forward, Backward, Overview, Dependencies }
 Memory_Part :: struct {
     section:Memory_Section,
     first_page,size,stored,digest,encoded:u64,
@@ -188,6 +188,12 @@ save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     defer { delete(w.writer.body); delete(w.window,heap); delete(w.storage.packed,heap) }
     when MEMORY_BENCH { bench_storage.rss_before_save=bench_resident() }
     bt_encode:=bench_now()
+    if idx.increment!=nil {
+        memory_section(&w,.Dependencies)
+        memory_wire_dependencies(&w,&idx.increment.current)
+        clear(&w.writer.ids)
+        memory_section(&w,.Index)
+    }
     memory_wire_snapshot(&w,idx,o)
     memory_wire_flush(&w)
     bench_end(.encode,bt_encode)
@@ -203,7 +209,7 @@ save_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     return true
 }
 
-memory_read_manifest :: proc(w:^Memory_Wire,path:string,key:u64)->bool {
+memory_read_manifest :: proc(w:^Memory_Wire,path:string,key:u64,previous:^u64=nil)->bool {
     context.allocator=w.scratch
     leaf,status:=os.lstat(path,context.temp_allocator)
     if status!=nil || leaf.type!=.Regular { return false }
@@ -212,22 +218,25 @@ memory_read_manifest :: proc(w:^Memory_Wire,path:string,key:u64)->bool {
     header:Memory_Cache_Header
     n,failure:=os.read_full(file,mem.ptr_to_bytes(&header))
     if failure!=nil || n!=size_of(header) || header.magic!=MEMORY_CACHE_MAGIC || header.revision!=MEMORY_CACHE_REVISION ||
-       header.key!=key || header.size==0 || header.size>MEMORY_MANIFEST_BYTES || header.size%size_of(Memory_Part)!=0 { return false }
+       previous==nil && header.key!=key || header.size==0 || header.size>MEMORY_MANIFEST_BYTES || header.size%size_of(Memory_Part)!=0 { return false }
     stat,stat_err:=os.fstat(file,context.temp_allocator)
     if stat_err!=nil || stat.type!=.Regular || stat.size!=i64(size_of(header))+i64(header.size) { return false }
     s:=&w.storage
     s.records=make([dynamic]Memory_Part,int(header.size)/size_of(Memory_Part))
     body:=mem.slice_to_bytes(s.records[:])
     n,failure=os.read_full(file,body)
-    if failure!=nil || n!=len(body) || xxhash.XXH64(body,key)!=header.checksum { return false }
+    if failure!=nil || n!=len(body) || xxhash.XXH64(body,header.key)!=header.checksum { return false }
+    if previous!=nil { previous^=header.key }
     largest,packed:=0,0
     for p in s.records {
         if p.size==0 || p.size>MEMORY_PART_BYTES || p.stored==0 || p.stored>p.size ||
            u64(p.section)>u64(max(Memory_Section)) || p.size==p.stored && p.digest!=p.encoded { return false }
         if int(p.size)>max(int)/16-w.unread || memory_wire_stopped(w) { return false }
         // Reject missing and short records before allocating the destination.
-        info,part_err:=os.lstat(join_path(s.dir,memory_part_name(p)),context.temp_allocator)
-        if part_err!=nil || info.type!=.Regular || info.size!=i64(p.stored) { return false }
+        if previous==nil || p.section==.Dependencies {
+            info,part_err:=os.lstat(join_path(s.dir,memory_part_name(p)),context.temp_allocator)
+            if part_err!=nil || info.type!=.Regular || info.size!=i64(p.stored) { return false }
+        }
         w.unread+=int(p.size)
         largest=max(largest,int(p.size))
         if p.size!=p.stored { packed=max(packed,int(p.stored)) }
@@ -252,6 +261,14 @@ load_memory_cache :: proc(path:string,key:u64,idx:^Cleanup_Index,o:^Memory_Overv
     if validate_plain_path(w.storage.dir)!="" || !memory_read_manifest(&w,path,key) { return false }
     loaded:Cleanup_Index; overview:Memory_Overview
     bt_decode:=bench_now()
+    // The dependency stream has no shared dictionary or object IDs.
+    // Exact hits verify its bytes without retaining the replay tables.
+    memory_section(&w,.Dependencies)
+    for w.storage.cursor<len(w.storage.records) && w.storage.records[w.storage.cursor].section==.Dependencies {
+        if !memory_wire_fill(&w) { return false }
+        w.reader.at=len(w.reader.data)
+    }
+    memory_section(&w,.Index)
     memory_wire_snapshot(&w,&loaded,&overview)
     bench_end(.decode,bt_decode)
     if memory_wire_stopped(&w) || memory_wire_remaining(&w)!=0 || w.storage.cursor!=len(w.storage.records) ||

@@ -1,0 +1,152 @@
+"""Compare every mutation in a rolling workspace with an isolated clean run."""
+import argparse
+import collections
+import json
+import os
+from pathlib import Path
+import random
+import tempfile
+import time
+
+from run_suite import ROOT, build, checked, compare_run, encode, parse, save
+
+
+def changes(src, rng, rounds):
+    base = src / "types.odin"
+    owner = src / "owner.odin"
+    clients = src / "clients.odin"
+    other = src / "extra.odin"
+    (src/"lib").mkdir()
+    (src/"lib/value.odin").write_bytes(b"package lib\nNumber :: int\n")
+    base.write_bytes(b"""package edits
+import sys "lib"
+Count :: sys.Number
+Owned :: struct { value: ^int, owns: bool }
+destroy :: proc(a: ^Owned) { if a.owns { free(a.value) } }
+Box :: struct { p: ^int }
+enabled :: true
+global: ^int
+Callback :: proc() -> ^int
+foreign import api "system:demo"
+foreign api { external :: proc(p: ^int) --- }
+""")
+    owner.write_bytes(b"""package edits
+factory :: proc() -> ^int { return new(int, context.allocator) }
+alternative :: proc() -> ^int { return new(int) }
+pass :: proc(p: ^int) -> ^int { return p }
+drop_int :: proc(p: ^int) { free(p) }
+drop_float :: proc(p: ^f32) { free(p) }
+drop :: proc{drop_int,drop_float}
+use :: proc() { b:=Box{p=factory()}; drop(pass(b.p)) }
+escape :: proc() { global=factory() }
+unknown :: proc() { external(factory()) }
+invoke :: proc(f: Callback) -> ^int { return f() }
+indirect :: proc() { p:=invoke(factory); free(p) }
+choice :: proc() { when enabled { free(factory()) } }
+loop_a :: proc(x: bool) -> ^int { if x { return loop_b() }; return factory() }
+loop_b :: proc() -> ^int { return loop_a(false) }
+""")
+    clients.write_bytes(("package edits\n"+"".join(
+        f"client_{i} :: proc() {{ p:=factory(); free(p) }}\n" for i in range(8)
+    )).encode())
+    yield "base"
+    yield "unchanged"
+    mutations = [
+        ("caller", clients, b"free(p)", b"p^ = 42"),
+        ("callback", owner, b"invoke(factory)", b"invoke(alternative)"),
+        ("group", owner, b"drop_int,drop_float", b"drop_float,drop_int"),
+        ("release", owner, b"^int) { free(p)", b"^int) { p^ = 23"),
+        ("allocator", owner, b"context.allocator", b"context.temp_allocator"),
+        ("layout", base, b"p: ^int }", b"p: ^int, second: ^int }"),
+        ("global", base, b"global: ^int", b"global: ^int = nil"),
+        ("when", base, b"enabled :: true", b"enabled :: false"),
+        ("signature", owner, b"pass :: proc(p: ^int)", b"pass :: proc(p: ^int, n:=1)"),
+        ("recursive", owner, b"loop_a(false)", b"alternative()"),
+        ("foreign", base, b"external :: proc(p: ^int)", b"external :: proc(p: ^int, n: int = 0)"),
+        ("alias", base, b"sys \"lib\"\nCount :: sys.", b"storage \"lib\"\nCount :: storage."),
+        ("ownership", base, b"if a.owns {", b"if !a.owns {"),
+        ("dependency", src/"lib/value.odin", b"Number :: int", b"Number :: uint"),
+    ]
+    for n in range(rounds):
+        rng.shuffle(mutations)
+        for label, file, a, b in mutations:
+            old = file.read_bytes()
+            before, after = (a, b) if n % 2 == 0 else (b, a)
+            assert before in old, (file, label)
+            stamp = file.stat()
+            file.write_bytes(old.replace(before, after, 1))
+            os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            yield label
+        clients.write_bytes(clients.read_bytes()+f"// tail {n}\n".encode())
+        yield "trailing_comment"
+        lines = clients.read_bytes().splitlines(keepends=True)
+        lines.insert(1, b"// shifts every client and every call\n")
+        clients.write_bytes(b"".join(lines))
+        yield "positions"
+        other.write_bytes(b"package edits\nanother :: proc() { free(factory()) }\n")
+        yield "add"
+        renamed = other.rename(src / "moved.odin")
+        yield "rename"
+        lines = clients.read_bytes().splitlines(keepends=True)
+        j = rng.choice([i for i, line in enumerate(lines) if line.startswith(b"client_")])
+        renamed.write_bytes(renamed.read_bytes()+lines.pop(j))
+        clients.write_bytes(b"".join(lines))
+        yield "move"
+        lines = renamed.read_bytes().splitlines(keepends=True)
+        renamed.write_bytes(lines[0]+lines[2]+lines[1])
+        yield "order"
+        clients.write_bytes(clients.read_bytes()+lines[2])
+        renamed.unlink()
+        yield "delete"
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--seed", type=int, default=20261210)
+    p.add_argument("--rounds", type=int, default=3)
+    args = p.parse_args()
+    if args.rounds < 1:
+        p.error("need at least one round")
+    out = ROOT / "build/memory-equivalence" / f"edits-{time.time_ns()}"
+    out.mkdir(parents=True)
+    print(out, flush=True)
+    rng = random.Random(args.seed)
+    totals = collections.Counter()
+    with tempfile.TemporaryDirectory(prefix="odviser-edits-") as tmp, (out/"results.jsonl").open("w") as log:
+        root = Path(tmp)
+        src = root/"project"
+        src.mkdir()
+        rolling = root/"rolling"
+        rolling.mkdir()
+        exe = build(ROOT, root/"candidate")
+        odin = Path(checked(["odin","root"]).decode().strip())
+        roots = [(str(odin),"$ODIN"), (str(root),"$CORPUS")]
+        roots += [(s.replace("\\","/"),t) for s,t in roots]
+        for step, label in enumerate(changes(src,rng,args.rounds)):
+            clean = root/f"clean-{step}"
+            clean.mkdir()
+            def capture(work, phase, workers):
+                return parse(checked([exe,src,work,"exclude",phase,str(workers),str(rng.randrange(1,2**30)),"scopes"],
+                                     cwd=exe.parent,timeout=90),roots)
+            ref, baseline = capture(clean, "clean", 1)
+            assert not baseline["hit"] and not baseline["indexed"] and not baseline["reused"] and not baseline["trace_hits"]
+            actual, meta = capture(rolling, "edit", rng.choice([1,2,4,8]))
+            row = compare_run(out, f"{step}-{label}", ref, actual, meta)
+            row.update(step=step, label=label, seed=args.seed)
+            print(encode(row),file=log,flush=True)
+            if row["status"]=="DIFFERENT":
+                save(out/f"{step}-clean.json.gz",ref)
+                raise SystemExit(f"drift after {label} at step {step}")
+            if meta["hit"] != (label in ("unchanged","trailing_comment")):
+                raise SystemExit(f"unexpected cache behavior at {step} {label}: {meta}")
+            totals[row["status"]] += 1
+            for field in ("body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
+                totals[field]+=meta[field]
+            print(step,label,row["status"],meta["trace_hits"],meta["reused"],flush=True)
+    if not totals["body_hits"] or not totals["trace_hits"] or not totals["reused"] or not totals["trivia"]:
+        raise SystemExit("missing reuse coverage")
+    print(json.dumps(totals))
+
+
+if __name__ == "__main__":
+    main()

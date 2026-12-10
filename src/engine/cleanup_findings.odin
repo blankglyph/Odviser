@@ -19,7 +19,7 @@ Cleanup_Observation :: struct {
 // Keep the outer two roles at deeper nesting levels. Only layer 1 can be freed.
 Cleanup_Hit :: enum { Reached, Unmatched } // Unmatched: reached outside any entered call
 Cleanup_Reached :: map[int]bit_set[Cleanup_Hit]
-Cleanup_Search :: struct { index:^Cleanup_Index, limited:bool, first_state:[]int }
+Cleanup_Search :: struct { index:^Cleanup_Index, limited:bool, first_state:[]int, attempt:^Memory_Walk_Attempt }
 Cleanup_Flow_Options :: struct {
     allocates:map[int][dynamic]int, // allocator value -> values it allocates (layer 0 -> 1)
     path:int,                       // layer-1 join edges must be compatible with this branch path
@@ -215,6 +215,13 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
     bench_begin:=bench_now(); defer bench_end(.flow_tasks,bench_begin)
     idx:=s.index
     when MEMORY_BENCH { bench_seeds(seeds,options,work_limit) }
+    // Only the independent, path-free queries in memory_run_searches opt in.
+    attempt:=s.attempt
+    if attempt!=nil {
+        assert(work_limit==CLEANUP_FLOW_LIMIT && options.path==0 && options.reset==nil && options.window==nil &&
+               !options.definite_receivers && options.retired_calls==nil && transfer==nil)
+        if restored,ok:=memory_walk_restore(attempt,idx,edges,seeds,options); ok { return restored }
+    }
     reached:Cleanup_Reached
     if options.origins==nil { reached=make(Cleanup_Reached) }
     // The result outlives this search. Work queues and call/return pairs
@@ -394,6 +401,7 @@ cleanup_walk :: proc(s:^Cleanup_Search,edges:Cleanup_Graph,seeds:[]int,options:C
         cleanup_collect_origins(&f,options.origins)
         when MEMORY_BENCH { collect_ns=bench_now()-start }
     }
+    if attempt!=nil && !s.limited { memory_walk_capture(attempt,idx,edges,seeds,options,&f) }
     return f.reached
 }
 // Intersect the allocation's lifetime with preceding resets in this invocation.

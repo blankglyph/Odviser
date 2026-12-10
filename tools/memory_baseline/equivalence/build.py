@@ -26,6 +26,14 @@ def stage(root, folder):
     for name in ("capture", "views", "schedule"):
         dest = engine if name == "schedule" else app
         shutil.copyfile(HERE/(name+".odin.in"), dest/("equivalence_"+name+".odin"))
+    if (engine/"memory_incremental.odin").exists():
+        views = app/"equivalence_views.odin"
+        patch(views, '    if hit!=(os.args[4]=="cached")', """    inc:e.Memory_Increment
+    defer e.memory_finish_increment(&inc)
+    if !hit && os.args[4]!="clean" { hit=e.memory_prepare_increment(&inc,a.catalog,a.include_tests,file,key,&v.index,&v.overview) }
+    if os.args[4]!="edit" && hit!=(os.args[4]=="cached")""")
+        patch(views, 'v.index=e.build_cleanup_index(a.catalog,a.include_tests)', 'v.index=e.build_cleanup_index(a.catalog,a.include_tests,increment=&inc)')
+        patch(views, 'emit("execution","hit",hit,', 'emit("execution","hit",hit,"bodies",len(inc.current.bodies),"body_hits",inc.body_hits,"traces",inc.traces,"trace_hits",inc.trace_hits,"reused",inc.hits,"candidates",inc.candidates,"saved_states",inc.saved,"trivia",inc.trivia,')
     adaptive = (engine/"memory_workers.odin").exists()
     for name, task in [("catalog", "index:=sync.atomic_add(&work.next,1)"),
                        ("memory_parallel_searches", "i:=sync.atomic_add(&job.next,1)"),

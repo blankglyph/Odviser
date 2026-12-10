@@ -111,7 +111,7 @@ memory_frames :: proc(graph:^Cleanup_Origins,key:int) -> []int {
 
 memory_origins :: proc(s:^Cleanup_Search,seeds:[]int,facts:map[int]int,roles:[]u8=nil,allocator_inputs:[]bool=nil,definite_receivers:=false,profile:=Bench_Allocation.Backward,owner:= -1) -> Cleanup_Origins {
     q:=Cleanup_Origin_Query{facts=facts,allocator=context.allocator}
-    search:=Cleanup_Search{index=s.index,first_state=s.first_state}
+    search:=Cleanup_Search{index=s.index,first_state=s.first_state,attempt=s.attempt}
     if allocator_inputs!=nil { _=cleanup_flow(&search,s.index.forward,seeds,{relevant=allocator_inputs,origins=&q},profile=profile,owner=owner) }
     else { _=cleanup_flow(&search,s.index.backward,seeds,{backward=true,roles=roles,origins=&q,definite_receivers=definite_receivers},profile=profile,owner=owner) }
     q.result.limited=search.limited; s.limited=s.limited || search.limited
@@ -265,6 +265,11 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
         base_edges:=bench_parent_edges
         defer bench_add(.parent_edges,bench_parent_edges-base_edges)
     }
+    query:Memory_Procedure_Query
+    if s.index!=nil && s.index.increment!=nil && retain.procedure!=nil && !require_allocator {
+        query={idx=s.index,callers=callers,graphs=graphs}
+        if result,ok:=memory_procedure_lookup(&query,entry,group,kind,individual,show_allocator_call,initial,retain,cache); ok { return result }
+    }
     inspected,comparisons:=0,0
     defer { bench_add(.trace_states,inspected); bench_add(.frame_comparisons,comparisons) }
     State :: struct { entry,call,parent,discard:int, frames:Memory_Trace_Frames, selection:Cleanup_Predicate, prior:int }
@@ -330,6 +335,7 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
         }
         if repeated { continue }
         queue[head].prior=first; seen[key]=head+1
+        if query.active { memory_procedure_read(&query,state.entry,frames) }
         incoming:=callers[state.entry]
         for call in incoming {
             selected:=state.selection
@@ -359,6 +365,7 @@ memory_trace_outcomes :: proc(s:^Cleanup_Search,callers:map[int][dynamic]int,ent
             append(&queue,State{s.index.call_sites[call].entry,call,head,discard,next,selected,0})
         }
     }
+    if query.active { memory_procedure_save(&query,result[:]) }
     return result[:]
 }
 

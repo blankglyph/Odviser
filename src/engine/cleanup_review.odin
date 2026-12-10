@@ -146,6 +146,7 @@ Cleanup_Path :: struct { parent, fork, arm:int, iteration:int, test:Cleanup_Pred
 Cleanup_Edge_Kind :: enum u8 { Flow, Contains, Extract, Record_Member, Contains_Key, Extract_Key, Backing, Contents }
 Cleanup_Edge :: struct { to, call, path:int, kind:Cleanup_Edge_Kind, evidence:int } // positive call enters a callee; negative returns from it
 Cleanup_Index :: struct {
+    increment:^Memory_Increment `memory_cache:"transient"`,
     allocator_frames:map[int]Cleanup_Context, // incoming handles by procedure
     context_events:[dynamic]Allocator_Context_Event,
     invalidation_snapshots:map[[2]int][]Invalidation_Binding,
@@ -2993,9 +2994,9 @@ cleanup_defaults :: proc(e:^Catalog_Entry) -> [dynamic]string {
 cleanup_stopping :: proc(idx:^Cleanup_Index)->bool {
     return idx.stop!=nil && sync.atomic_load(idx.stop)
 }
-build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil,progress:^Memory_Progress=nil) -> Cleanup_Index {
+build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=false,stop:^bool=nil,progress:^Memory_Progress=nil,increment:^Memory_Increment=nil) -> Cleanup_Index {
     index_clock:=bench_now(); defer bench_end(.index,index_clock)
-    idx:=cleanup_grow_index(c,include_tests,measure_selectors,stop,progress,index_clock)
+    idx:=cleanup_grow_index(c,include_tests,measure_selectors,stop,progress,index_clock,increment)
     // Only these flat tables are built on the heap. They contain value
     // records and indices, never pointers into each other's buffers. Move
     // one at a time, including on cancellation, before publishing the index.
@@ -3026,7 +3027,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
 }
 
 @(private="file")
-cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:^bool,progress:^Memory_Progress,index_clock:i64) -> Cleanup_Index {
+cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:^bool,progress:^Memory_Progress,index_clock:i64,increment:^Memory_Increment) -> Cleanup_Index {
     phase_clock:=index_clock
     memory_progress_begin(progress,.Indexing)
     idx:=Cleanup_Index{names=make(map[string]int),forward={allocator=context.allocator},backward={allocator=context.allocator},call_sites=make(map[int]Cleanup_Site)}
@@ -3041,6 +3042,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
     idx.receiver_edges=make(map[[2]int]Cleanup_Receiver_Edge,heap)
     idx.call_bindings=make(map[int]map[int]Cleanup_Saved_Binding)
     idx.stop=stop
+    if increment!=nil && increment.active { idx.increment=increment }
     idx.opaque_sites=make(map[int]Cleanup_Site)
     idx.opaque_reasons=make(map[int]string)
     idx.call_result_names=make(map[int]string)
@@ -3167,9 +3169,7 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
         info:=Cleanup_Proc{context_values={cleanup_id(&idx),cleanup_id(&idx)},thread_temp=cleanup_id(&idx),result=cleanup_id(&idx)}
         // Only keep caller environments for bodies that can contain a
         // recognized cleanup primitive. The AST walk resolves the actual call.
-        body:=source_slice(e.file,e.body)
-        info.has_cleanup=strings.contains(body,"free_all") || strings.contains(body,"arena_reset") || strings.contains(body,"_destroy") ||
-                         strings.contains(body,"temp_end") || strings.contains(body,"TEMP_GUARD") || strings.contains(body,"end_arena_temp")
+        info.has_cleanup=memory_body_cleanup(&b,&e,i)
         for _ in e.params { append(&info.params,cleanup_id(&idx)); append(&info.outs,cleanup_id(&idx)) }
         info.defaults=cleanup_defaults(&e)
         idx.ambients[info.ambient]=i; idx.results[info.result]=i

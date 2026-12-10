@@ -56,7 +56,7 @@ def build(mode):
         if hit {
             lookup=e.memory_evidence_index(&idx,&overview)
         } else {
-            idx=e.build_cleanup_index(&c)
+            idx=e.build_cleanup_index(&c,increment=&inc)
             overview=e.memory_overview(&idx,&c,prepared=&lookup)
         }
         lookup.index=&idx; lookup.overview=&overview
