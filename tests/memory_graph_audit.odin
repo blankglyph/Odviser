@@ -2,6 +2,7 @@ package acceptance
 
 import "core:mem"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import fixture "fixtures/memory_receiver_closure"
 import e "../src/engine"
@@ -127,6 +128,52 @@ memory_receiver_alternatives :: proc(t:^testing.T) {
     testing.expect_value(t,seen,2)
 }
 
+
+// The open receiver may introduce a possible origin. It cannot retire
+// the second local Cell when its only reader returns to a blank.
+@test
+memory_receiver_discard :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"receiver-discard")
+    source:=e.join_path(root,"receivers.odin")
+    original,err:=os.read_entire_file("tests/fixtures/memory_receiver_closure/receivers.odin",context.allocator)
+    if !testing.expect(t,err==nil) { return }
+    omitted,_:=strings.replace_all(string(original),"free(closed(&b))","_ = closed(&b)")
+    closed,_:=strings.replace_all(omitted,"return relay(p)","return p.value")
+    for body,step in ([]string{string(original),omitted,closed,string(original)}) {
+        if !testing.expect(t,os.write_entire_file(source,transmute([]u8)body)==nil) { return }
+        c:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT})
+        idx:=e.build_cleanup_index(&c)
+        o:=e.memory_overview(&idx,&c)
+        if !testing.expect(t,len(o.allocations)==3 && !o.limited) { return }
+        lookup:=e.memory_evidence_index(&idx,&o)
+        lost:=step==1 || step==2
+        drops:=0
+        for w,i in o.warnings {
+            if w.kind!=.Unreleased { continue }
+            drops+=1
+            testing.expect(t,w.possible && w.allocation==1 && w.site.source.line==13 && w.related.source.line==11)
+            path:=e.memory_evidence(&lookup,{.Warning,i,0})
+            if !testing.expect(t,path.possible && path.stop==.No_Release_Observed && len(path.steps)>=2) { continue }
+            last:=path.steps[len(path.steps)-1]
+            testing.expect(t,last.kind==.Drop && last.site.source==w.site.source)
+            for item in path.steps { testing.expect(t,item.site.source.line!=12 && item.kind!=.Release) }
+        }
+        testing.expect_value(t,drops,int(lost))
+        testing.expect_value(t,o.allocations[0].fate,e.Memory_Fate.Released)
+        testing.expect_value(t,o.allocations[2].fate,e.Memory_Fate.Released)
+        if !lost { testing.expect_value(t,o.allocations[1].fate,e.Memory_Fate.Released) }
+        else {
+            testing.expect_value(t,o.allocations[1].fate,e.Memory_Fate.Mixed)
+            kept:=false
+            for x in o.allocations[1].outcomes {
+                if x.fate==(.Possibly_Released if step==1 else .Handed_Off) { kept=true }
+            }
+            testing.expect(t,kept)
+        }
+    }
+}
 
 // Run the actual Odin procedures with disjoint live addresses. This
 // demonstrates the two caller bindings, not exhaustiveness of paths.

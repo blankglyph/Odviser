@@ -754,7 +754,8 @@ evidence_for_outcome :: proc(q:^Evidence_Search,ai,oi:int,other_branch:=false) {
     a:=idx.allocations[ai]; x:=o.allocations[ai].outcomes[oi]
     if other_branch && x.fate!=.Possibly_Released { return }
     r.allocation=ai; r.allocator=x.allocator; r.call=x.call; r.fate=x.fate; r.outcome_record=oi+1
-    r.possible=r.possible || x.fate==.Possibly_Released || loop_optional_site(idx,a.site) || x.replacement!=0 && o.allocations[ai].fate==.Mixed
+    r.possible=r.possible || x.fate==.Possibly_Released || memory_local_field_drop(x) ||
+               loop_optional_site(idx,a.site) || x.replacement!=0 && o.allocations[ai].fate==.Mixed
     if x.boundary>0 { r.possible=r.possible || idx.boundaries[x.boundary-1].guard!=GUARD_TRUE }
     if x.limited {
         evidence_emit(q,{.Allocation,a.site,0}); r.stop=.Search_Limit; return

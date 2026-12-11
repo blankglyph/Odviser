@@ -910,6 +910,21 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
     for answer in answers { s.limited=s.limited || answer.limited }
     stored,escapes,discarded:=answers[0].origins,answers[1].origins,answers[2].origins
+    // Only reconsider escapes that require an ambiguous receiver. A real
+    // handoff, a persistent store or a proven release takes precedence.
+    field_drops:map[int]int
+    if !s.limited && !memory_index_incomplete(idx) && len(idx.uncertain_receiver)>0 && len(discarded.frames)>0 {
+        for i in discarded.frames {
+            if len(stored.frames[i])!=0 || len(released.frames[i])!=0 ||
+               !slice.contains(escapes.frames[i][:],0) || !slice.contains(discarded.frames[i][:],0) { continue }
+            if call:=memory_discarded_field(idx,idx.allocations[i]); call!=0 { field_drops[i]=call }
+        }
+        if len(field_drops)>0 {
+            direct:=memory_origins(&s,escape_seeds[:],allocation_facts,from_allocation,definite_receivers=true)
+            if direct.limited { clear(&field_drops) }
+            else { for i in direct.frames { delete_key(&field_drops,i) } }
+        }
+    }
     o.limited=s.limited || memory_index_incomplete(idx)
     context_index:=-1
     for a,i in o.allocators { if a.kind==.Context && a.interface==nil { context_index=i } }
@@ -966,6 +981,13 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             }
         }
         boundary_split_outcomes(idx,alloc,memory,handoffs[alloc.value])
+        if call:=field_drops[i]; call!=0 && len(memory.outcomes)==1 {
+            x:=memory.outcomes[0]
+            if !x.limited && x.call==0 && x.boundary==0 && (x.fate==.Possibly_Released || x.fate==.Handed_Off) &&
+               x.allocator>=0 && o.allocators[x.allocator].kind in (bit_set[Memory_Allocator_Kind]{.Context,.External}) {
+                append(&memory.outcomes,Memory_Outcome{allocator=x.allocator,call=call,fate=.Unreleased,result="_"})
+            }
+        }
         slice.sort_by(memory.outcomes[:],proc(a,b:Memory_Outcome)->bool {
             if a.allocator!=b.allocator { return a.allocator<b.allocator }
             if a.fate!=b.fate { return a.fate<b.fate }
@@ -996,7 +1018,7 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             if memory.fate==.Mixed || outcome.result=="_" { site=memory_outcome_site(idx,i,outcome) }
             else if reported_origin { continue }
             else { reported_origin=true }
-            conditional:=false
+            conditional:=memory_local_field_drop(outcome)
             for other in memory.outcomes {
                 if other.call==outcome.call && other.fate!=outcome.fate { conditional=true; break }
             }

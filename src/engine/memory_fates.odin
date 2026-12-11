@@ -109,6 +109,43 @@ memory_frames :: proc(graph:^Cleanup_Origins,key:int) -> []int {
     return list[:]
 }
 
+// A type-wide field slot can lend a local allocation an unrelated escape
+// and even a possible free. Keep those alternatives, but also account for
+// a concrete return to a blank in the allocating procedure. Require the
+// same invocation on the field input and result, with a single known read.
+memory_discarded_field :: proc(idx:^Cleanup_Index,a:Cleanup_Allocation)->int {
+    writes:=cleanup_edges(idx.forward,a.value)
+    for arc in writes.arcs {
+        w:=cleanup_bound(writes,arc)
+        if w.kind!=.Flow || w.call!=0 || w.evidence==0 || idx.evidence[w.evidence-1].kind!=.Field_Store ||
+           idx.uncertain_receiver[w.to] || idx.shared[w.to] { continue }
+        inputs:=cleanup_edges(idx.forward,w.to)
+        for input in inputs.arcs {
+            arg:=cleanup_bound(inputs,input)
+            call:=arg.call
+            if call<=0 || arg.kind!=.Flow || idx.discarded_results[call]!=call ||
+               len(idx.call_targets[call])!=1 || idx.call_sites[call].entry!=a.site.entry ||
+               idx.uncertain_receiver[arg.to] || idx.shared[arg.to] { continue }
+            results:=cleanup_edges(idx.backward,call)
+            if len(results.arcs)!=1 { continue }
+            result:=cleanup_at(results,0)
+            if result.call!=call || result.kind!=.Flow { continue }
+            returns:=cleanup_edges(idx.backward,result.to)
+            if len(returns.arcs)!=1 { continue }
+            read:=cleanup_at(returns,0)
+            if read.kind==.Flow && read.call==0 && !idx.fallback[read.to] &&
+               idx.field_origin[read.to]==arg.to { return call }
+        }
+    }
+    return 0
+}
+
+// A locally discarded field has no outer caller path. Ordinary factory
+// discards do, unless the path was truncated by the evidence budget.
+memory_local_field_drop :: proc(x:Memory_Outcome)->bool {
+    return x.fate==.Unreleased && x.result=="_" && x.call!=0 && x.path==nil && !x.limited
+}
+
 memory_origins :: proc(s:^Cleanup_Search,seeds:[]int,facts:map[int]int,roles:[]u8=nil,allocator_inputs:[]bool=nil,definite_receivers:=false,profile:=Bench_Allocation.Backward,owner:= -1) -> Cleanup_Origins {
     q:=Cleanup_Origin_Query{facts=facts,allocator=context.allocator}
     search:=Cleanup_Search{index=s.index,first_state=s.first_state,attempt=s.attempt}
