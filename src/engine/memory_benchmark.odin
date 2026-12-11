@@ -31,7 +31,7 @@ Bench_Count :: enum {
     group_candidates, group_hits, group_verified, group_bytes, group_links, group_invalid, group_declines,
     partition_headers,graph_link_inputs,external_shared,partition_hits,partition_edges,partition_values,partition_rows,partition_created,partition_bytes,
     graph_producers,graph_skipped,graph_emitted,graph_compared,graph_synthetic,graph_values,
-    graph_forward_written,graph_reverse_written,graph_arcs_packed,graph_temp_allocations,graph_temp_bytes,
+    graph_forward_written,graph_reverse_written,graph_arcs_packed,graph_temp_allocations,graph_temp_bytes,graph_batch_details_avoided,
     rows_forward_shared, rows_backward_shared, row_bytes, row_obsolete_bytes, row_links_avoided,
     row_pins,row_previous_bytes,row_shared_slab_bytes,row_slab_count,row_pool_reserved,row_pool_used,row_pool_allocations,
     row_directory_bytes,row_owner_bytes,row_ref_bytes,row_translation_bytes,row_producer_bytes,row_producer_spare,

@@ -1,0 +1,27 @@
+main :: proc() {
+    root, work := e.absolute_path("source"), e.absolute_path("work")
+    /* ROWS */
+    epoch := 0
+    for arg, i in os.args[1:] {
+        assert(len(arg) > 1)
+        if arg[0] == '!' {
+            fmt.println("STEP", arg[1:])
+            generation(root, work /* NEXT */)
+            epoch += 1
+            continue
+        }
+        target := e.join_path(root, arg[1:])
+        assert(e.path_is_within(root, target))
+        switch arg[0] {
+        case '+':
+            patch := e.join_path("edits", fmt.tprintf("%d", i))
+            data, err := os.read_entire_file(patch, context.allocator)
+            assert(err == nil && os.write_entire_file(target, data) == nil)
+            delete(data)
+        case '-':
+            assert(os.remove(target) == nil)
+        case:
+            panic("invalid edit operation")
+        }
+    }
+}

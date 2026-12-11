@@ -14,15 +14,30 @@ RESIDENT :: #config(ODVISER_MEMORY_ROWS,false)
 Task :: struct {
     old,out:^e.Memory_Row_Image,
     catalog:^e.Catalog,
+    miss_path:string,
+    key:u64,
     arena:^mem.Dynamic_Arena,
     progress:e.Memory_Progress,
     target:e.Memory_Stage,
     stop,interrupted:bool,
 }
+// Force a real refresh with the pinned graph available. The deliberately
+// absent manifest keeps the disk hit from bypassing the lifecycle under test.
+prepare_refresh :: proc(inc:^e.Memory_Increment,c:^e.Catalog,path:string,key:u64)->^e.Memory_Increment {
+    when e.MEMORY_CONNECTED {
+        idx:e.Cleanup_Index
+        overview:e.Memory_Overview
+        assert(!e.memory_prepare_increment(inc,c,false,path,key,&idx,&overview) && inc.active)
+        return inc
+    } else { return nil }
+}
 cancel_worker :: proc(t:^thread.Thread) {
     job:=(^Task)(t.data)
     context.allocator=mem.dynamic_arena_allocator(job.arena)
-    idx:=e.build_cleanup_index(job.catalog,stop=&job.stop,progress=&job.progress,previous_rows=job.old,rows=job.out)
+    inc:e.Memory_Increment
+    defer e.memory_finish_increment(&inc)
+    increment:=prepare_refresh(&inc,job.catalog,job.miss_path,job.key)
+    idx:=e.build_cleanup_index(job.catalog,stop=&job.stop,progress=&job.progress,previous_rows=job.old,rows=job.out,increment=increment)
     if job.target!=.Procedures && job.target!=.Linking {
         overview:=e.memory_overview(&idx,job.catalog,progress=&job.progress)
         job.interrupted=overview.interrupted && overview.limited
@@ -37,6 +52,7 @@ when e.MEMORY_BENCH {
         c:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT})
         assert(len(c.entries)>0)
         path:=e.memory_cache_path(work,false)
+        miss_path:=e.join_path(work,"refresh-probe.bin")
         key:=e.memory_cache_key(&c,false)
         published:e.Memory_Row_Image
         defer e.memory_rows_destroy(&published)
@@ -50,8 +66,9 @@ when e.MEMORY_BENCH {
             arena:mem.Dynamic_Arena
             mem.dynamic_arena_init(&arena,blocks,blocks)
             start:=e.bench_resident()
+            begin:=e.bench_now()
             if phase=="cancel" || phase=="cancel_link" || phase=="cancel_search" || phase=="cancel_hazards" {
-                job:=Task{catalog=&c,arena=&arena,target=.Procedures,old=old,out=out}
+                job:=Task{catalog=&c,arena=&arena,target=.Procedures,old=old,out=out,miss_path=miss_path,key=key}
                 if phase=="cancel_link" { job.target=.Linking }
                 if phase=="cancel_search" { job.target=.Allocators }
                 if phase=="cancel_hazards" { job.target=.Hazards }
@@ -88,7 +105,13 @@ when e.MEMORY_BENCH {
                     assert(e.load_memory_cache(path,key,&idx,&overview))
                     lookup=e.memory_evidence_index(&idx,&overview)
                 } else {
-                    idx=e.build_cleanup_index(&c,previous_rows=old,rows=out)
+                    inc:e.Memory_Increment
+                    defer e.memory_finish_increment(&inc)
+                    increment:=prepare_refresh(&inc,&c,miss_path,key)
+                    idx=e.build_cleanup_index(&c,previous_rows=old,rows=out,increment=increment)
+                    when e.MEMORY_CONNECTED {
+                        if phase=="refresh" { assert(inc.group_hits>0 && candidate.connected!=nil) }
+                    }
                     when RESIDENT {
                         assert(candidate.frozen)
                         if phase=="refresh" { assert(candidate.shared_links>0) }
@@ -103,12 +126,13 @@ when e.MEMORY_BENCH {
             when RESIDENT {
                 e.memory_rows_destroy(&candidate)
                 for block in published.blocks { assert(block.refs==1) }
+                if published.connected!=nil { assert(published.connected.refs==1) }
             }
             live:=e.bench_region(&backing).live
             ready:=e.bench_resident()
             mem.dynamic_arena_destroy(&arena)
             e.bench_release(&backing)
-            fmt.println(cycle,phase,start,ready,live,e.bench_resident())
+            fmt.println(cycle,phase,start,ready,live,e.bench_resident(),e.bench_now()-begin,published.obsolete_bytes)
         }
     }
 }
@@ -118,9 +142,10 @@ main :: proc() {
         e.bench_start()
         defer { delete(e.bench_storage.worker_outputs) }
         for cycle in 0..<4 {
+            begin:=e.bench_now()
             project(os.args[1+2*(cycle%2)],os.args[2+2*(cycle%2)],cycle)
             free_all(context.temp_allocator)
-            fmt.println(cycle,"retired",0,0,0,e.bench_resident())
+            fmt.println(cycle,"retired",0,0,0,e.bench_resident(),e.bench_now()-begin,0)
         }
     } else { panic("Requires -define:ODVISER_MEMORY_BENCH=true") }
 }

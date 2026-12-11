@@ -17,7 +17,7 @@ CASES = {"scale": 100000, "early": 100000, "connected": 2000,
          "recursive": 2000, "aliases": 2000, "ui": 0, "engine": 0}
 
 
-def build(folder, revision, check=False, groups=None, resident=True, probe=False, identity=False, verify_graph=False, contributions=None, graph_only=False):
+def stage_sources(folder, revision):
     if revision and revision != "clean":
         path = folder/"previous.zip"
         subprocess.run(["git","archive","--format=zip","-o",path,revision,"src"],check=True,cwd=ROOT)
@@ -25,6 +25,13 @@ def build(folder, revision, check=False, groups=None, resident=True, probe=False
             archive.extractall(folder)
     else:
         snapshot(ROOT/"src",folder/"src")
+
+
+def build(folder, revision, check=False, groups=None, resident=True, probe=False, identity=False, verify_graph=False, contributions=None, graph_only=False, history=False, engine_source=None):
+    if engine_source is not None and revision in (None, "clean"):
+        snapshot(engine_source, folder/"src")
+    else:
+        stage_sources(folder, revision)
     driver = folder/"tools/rows"
     driver.mkdir(parents=True)
     code = (HERE/"rows.odin.in").read_text(encoding="utf8")
@@ -74,6 +81,26 @@ def build(folder, revision, check=False, groups=None, resident=True, probe=False
         start = code.index("    if e.load_memory_cache(")
         end = code.index("    overview=e.memory_overview", start)
         code = code[:start] + "    idx=e.build_cleanup_index(&c)\n" + code[end:]
+    if history:
+        # The rolling editor publishes an empty row image on a cache hit.
+        # Keep the clean control independently rebuilding every generation.
+        assert identity and not (probe or verify_graph or graph_only)
+        code = code[:code.index("main :: proc()")]
+        if revision != "clean":
+            begin = code.index("    if e.load_memory_cache(")
+            end = code.index("    if e.count_changed_sources", begin)
+            lookup = code[begin:code.index(" {\n", begin)].replace("    if ", "    hit:=", 1)
+            analysis = code[code.index("    idx=e.build_cleanup_index", begin):end]
+            code = code[:begin] + lookup + "\n    if !hit {\n" + analysis + "    }\n" + code[end:]
+        else:
+            code = code.replace("    idx=e.build_cleanup_index(&c)", "    hit:=false\n    idx=e.build_cleanup_index(&c)")
+        code = code.replace("if !e.save_memory_cache", "if !hit && !e.save_memory_cache")
+        code = code.replace("&overview,false,first,ready", "&overview,hit,first,ready")
+        main = (HERE/"readiness_history.odin.in").read_text(encoding="utf8")
+        if resident:
+            main = main.replace("/* ROWS */", "images:[2]e.Memory_Row_Image; defer { for &image in images { e.memory_rows_destroy(&image) } }")
+            main = main.replace("/* NEXT */", ", &images[(epoch+1)%2], &images[epoch%2]")
+        code += main + "\n" + scan
     (driver/"main.odin").write_text(code,encoding="utf8")
     exe = folder/("rows.exe" if WINDOWS else "rows")
     cmd = ["odin","check" if check else "build","tools/rows",*FLAGS]
@@ -115,7 +142,8 @@ def run(exe, folder, target, original, prelink=False, graph_only=False):
     cap = min(6144*MIB, int(memory()[1]*0.72))
     if cap<512*MIB or shutil.disk_usage(folder).free<2*1024*MIB:
         raise RuntimeError("insufficient headroom")
-    observation = measure([exe,target.name]+(["prelink"] if prelink else []),folder,240,cap,1700*MIB)
+    relative = target.relative_to(folder/"source")
+    observation = measure([exe,str(relative)]+(["prelink"] if prelink else []),folder,240,cap,1700*MIB)
     lines = (folder/"output.log").read_text(errors="replace").splitlines()
     if observation["status"]!="ok":
         raise RuntimeError(f"{observation}: {str(lines[-2:])[-350:]}")

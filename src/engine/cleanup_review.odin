@@ -442,8 +442,12 @@ cleanup_link :: proc(idx:^Cleanup_Index,from,to:int,call:=0,path:=0,kind:=Cleanu
         }
         rows.out.links+=1
         rows.out.producers[len(rows.out.producers)-1].links+=1
-        if rows.old!=nil && idx.batch==nil {
-            memory_rows_link(idx,from,{to,call,path,kind,evidence})
+        if rows.old!=nil {
+            edge:=Cleanup_Edge{to,call,path,kind,evidence}
+            if b:=idx.batch; b!=nil {
+                append(&b.events,{from,edge})
+                if len(b.events)==CLEANUP_EDGE_BATCH_SIZE { cleanup_flush_edges(idx) }
+            } else { memory_rows_link(idx,from,edge) }
             return
         }
     }

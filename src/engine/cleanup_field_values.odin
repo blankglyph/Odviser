@@ -502,6 +502,7 @@ cleanup_link_field_values :: proc(b:^Cleanup_Builder,storage:map[int]Cleanup_Fie
         return a.name<b.name if a.name!=b.name else a.slot<b.slot
     })
     batch:=Cleanup_Edge_Batch{links=make([dynamic]Cleanup_Buffered_Link,b.scratch),rows=make([dynamic]Cleanup_Pending_Row,b.scratch)}
+    batch.events.allocator=b.scratch
     idx.batch=&batch
     defer { idx.batch=nil }
     bench_end(.field_prepare,prepare)

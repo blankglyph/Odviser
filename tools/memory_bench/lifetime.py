@@ -15,8 +15,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--transfers", action="store_true", help="exercise experimental interprocedural transfers")
     parser.add_argument("--resident", action="store_true", help="Pin the last image through refresh and canceled replacements")
+    parser.add_argument("--connected", action="store_true", help="Require resident checkpoint replay during refresh")
     args = parser.parse_args()
     flags = [*FLAGS, "-define:ODVISER_MEMORY_TRANSFERS=true"] if args.transfers else FLAGS
+    if args.connected:
+        flags = [*flags, "-define:ODVISER_MEMORY_CONNECTED=true"]
+        args.resident = True
     if args.resident:
         flags = [*flags, "-define:ODVISER_MEMORY_ROWS=true"]
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -45,9 +49,10 @@ def run_lifetime(exe, folder, flags, resident, output):
         raise SystemExit(str(result)+"\n"+log[-1200:])
     samples = []
     for line in log.splitlines():
-        cycle, phase, start, ready, arena, retired = line.split()
+        cycle, phase, start, ready, arena, retired, elapsed, obsolete = line.split()
         samples.append(dict(cycle=int(cycle), phase=phase, start=int(start), ready=int(ready),
-                            arena=int(arena), retired=int(retired)))
+                            arena=int(arena), retired=int(retired), elapsed_ns=int(elapsed),
+                            obsolete_bytes=int(obsolete)))
     phases = ["fresh","refresh","cancel","cancel_search","cancel_hazards","cache","retired"]
     if resident:
         phases.insert(3, "cancel_link")

@@ -133,6 +133,50 @@ memory_generation_partial_freeze :: proc(t:^testing.T) {
 }
 
 @test
+memory_generation_batch_reuse :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    image:e.Memory_Row_Image
+    defer e.memory_rows_destroy(&image)
+    for epoch in 0..<2 {
+        next:e.Memory_Row_Image
+        idx:e.Cleanup_Index
+        e.memory_rows_begin(&idx,&image,&next,1,context.allocator)
+        idx.next=5
+        idx.batch=new(e.Cleanup_Edge_Batch)
+        tracker:mem.Tracking_Allocator
+        mem.tracking_allocator_init(&tracker,context.allocator,context.allocator)
+        defer mem.tracking_allocator_destroy(&tracker)
+        idx.forward.allocator=mem.tracking_allocator(&tracker)
+        // The matching batch only borrows arcs. No new detail should be
+        // encoded for a transient link that both directions already own.
+        for i in 1..=e.CLEANUP_EDGE_BATCH_SIZE {
+            e.cleanup_link(&idx,1,2,call=3,evidence=i)
+        }
+        if epoch==1 { testing.expect_value(t,tracker.total_allocation_count,0) }
+        // A partially filled tail is invisible until the flush. Replacing
+        // its destination must remove the final support of the old reverse.
+        e.cleanup_link(&idx,1,4+epoch,call=3,evidence=7)
+        testing.expect_value(t,len(e.cleanup_edges(idx.backward,4+epoch).arcs),0)
+        e.cleanup_flush_edges(&idx)
+        e.memory_rows_freeze(&idx)
+        e.memory_rows_destroy(&image)
+        image=next
+        forward:=e.memory_image_row(&image,0,1)
+        testing.expect_value(t,len(forward.arcs),e.CLEANUP_EDGE_BATCH_SIZE+1)
+        for arc,i in forward.arcs[:e.CLEANUP_EDGE_BATCH_SIZE] {
+            testing.expect_value(t,e.cleanup_expand(arc),e.Cleanup_Edge{to=2,call=3,evidence=i+1})
+        }
+        testing.expect_value(t,e.cleanup_expand(forward.arcs[e.CLEANUP_EDGE_BATCH_SIZE]),e.Cleanup_Edge{to=4+epoch,call=3,evidence=7})
+        back:=e.memory_image_row(&image,1,4+epoch)
+        testing.expect_value(t,len(back.arcs),1)
+        testing.expect_value(t,e.cleanup_expand(back.arcs[0]),e.Cleanup_Edge{to=1,call= -3,evidence=7})
+        testing.expect_value(t,len(e.memory_image_row(&image,1,5-epoch).arcs),0)
+    }
+}
+
+@test
 memory_generation_wide_rows :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)

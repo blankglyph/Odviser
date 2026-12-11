@@ -79,18 +79,30 @@ cleanup_insert_edge :: proc(g:^Cleanup_Graph,value:int,edge:Cleanup_Arc,b:^Memor
 // original append order in both directions (including parallel call edges).
 Cleanup_Buffered_Link :: struct { from:int, edge:Cleanup_Arc }
 Cleanup_Pending_Row :: struct { row:^Cleanup_Adjacency, original,endpoint:int }
-Cleanup_Edge_Batch :: struct { links:[dynamic]Cleanup_Buffered_Link, rows:[dynamic]Cleanup_Pending_Row }
+Cleanup_Edge_Batch :: struct {
+    links:[dynamic]Cleanup_Buffered_Link,
+    rows:[dynamic]Cleanup_Pending_Row,
+    events:[dynamic]struct { from:int, edge:Cleanup_Edge },
+}
 CLEANUP_EDGE_BATCH_SIZE :: 32_768
 
 cleanup_flush_edges :: proc(idx:^Cleanup_Index) {
     b:=idx.batch
-    if len(b.links)==0 { return }
-    if idx.row_build!=nil && idx.row_build.old!=nil {
-        // Preserve the batch's visibility boundary and producer order.
-        for link in b.links { memory_rows_link(idx,link.from,cleanup_expand(link.edge)) }
-        clear(&b.links)
+    if len(b.events)>0 {
+        // The resident builder encodes only the directions it has to replace.
+        // Preserve the ordinary batch's visibility boundary and order.
+        annotated:=0
+        for event in b.events {
+            memory_rows_link(idx,event.from,event.edge)
+            when MEMORY_BENCH {
+                if event.edge.kind!=.Flow || event.edge.evidence!=0 || event.edge.path!=0 { annotated+=1 }
+            }
+        }
+        bench_add(.graph_batch_details_avoided,annotated)
+        clear(&b.events)
         return
     }
+    if len(b.links)==0 { return }
     for link in b.links {
         for row,d in ([2]^Cleanup_Adjacency{cleanup_graph_row(&idx.forward,link.from),cleanup_graph_row(&idx.backward,abs(link.edge.endpoint))}) {
             // During this exclusive sizing pass, negative counts mark a
