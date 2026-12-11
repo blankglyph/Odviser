@@ -90,7 +90,7 @@ def build(root, folder):
     exe = folder / ("capture.exe" if os.name == "nt" else "capture")
     flags = []
     if (folder/"src/engine/memory_group.odin").exists():
-        for option in ("ODVISER_VERIFY_GROUPS", "ODVISER_MEMORY_GROUPS"):
+        for option in ("ODVISER_VERIFY_GROUPS", "ODVISER_MEMORY_GROUPS", "ODVISER_VERIFY_CONNECTED", "ODVISER_MEMORY_CONNECTED"):
             if os.environ.get(option) == "1":
                 flags.append(f"-define:{option}=true")
     if (folder/"src/engine/memory_leaf.odin").exists():

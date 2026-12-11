@@ -182,7 +182,7 @@ memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc,on
     }
     if only_resident { return false }
     if old!=nil && !memory_leaf_valid(old,&c,e) { old=nil }
-    if old!=nil && !VERIFY_LEAVES && !(VERIFY_GROUPS && inc.group_capture!=nil) {
+    if old!=nil && !VERIFY_LEAVES && !((VERIFY_GROUPS || VERIFY_CONNECTED) && inc.group_capture!=nil) {
         memory_leaf_replay(r,e,&c,old)
         inc.replayed+=1; inc.replayed_links+=len(old.links)
         bench_add(.body_replays,1); bench_add(.body_replay_links,len(old.links))

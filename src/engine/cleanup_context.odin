@@ -61,10 +61,17 @@ cleanup_external_temps :: proc(b:^Cleanup_Builder) {
     for id in ordered { params[id]=true }
     reached:=make(map[int]bool,b.scratch)
     queue:=make([dynamic]int,b.scratch)
+    // A seed only writes the root's outgoing row and its own previously
+    // empty incoming row. Distinct parameters can be collected in order
+    // before the closure sees them, even when other inputs have callers.
+    seeds:[dynamic]int
+    when MEMORY_CONNECTED { seeds.allocator=b.scratch }
     for id in ordered {
         incoming:=cleanup_edges(idx.backward,id)
         if len(incoming.arcs)==0 {
-            cleanup_link(idx,idx.temp_allocator,id)
+            when MEMORY_CONNECTED {
+                if idx.row_build!=nil { append(&seeds,id) } else { cleanup_link(idx,idx.temp_allocator,id) }
+            } else { cleanup_link(idx,idx.temp_allocator,id) }
             append(&queue,id); reached[id]=true
         } else {
             for arc in incoming.arcs {
@@ -72,6 +79,9 @@ cleanup_external_temps :: proc(b:^Cleanup_Builder) {
                 if !params[edge.to] { append(&queue,id); reached[id]=true; break }
             }
         }
+    }
+    when MEMORY_CONNECTED {
+        if len(seeds)>0 { memory_connected_seeds(idx,seeds[:]) }
     }
     for head:=0;head<len(queue);head+=1 {
         outgoing:=cleanup_edges(idx.forward,queue[head])

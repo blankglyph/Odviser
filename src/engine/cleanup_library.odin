@@ -48,7 +48,7 @@ cleanup_library_contract :: proc(name:string) -> (fresh:bool,alias:int) {
 // element writes through a pointer leave the identity of that pointer intact.
 // Unsupported statements/expressions supply no evidence of fresh storage.
 cleanup_library_model :: proc(b:^Cleanup_Builder,entry:int,api:string) -> Cleanup_Library {
-    when MEMORY_GROUPS { memory_group_read(b,entry) }
+    when MEMORY_CHECKPOINT { memory_group_read(b,entry) }
     if model,ok:=b.library_models[entry]; ok { return model }
     // A recursive return needs evidence outside the recursive call.
     b.library_models[entry]={position= -1}

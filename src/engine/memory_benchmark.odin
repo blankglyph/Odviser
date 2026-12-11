@@ -27,6 +27,7 @@ Bench_Time :: enum {
     flow_tasks, trace_tasks, search_tasks, search_batch, order_tasks, lifetime_tasks,
 }
 Bench_Count :: enum {
+    connected_seeds,connected_bytes,connected_rows,connected_edges,connected_shared,connected_trims,connected_plain,connected_changed,connected_reads,
     group_candidates, group_hits, group_verified, group_bytes, group_links, group_invalid, group_declines,
     partition_headers,graph_link_inputs,external_shared,partition_hits,partition_edges,partition_values,partition_rows,partition_created,partition_bytes,
     graph_producers,graph_skipped,graph_emitted,graph_compared,graph_synthetic,graph_values,

@@ -8,6 +8,9 @@ import "core:hash/xxhash"
 
 VERIFY_GROUPS :: #config(ODVISER_VERIFY_GROUPS,false)
 MEMORY_GROUPS :: VERIFY_GROUPS || #config(ODVISER_MEMORY_GROUPS,false)
+VERIFY_CONNECTED :: #config(ODVISER_VERIFY_CONNECTED,false)
+MEMORY_CONNECTED :: !MEMORY_GROUPS && (VERIFY_CONNECTED || #config(ODVISER_MEMORY_CONNECTED,false))
+MEMORY_CHECKPOINT :: MEMORY_GROUPS || MEMORY_CONNECTED
 MEMORY_GROUP_BYTES :: 64*mem.Megabyte
 
 // A checkpoint is valid in a matching declaration namespace only. The entry
@@ -48,13 +51,13 @@ Memory_Group_Output :: struct {
 }
 Memory_Group_Capture :: struct {
     out:Memory_Group_Output,
-    last,skip:int,
+    last,skip,first_owner:int,
     started:i64,
     checking:bool,
 }
 
 memory_indirect_position :: proc(b:^Cleanup_Builder,record:^Cleanup_Indirect,entry,i:int)->int {
-    when MEMORY_GROUPS {
+    when MEMORY_CHECKPOINT {
         if pos,ok:=b.replay_positions[{record.call,i}]; ok { return pos }
     }
     return cleanup_argument_position(b.catalog.entries[entry].params[:],record.signature,i,record.arg_names[i])
@@ -223,6 +226,10 @@ memory_group_apply :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture,old:^Memor
         n+=1; limit=span.limit; last=span.last
     }
     if n!=len(out.spans) || limit!=len(out.links) || last!=out.index.next || out.count<=0 || out.count>n { return false }
+    when MEMORY_CONNECTED {
+        if !memory_connected_valid(b,g,&out) { return false }
+        memory_connected_growable(&out.index)
+    }
     inc:=idx.increment
     // Keep generation-owned graph allocators, row support and cancellation.
     // Release the prelude's growable heap buffers before replacing their headers.
@@ -237,9 +244,21 @@ memory_group_apply :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture,old:^Memor
     for at,id in out.direct { b.calls[at]=id }
     for at,id in out.library { b.library_calls[at]=id }
     limit=0
-    for span in out.spans {
+    for span,jj in out.spans {
         if cleanup_stopping(idx) { return true }
         memory_rows_owner(idx,.Body,&b.catalog.entries[span.entry])
+        when MEMORY_CONNECTED {
+            rows:=idx.row_build
+            prev:=rows.old.producers[g.first_owner+jj]
+            current:=&rows.out.producers[len(rows.out.producers)-1]
+            current.base=prev.base
+            current.links=prev.links
+            rows.out.attached_values+=span.last-idx.next
+            rows.out.attached_edges+=prev.links
+            rows.out.links+=prev.links
+            rows.out.shared_links+=prev.links
+            rows.out.attached+=1
+        }
         idx.next=span.last
         for link,j in out.links[limit:span.limit] {
             if j%4096==0 && cleanup_stopping(idx) { return true }
@@ -259,6 +278,7 @@ memory_group_apply :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture,old:^Memor
             }
         }
     }
+    when MEMORY_CONNECTED { memory_connected_attach(idx) }
     inc.current.group=old^
     inc.group_hits=out.count; g.skip=g.last+1
     bench_add(.group_hits,out.count); bench_add(.body_replays,out.count)
@@ -269,6 +289,9 @@ memory_group_apply :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture,old:^Memor
 memory_group_begin :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture) {
     inc:=b.index.increment
     if inc==nil || !inc.active || b.index.measure_selectors || b.index.batch!=nil { return }
+    when MEMORY_CONNECTED {
+        if !memory_connected_begin(b,g) { return }
+    }
     clock:=bench_now()
     input:Memory_Group_Inputs
     if !memory_group_inputs(b,g,&input) { bench_add(.group_declines,1); return }
@@ -280,11 +303,11 @@ memory_group_begin :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture) {
         for id,text in old.reads {
             if id<0 || id>=len(b.catalog.entries) { valid=false; break }
             e:=&b.catalog.entries[id]
-            if text!=source_slice(e.file,e.body) { valid=false; break }
+            if text!=source_slice(e.file,e.body) { bench_add(.connected_reads,1); valid=false; break }
         }
     }
     bench_lap(.group_validate,&clock)
-    if valid && !VERIFY_GROUPS {
+    if valid && !VERIFY_GROUPS && !VERIFY_CONNECTED {
         applied:=memory_group_apply(b,g,old)
         bench_lap(.group_replay,&clock)
         if applied { return }
@@ -337,8 +360,10 @@ memory_group_step :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture,i:int)->boo
         inc.group_checked=o.count; bench_add(.group_verified,o.count)
         bench_lap(.group_check,&g.started)
     }
+    when MEMORY_CONNECTED { if g.checking { memory_connected_compare(b.index) } }
     if !memory_group_codec(b,o,&group.output,false,false) { return false }
     group.checksum=xxhash.XXH64(group.output,xxhash.XXH64(group.inputs,0))
+    when MEMORY_CONNECTED { memory_connected_save(b,g,group) }
     bench_add(.group_bytes,len(group.inputs)+len(group.output)); bench_add(.group_links,len(o.links))
     bench_lap(.group_capture,&g.started)
     ok=true

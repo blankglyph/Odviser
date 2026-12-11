@@ -7,7 +7,7 @@ import "core:strings"
 import "core:testing"
 import e "../src/engine"
 
-when e.MEMORY_GROUPS {
+when e.MEMORY_GROUPS || e.MEMORY_CONNECTED {
     @test
     memory_group_replay :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena
@@ -50,6 +50,7 @@ tail :: proc() -> int { return 42 }
             inc:e.Memory_Increment
             testing.expect(t,!e.memory_prepare_increment(&inc,&c,false,path,key,&idx,&o))
             if i==8 { testing.expect_value(t,len(inc.prior_group.inputs),0) }
+            if i==2 && e.MEMORY_CONNECTED { previous.connected.record.output[0]~=1 }
             if i==2 && len(inc.prior_group.output)>0 { inc.prior_group.output[0]~=1 }
             owned:e.Memory_Row_Image
             idx=e.build_cleanup_index(&c,increment=&inc,previous_rows=&previous,rows=&owned)
@@ -58,7 +59,7 @@ tail :: proc() -> int { return 42 }
             testing.expect(t,len(inc.current.group.output)>0)
             expected:=3 if i==1 || i==7 || i==9 else 0
             testing.expect_value(t,inc.group_checked+inc.group_hits,expected)
-            when e.VERIFY_GROUPS { testing.expect_value(t,inc.group_hits,0) }
+            when e.VERIFY_GROUPS || e.VERIFY_CONNECTED { testing.expect_value(t,inc.group_hits,0) }
             testing.expect_value(t,inc.walked+inc.replayed+inc.group_hits,6)
             o=e.memory_overview(&idx,&c)
             testing.expect(t,e.save_memory_cache(path,key,&idx,&o))

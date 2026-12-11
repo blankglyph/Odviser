@@ -16,8 +16,8 @@ from run_suite import ROOT, build, checked, compare_run, encode, parse, save
 
 
 @contextmanager
-def rolling_capture(exe, src, work, roots):
-    cmd = [exe,src,work,"exclude","edit","0","0","scopes"]
+def rolling_capture(exe, src, work, roots, view="scopes"):
+    cmd = [exe,src,work,"exclude","edit","0","0",view]
     with subprocess.Popen(cmd, cwd=exe.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         def request(workers, seed):
             timer = threading.Timer(90, proc.kill)

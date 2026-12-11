@@ -7,6 +7,7 @@ import re
 import tempfile
 import time
 
+from edits import rolling_capture
 from build import ROOT, build
 from run_suite import NESTED, checked, compare_run, corpus, encode, observe, save
 
@@ -14,6 +15,7 @@ from run_suite import NESTED, checked, compare_run, corpus, encode, observe, sav
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="Walk independently and check intermediate records")
+    parser.add_argument("--connected", action="store_true", help="Retain only the row image between fixture edits")
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     mode = "VERIFY" if args.verify else "MEMORY"
@@ -24,10 +26,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="odviser-group-") as folder, (out/"results.jsonl").open("x") as log:
         tmp = Path(folder)
         fixtures = corpus(tmp)
-        for flag in ("ODVISER_VERIFY_GROUPS", "ODVISER_MEMORY_GROUPS"):
+        for flag in ("ODVISER_VERIFY_GROUPS", "ODVISER_MEMORY_GROUPS", "ODVISER_VERIFY_CONNECTED", "ODVISER_MEMORY_CONNECTED"):
             os.environ.pop(flag, None)
         ordinary = build(ROOT, tmp/"clean")
-        os.environ[f"ODVISER_{mode}_GROUPS"] = "1"
+        feature = "CONNECTED" if args.connected else "GROUPS"
+        os.environ[f"ODVISER_{mode}_{feature}"] = "1"
         candidate = build(ROOT, tmp/"candidate")
         odin = Path(checked(["odin", "root"]).decode().strip())
         roots = [(str(odin), "$ODIN"), (str(tmp), "$CORPUS")]
@@ -55,10 +58,18 @@ def main():
             work = tmp/(name+"-rolling")
             view = {"memory_scope":"scopes", "memory_evidence":"budget"}.get(name, "normal")
             try:
-                observe(candidate,src,work,"fresh",2,13,view,False,roots,90)
-                tail.write_bytes(prefix+b"odviser_mutation :: proc() -> int { return 42 }\n")
+                changed = prefix+b"odviser_mutation :: proc() -> int { return 42 }\n"
+                if args.connected:
+                    work.mkdir()
+                    with rolling_capture(candidate,src,work,roots,view) as request:
+                        request(2,13)
+                        tail.write_bytes(changed)
+                        actual,meta = request(4,31)
+                else:
+                    observe(candidate,src,work,"fresh",2,13,view,False,roots,90)
+                    tail.write_bytes(changed)
+                    actual,meta = observe(candidate,src,work,"incremental",4,31,view,False,roots,90)
                 ref,_ = observe(ordinary,src,tmp/(name+"-ref"),"clean",1,0,view,False,roots,90)
-                actual,meta = observe(candidate,src,work,"incremental",4,31,view,False,roots,90)
                 row = compare_run(out,name,ref,actual,meta)
                 hits = meta["group_checked" if args.verify else "group_hits"]
                 counts["procedures"] += hits

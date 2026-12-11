@@ -3330,15 +3330,15 @@ cleanup_grow_index :: proc(c:^Catalog,include_tests,measure_selectors:bool,stop:
     }
     bench_lap(.declarations,&phase_clock)
     group:Memory_Group_Capture
-    when MEMORY_GROUPS { memory_group_begin(&b,&group) }
-    defer { when MEMORY_GROUPS { if idx.increment!=nil { idx.increment.group_capture=nil } } }
+    when MEMORY_CHECKPOINT { memory_group_begin(&b,&group) }
+    defer { when MEMORY_CHECKPOINT { if idx.increment!=nil { idx.increment.group_capture=nil } } }
     memory_progress_begin(progress,.Procedures,len(b.procs))
     bench_add(.procedures,len(b.procs))
     for &e,i in c.entries {
         info,ok:=b.procs[i]; if !ok { continue }
         if cleanup_stopping(&idx) { return idx }
         defer memory_progress_advance(progress)
-        when MEMORY_GROUPS { if memory_group_step(&b,&group,i) { continue } }
+        when MEMORY_CHECKPOINT { if memory_group_step(&b,&group,i) { continue } }
         memory_rows_owner(&idx,.Body,&e)
         if e.nested_literal && b.proc_values[i]==0 { continue }
         if e.nested_literal { cleanup_default_callables(&b,&e,i,info.params[:]) }

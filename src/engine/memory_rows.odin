@@ -10,6 +10,7 @@ import "core:sync"
 // has joined. Published descriptors and arc payloads are never edited.
 Memory_Row_Image :: struct {
     configuration:u64,
+    connected:^Memory_Connected,
     arena:^mem.Dynamic_Arena,
     backing:^Bench_Backing,
     end:Memory_Local_Bases,
@@ -18,7 +19,8 @@ Memory_Row_Image :: struct {
     identity_bytes,translated,translated_arcs,ambiguous,rejected:int,
     producers:[dynamic]Memory_Row_Producer,
     attached,attached_edges,attached_values,attached_rows,comparisons,emitted,synthetic:int,
-    external_count,external_shared:int,
+    external_count,external_shared,plain:int,
+    seed_count:int,
     pages:[2][]^Memory_Row_Page,
     blocks:[dynamic]^Memory_Row_Block,
     pending:[2]Memory_Row_Pool,
@@ -106,6 +108,7 @@ memory_prior :: #force_inline proc(b:^Memory_Row_Build,id:int)->int {
 memory_rows_destroy :: proc(image:^Memory_Row_Image) {
     heap:=runtime.heap_allocator()
     memory_rows_discard_pending(image)
+    when MEMORY_CONNECTED { memory_connected_drop(image.connected) }
     for b in image.blocks {
         if sync.atomic_sub(&b.refs,1)==1 {
             delete(b.arcs,heap); delete(b.details,heap); free(b,heap)
@@ -211,6 +214,18 @@ memory_rows_extend :: proc(b:^Memory_Row_Build,g:^Cleanup_Graph,direction,id:int
     // to be supported by the fresh stream in its original order.
     old:=Cleanup_Edges{prior.arcs,cleanup_shift(b.old.bindings[direction],memory_prior(b,id))}
     when MEMORY_BENCH { b.out.comparisons+=1 }
+    when MEMORY_CONNECTED {
+        // The current producer just supplied the complete occurrence. For
+        // plain, unshifted flow the two machine words are its entire payload.
+        arc:=prior.arcs[n]
+        if arc.endpoint==edge.to && arc.call==0 && edge.call==0 && edge.kind==.Flow &&
+           edge.path==0 && edge.evidence==0 && old.shift==nil && cleanup_shift(g.bindings,id)==nil &&
+           edge.to<b.bound && memory_prior(b,edge.to)==edge.to {
+            row^={prior.arcs[:n+1],n+1}
+            when MEMORY_BENCH { b.out.plain+=1 }
+            return true
+        }
+    }
     before:=cleanup_at(old,n)
     if edge.to>=b.bound || memory_prior(b,edge.to)!=before.to { return false }
     if edge.call!=0 {
@@ -266,6 +281,26 @@ memory_row_slot :: proc(page:^Memory_Row_Page,j:int,owner:u16,details:int) {
     page.slots[j]={owner,u16(details)}
 }
 
+// A removed suffix leaves a supported prefix. Keep the visible length
+// exact and charge only live details to the slab admission decision.
+memory_row_prefix :: proc(b:^Memory_Row_Build,d,id:int,buffer:[]Cleanup_Arc,count:int)->Memory_Row {
+    old:=memory_previous_row(b,d,id)
+    when MEMORY_CONNECTED {
+        if count<len(old.arcs) && raw_data(old.arcs)==raw_data(buffer) {
+            removed:=len(old.arcs)-count
+            if removed<count {
+                old.bytes-=removed*size_of(Cleanup_Arc)
+                for arc in old.arcs[count:] { if arc.endpoint<0 { old.bytes-=size_of(Cleanup_Arc_Detail) } }
+            } else {
+                old.bytes=count*size_of(Cleanup_Arc)
+                for arc in old.arcs[:count] { if arc.endpoint<0 { old.bytes+=size_of(Cleanup_Arc_Detail) } }
+            }
+            old.arcs=old.arcs[:count]
+        }
+    }
+    return old
+}
+
 // Pack only replacement rows. Every slab owns its details, so one shared
 // row cannot retain a chain of old arenas. Compact sparsely live slabs.
 memory_rows_freeze :: proc(idx:^Cleanup_Index) {
@@ -292,7 +327,7 @@ memory_rows_freeze :: proc(idx:^Cleanup_Index) {
                 if cleanup_stopping(idx) { return }
                 for &row,j in page {
                     if row.count==0 { continue }
-                    old:=memory_previous_row(b,d,i*len(Cleanup_Graph_Page)+j)
+                    old:=memory_row_prefix(b,d,i*len(Cleanup_Graph_Page)+j,row.buffer,row.count)
                     if row.count==len(old.arcs) && raw_data(row.buffer)==raw_data(old.arcs) {
                         if u:=&usage[old.block]; u!=nil { u.live+=old.bytes }
                         else { usage[old.block]={live=old.bytes} }
@@ -329,8 +364,11 @@ memory_rows_freeze :: proc(idx:^Cleanup_Index) {
             for &row,j in page {
                 if row.count==0 { continue }
                 id:=i*len(Cleanup_Graph_Page)+j
-                old:=memory_previous_row(b,d,id)
+                old:=memory_row_prefix(b,d,id,row.buffer,row.count)
                 if row.count==len(old.arcs) && raw_data(row.buffer)==raw_data(old.arcs) && usage[old.block].live>0 {
+                    when MEMORY_BENCH && MEMORY_CONNECTED {
+                        if row.count<len(memory_previous_row(b,d,id).arcs) { bench_add(.connected_trims,1) }
+                    }
                     u:=&usage[old.block]
                     if u.page!=dest {
                         append(&dest.owners,old.block)
@@ -439,6 +477,7 @@ memory_rows_freeze :: proc(idx:^Cleanup_Index) {
     out.frozen=true
     idx.row_build=nil
     out.identity_bytes+=cap(out.producers)*size_of(Memory_Row_Producer)
+    bench_add(.connected_plain,out.plain)
     bench_add(.external_shared,out.external_shared)
     bench_add(.partition_hits,out.attached)
     bench_add(.partition_edges,out.attached_edges)
