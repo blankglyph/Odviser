@@ -138,7 +138,7 @@ open_metadata_stage :: proc(path:string,allocator:mem.Allocator,owner:Project_Ro
         }
     }
     if file==nil {
-        if err:=os.make_directory_all(dir); err!=nil && err!=.Exist { return nil,"",fmt.aprintf("Cannot create %s: %v",dir,err) }
+        if err:=ensure_metadata_directory(dir); err!=nil { return nil,"",fmt.aprintf("Cannot create %s: %v",dir,err) }
         err:os.Error
         file,err=os.create_temp_file(dir,".odviser-*.tmp"); if err!=nil { return nil,"",fmt.aprintf("Cannot create a temporary file in %s: %v",dir,err) }
         tmp=strings.clone(os.name(file),allocator)

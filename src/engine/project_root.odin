@@ -51,6 +51,19 @@ metadata_parent :: proc(owner:Project_Root,path:string,create:bool) -> (Director
     return {},""
 }
 
+// Another writer can create any parent while we descend. Accept an existing
+// directory at each level so both writers reach the requested directory.
+ensure_metadata_directory :: proc(path:string) -> os.Error {
+    if os.is_directory(path) { return nil }
+    parent:=filepath.dir(path)
+    if parent!=path {
+        if err:=ensure_metadata_directory(parent); err!=nil { return err }
+    }
+    err:=os.make_directory(path)
+    if err==.Exist && os.is_directory(path) { return nil }
+    return err
+}
+
 open_metadata_lock :: proc(path:string,owner:Project_Root) -> (^os.File,string) {
     if err:=validate_plain_path(path); err!="" { return nil,err }
     dir,err:=metadata_parent(owner,path,true)
@@ -59,7 +72,7 @@ open_metadata_lock :: proc(path:string,owner:Project_Root) -> (^os.File,string) 
     when ODIN_OS!=.Windows {
         if dir!={} { return open_metadata_at(dir,filepath.base(path),false) }
     }
-    if failure:=os.make_directory_all(filepath.dir(path)); failure!=nil && failure!=.Exist {
+    if failure:=ensure_metadata_directory(filepath.dir(path)); failure!=nil {
         return nil,fmt.aprintf("Cannot create the directory for %s: %v",path,failure)
     }
     file,failure:=os.open(path,{.Read,.Write,.Create})
