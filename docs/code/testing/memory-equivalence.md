@@ -10,7 +10,7 @@ From the repository root, with Git history, Python 3.10+ and the normal Odin and
 python tools/memory_baseline/equivalence/run_suite.py
 ```
 
-The default reference is the commit in [reference.txt](../tools/memory_baseline/equivalence/reference.txt). Fetch that commit if a shallow checkout lacks it. The candidate defaults to the working tree, including local changes. Both builds use the **same** capture code, input files, compiler, target and test inclusion mode. No UI window or user project is needed. Only run trusted checkouts.
+The default reference is the commit in [reference.txt](../../../tools/memory_baseline/equivalence/reference.txt). Fetch that commit if a shallow checkout lacks it. The candidate defaults to the working tree, including local changes. Both builds use the **same** capture code, input files, compiler, target and test inclusion mode. No UI window or user project is needed. Only run trusted checkouts.
 
 | Exit | Meaning |
 | --- | --- |

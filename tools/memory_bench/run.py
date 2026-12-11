@@ -1,4 +1,4 @@
-"""Run serial, isolated release samples. See docs/memory-benchmarks.md."""
+"""Run serial, isolated release samples. See docs/code/testing/memory-benchmarks.md."""
 import argparse
 import hashlib
 import json

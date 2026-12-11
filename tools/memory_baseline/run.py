@@ -1,4 +1,4 @@
-"""Run Odviser's read-only memory baseline. See docs/memory-baseline.md."""
+"""Run Odviser's read-only memory baseline. See docs/code/testing/memory-baseline.md."""
 
 import argparse
 from collections import Counter

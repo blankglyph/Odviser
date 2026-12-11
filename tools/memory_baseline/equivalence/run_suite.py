@@ -1,4 +1,4 @@
-"""Headless, exact Memory differential gate. See docs/memory-equivalence.md."""
+"""Headless, exact Memory differential gate. See docs/code/testing/memory-equivalence.md."""
 import argparse
 from collections import Counter
 import gzip

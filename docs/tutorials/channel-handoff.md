@@ -21,4 +21,4 @@ If a channel rejects a parcel, who releases the string inside it? Use Odviser’
 2. Return to the **Memory overview** tab. Under **Supporting statement**, choose **Open source**. The helper `retire` calls `delete(box.content)` and then clears the parcel with `box^ = {}`. The first link shows when cleanup runs. The second shows what it releases.
 3. Compare another path. Return to **Handoffs**, select **Shutdown**, and find `retire(&remainder)` in `stop`. On this path, a parcel made it into the queue. The shutdown loop drains it and releases its contents before destroying the channel.
 
-These routes come from the indexed source. Each card counts source transitions, so the count stays the same regardless of how many parcels a running program sends. [More about the Memory overview](../procedure-graphs.md#see-where-a-projects-memory-lives)
+These routes come from the indexed source. Each card counts source transitions, so the count stays the same regardless of how many parcels a running program sends. [More about the Memory overview](../guides/procedure-graphs.md#see-where-a-projects-memory-lives)

@@ -1,8 +1,8 @@
 # Project files, source edits, and compiler jobs
 
-Odviser stores the project's access preference in `.odviser/access.json`. A missing or invalid setting defaults to read-only. A project can carry `{"writable":true}`, but authoring is currently suspended for every project. Hover over **File → Project mode** to see why. [Access setting](../src/app/project_access.odin)
+Odviser stores the project's access preference in `.odviser/access.json`. A missing or invalid setting defaults to read-only. A project can carry `{"writable":true}`, but authoring is currently suspended for every project. Hover over **File → Project mode** to see why. [Access setting](../../src/app/project_access.odin)
 
-Projects use their own `.odviser` folder for browsing state and analysis data, including read-only projects and bundled demos. [Project opening](../src/app/exploration_workspace.odin)
+Projects use their own `.odviser` folder for browsing state and analysis data, including read-only projects and bundled demos. [Project opening](../../src/app/exploration_workspace.odin)
 
 ## What lives where
 
@@ -19,7 +19,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Project save lock | `.odviser/project.lock` | Coordinates project document, workspace and tracking snapshot writers. Leave it in place while Odviser is running. The operating system releases the lock on close. |
 | Explored project | `.odviser/catalog.json` | **Save** exports a [source catalog for inspection](#catalog-export). |
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
-| Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../src/engine/index_cache.odin) · [Incremental saves](../src/engine/index_changes.odin) |
+| Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../../src/engine/index_cache.odin) · [Incremental saves](../../src/engine/index_changes.odin) |
 | Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
 | Project | `.odviser/cache/memory.bin` or `memory-tests.bin` | Rebuildable Memory Overview snapshots. |
 | Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-snapshot.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
@@ -140,7 +140,7 @@ Moving or copying a project leaves the previous report unchanged until the next 
 
 Readers should check `format_version`, ignore unknown optional fields within a supported version, and report unsupported versions. Adding optional fields can retain the version. Removing or renaming a field, adding a required field, or changing a field's type, meaning or path convention requires a new integer version and corresponding tests and documentation. Project documents, workspace state, Memory reports and binary caches have independent formats.
 
-Odviser has written two version 1 variants. The earlier one included `workspace_root` for the export destination and the later one omitted it. Readers supporting either variant should use `source_root` for source ownership and treat `workspace_root` as optional historical information. Version 2 omits `workspace_root`. Use the report's actual file location if you need its destination. [Exporter](../src/app/catalog_export.odin) · [Schema and relocation tests](../src/app/catalog_export_test.odin)
+Odviser has written two version 1 variants. The earlier one included `workspace_root` for the export destination and the later one omitted it. Readers supporting either variant should use `source_root` for source ownership and treat `workspace_root` as optional historical information. Version 2 omits `workspace_root`. Use the report's actual file location if you need its destination. [Exporter](../../src/app/catalog_export.odin) · [Schema and relocation tests](../../src/app/catalog_export_test.odin)
 
 ## App-wide settings
 
@@ -148,7 +148,7 @@ The user settings folder is `%LOCALAPPDATA%\Odviser` on Windows, `$XDG_CONFIG_HO
 
 ## Project format
 
-The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Bundled demo walkthrough](README.md#follow-a-program-through-the-code) · [Format and history](../src/engine/model.odin) · [Load-time normalization](../src/engine/store_nodes.odin)
+The project format is currently version 2. Loading checks the version and normalizes `next_id` so a later edit cannot reuse an existing object's ID. **Undo** restores serialized project snapshots. The editor keeps the latest generated-file hashes across undo so the next Generate can still recognize what it last wrote. Undo history ends when you switch projects. [Bundled demo walkthrough](../code/README.md#follow-a-program-through-the-code) · [Format and history](../../src/engine/model.odin) · [Load-time normalization](../../src/engine/store_nodes.odin)
 
 ## Which action writes which file?
 
@@ -156,15 +156,15 @@ In the current build, **Save** records notes, layouts, and browsing state. The a
 
 On close or switch, Odviser saves dirty project state and the current workspace, skipping an empty tab set or a workspace still being restored. If notes or layouts cannot be saved, choose **Stay** to retry or **Discard changes** to leave. A pending [catalog export](#catalog-export) finishes before the outgoing index is retired. Metadata files are written to temporary files beside their destinations and replaced individually, so a later failure can leave earlier files saved.
 
-- **Save** records the current project, including incomplete graph edits. This lets you close a project with an invalid draft and come back to fix it. **Generate** validates the authored graphs, writes source and line maps, and saves the updated project. [Editor commands](../src/app/main.odin) · [Generated output](../src/engine/generate.odin)
-- **Create procedure** on an Explorer file creates a graph, associates it with that file, and gives it an initial Return. For a procedure with results, the editor also creates declarations to supply zero values. The creation dialog generates that destination immediately. Later Generate actions replace its managed section while preserving its handwritten prefix and suffix. [Explorer procedure creation](../src/app/explorer_authoring.odin) · [Marked sections and source preservation tests](../tests/source_authoring.odin)
-- **Apply** on a writable type or import card edits the corresponding Odin declaration. For an import alias change, the editor identifies references in that file that use the old alias. A local that happens to have the same name keeps its meaning. The editor parses the candidate text and checks that the file on disk still matches the original before replacing it and rebuilding the view. [Import alias handling](../src/engine/import_definitions.odin) · [Source replacement](../src/engine/type_source_editing.odin) · [Type editor](../src/app/type_view.odin)
+- **Save** records the current project, including incomplete graph edits. This lets you close a project with an invalid draft and come back to fix it. **Generate** validates the authored graphs, writes source and line maps, and saves the updated project. [Editor commands](../../src/app/main.odin) · [Generated output](../../src/engine/generate.odin)
+- **Create procedure** on an Explorer file creates a graph, associates it with that file, and gives it an initial Return. For a procedure with results, the editor also creates declarations to supply zero values. The creation dialog generates that destination immediately. Later Generate actions replace its managed section while preserving its handwritten prefix and suffix. [Explorer procedure creation](../../src/app/explorer_authoring.odin) · [Marked sections and source preservation tests](../../tests/source_authoring.odin)
+- **Apply** on a writable type or import card edits the corresponding Odin declaration. For an import alias change, the editor identifies references in that file that use the old alias. A local that happens to have the same name keeps its meaning. The editor parses the candidate text and checks that the file on disk still matches the original before replacing it and rebuilding the view. [Import alias handling](../../src/engine/import_definitions.odin) · [Source replacement](../../src/engine/type_source_editing.odin) · [Type editor](../../src/app/type_view.odin)
 
-**If Generate reports a file conflict**, inspect the named file and its diff. The stored hash covers the entire file, including handwritten text around a managed section. Preserve any edits you need before reconciling the file with the last generated version. The writer checks every target before it starts replacing files. Each Odin file is replaced separately, so an I/O failure during a multi-file write can leave earlier files updated. [Write sequence](../src/engine/storage.odin)
+**If Generate reports a file conflict**, inspect the named file and its diff. The stored hash covers the entire file, including handwritten text around a managed section. Preserve any edits you need before reconciling the file with the last generated version. The writer checks every target before it starts replacing files. Each Odin file is replaced separately, so an I/O failure during a multi-file write can leave earlier files updated. [Write sequence](../../src/engine/storage.odin)
 
 ## From Check or Run to a diagnostic
 
-**Check**, **Build**, and **Run** all generate first. The compiler worker resolves the entry package and working directory from the project config. It passes configured collections, defines, and target to the compiler. **Check** asks Odin to check the package. **Build** requests an executable. **Run** builds and then launches it with the configured run arguments if the build succeeds. The worker collects standard output and standard error while the editor polls for completion. [Settings model](../src/engine/model.odin) · [Compiler command and process worker](../src/engine/jobs.odin)
+**Check**, **Build**, and **Run** all generate first. The compiler worker resolves the entry package and working directory from the project config. It passes configured collections, defines, and target to the compiler. **Check** asks Odin to check the package. **Build** requests an executable. **Run** builds and then launches it with the configured run arguments if the build succeeds. The worker collects standard output and standard error while the editor polls for completion. [Settings model](../../src/engine/model.odin) · [Compiler command and process worker](../../src/engine/jobs.odin)
 
 | Symptom | Where to look |
 | --- | --- |
@@ -173,4 +173,4 @@ On close or switch, Odviser saves dirty project state and the current workspace,
 | A successful build prints an unexpected value | Compare the generated Odin and the captured output. For a wrong relative file path at runtime, inspect `working_directory` and `run_arguments` in the project settings. |
 | Check, Build, and Run are unavailable | Authoring is suspended for all projects. |
 
-The acceptance tests include a compiler error mapped to a call, a signature error mapped to its procedure, a stopped executable, and generated-file conflicts. [Compiler and persistence tests](../tests/acceptance.odin) · [Read-only workspace tests](../tests/exploration_workspace.odin)
+The acceptance tests include a compiler error mapped to a call, a signature error mapped to its procedure, a stopped executable, and generated-file conflicts. [Compiler and persistence tests](../../tests/acceptance.odin) · [Read-only workspace tests](../../tests/exploration_workspace.odin)

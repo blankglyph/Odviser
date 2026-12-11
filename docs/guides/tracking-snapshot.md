@@ -6,7 +6,7 @@ Odviser keeps the active run in the project's `.odviser/tracking-snapshot.json`.
 
 Only `tracking-snapshot.json` restores automatically. To use a supported run from an older `tracking-<hash>.json` file, choose it in **Runtime observations**. Import saves the selected run under the current name and leaves the older file intact.
 
-Markdown and JSON both export the active snapshot. In JSON, `runtime_observations.total_records` counts the whole run. Its `observations` list contains the records included in this report. A selected path can have zero matches from a nonempty run. Static-only JSON omits `runtime_observations`. [Verification](memory-verification.md)
+Markdown and JSON both export the active snapshot. In JSON, `runtime_observations.total_records` counts the whole run. Its `observations` list contains the records included in this report. A selected path can have zero matches from a nonempty run. Static-only JSON omits `runtime_observations`. [Verification](../code/testing/memory-verification.md)
 
 ## What Odin records
 
@@ -14,7 +14,7 @@ At a checkpoint, `Tracking_Allocator.allocation_map` contains the blocks this tr
 
 For a non-nil pointer missing from its map, the tracker intercepts `Free` before calling the backing allocator. Its default bad-free callback panics. Configure `mem.tracking_allocator_bad_free_callback_add_to_array` to collect attempted frees in `bad_free_array`. Each entry contains the pointer and attempted-free location. The cause, earlier free, original allocation, thread, call stack and execution coverage are unavailable from that record.
 
-Capture before clearing or destroying the tracker. A clear or reset discards records. A successful bulk free can also clear the allocation map depending on `clear_on_free_all`. The capture helper holds the tracker mutex while copying both collections. Supply an independent output allocator that can allocate while that mutex is held. A caller-owned arena lets the producer release all copied fields after serializing them. [Odin capture helper](../src/tracking/snapshot.odin) · [Fixture with build-time source hashes](../tests/fixtures/memory_runtime/session.odin)
+Capture before clearing or destroying the tracker. A clear or reset discards records. A successful bulk free can also clear the allocation map depending on `clear_on_free_all`. The capture helper holds the tracker mutex while copying both collections. Supply an independent output allocator that can allocate while that mutex is held. A caller-owned arena lets the producer release all copied fields after serializing them. [Odin capture helper](../../src/tracking/snapshot.odin) · [Fixture with build-time source hashes](../../tests/fixtures/memory_runtime/session.odin)
 
 ## Interchange format
 
@@ -59,4 +59,4 @@ odin build tools/tracking_sample -out:build/tracking-sample.exe
 odin test src/app -out:build/tracking-import-check.exe -define:ODVISER_TRACKING_SAMPLE=build/tracking-sample.json -define:ODIN_TEST_NAMES=main.tracking_real_snapshot_preserves_findings_and_opens_graph
 ```
 
-The test imports the standalone executable’s JSON, opens both allocation nodes and the attempted-free node, and checks the static findings before and after import. Without the optional define, the ordinary suite runs the fixture directly. [Workload](../tests/fixtures/memory_runtime/workload.odin) · [App and graph regressions](../src/app/tracking_test.odin)
+The test imports the standalone executable’s JSON, opens both allocation nodes and the attempted-free node, and checks the static findings before and after import. Without the optional define, the ordinary suite runs the fixture directly. [Workload](../../tests/fixtures/memory_runtime/workload.odin) · [App and graph regressions](../../src/app/tracking_test.odin)

@@ -19,7 +19,7 @@ memory_worker_ceiling :: proc() -> int {
         when MEMORY_BENCH { requested=bench_workers }
         if requested>0 { return min(cores,requested) }
         // Reserve CPU for the editor and avoid oversubscribing the memory
-        // intensive store walks. See the full-project sweep in memory-workers.md.
+        // intensive store walks.
         return 1+(cores-1)/3
     }
 }

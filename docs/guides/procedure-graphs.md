@@ -1,10 +1,10 @@
 # Reading a procedure graph
 
-To read a procedure, ask which statement runs next. Follow an execution wire to the next statement. At that statement, trace each value input backwards to see where its operands come from. You can use this reading order on both a graph you authored and a graph Odviser built from source. [First walkthrough](README.md)
+To read a procedure, ask which statement runs next. Follow an execution wire to the next statement. At that statement, trace each value input backwards to see where its operands come from. You can use this reading order on both a graph you authored and a graph Odviser built from source. [First walkthrough](../code/README.md)
 
 ## Follow a branch that changes a local
 
-Open `branch_assignments` in the [assignment examples](../tests/fixtures/assignments/main.odin). It accepts a path, substitutes `"."` if the path is empty, calls `consume_path`, and returns the path. Follow the execution wires through the diagram.
+Open `branch_assignments` in the [assignment examples](../../tests/fixtures/assignments/main.odin). It accepts a path, substitutes `"."` if the path is empty, calls `consume_path`, and returns the path. Follow the execution wires through the diagram.
 
 ```mermaid
 flowchart LR
@@ -16,7 +16,7 @@ flowchart LR
     Use --> Done["Return data_root"]
 ```
 
-Trace it twice. With `"cache"`, the False wire goes straight to the call. With `""`, the True arm updates the local before reaching the same call. The call is the **join**, the first statement shared by both continuing paths. The Branch stores that node's ID. When generating an authored branch of this shape, `emit_scope` emits the arm up to its join, then emits the call once in the parent scope. An arm that returns ends there. The engine tests compile both paths and check the value received by the shared call. [Branch model](../src/engine/branches.odin) · [Code generation](../src/engine/generate.odin) · [Join tests](../tests/branch_joins.odin)
+Trace it twice. With `"cache"`, the False wire goes straight to the call. With `""`, the True arm updates the local before reaching the same call. The call is the **join**, the first statement shared by both continuing paths. The Branch stores that node's ID. When generating an authored branch of this shape, `emit_scope` emits the arm up to its join, then emits the call once in the parent scope. An arm that returns ends there. The engine tests compile both paths and check the value received by the shared call. [Branch model](../../src/engine/branches.odin) · [Code generation](../../src/engine/generate.odin) · [Join tests](../../tests/branch_joins.odin)
 
 ## Know which value a wire carries
 
@@ -28,7 +28,7 @@ Trace it twice. With `"cache"`, the False wire goes straight to the call. With `
 | **Read / Declare** | Read refers to an existing binding. Declare introduces typed, zero-initialized storage. An address Read of an addressable local supplies a pointer for a call such as `mutate(&local)`. |
 | **Literal / Operator** | A value computed where it is needed. A linked operand takes precedence over its saved inline default. Removing the wire reveals the default again. |
 
-A **binding** is the particular declaration a name refers to. In the [dataflow example](../tests/fixtures/dataflow/main.odin), `main` declares `selected_path`, then declares another variable with the same name inside an `if`. The inner call to `consume` sees `"fallback"`. The following call outside the branch uses the original binding. Branch arms and loop bodies have their own scopes. For a range loop the index belongs to the body. [Binding resolution](../src/engine/variables.odin) · [Parameter wires](../src/engine/parameter_inputs.odin) · [Address Reads](../src/engine/read_nodes.odin)
+A **binding** is the particular declaration a name refers to. In the [dataflow example](../../tests/fixtures/dataflow/main.odin), `main` declares `selected_path`, then declares another variable with the same name inside an `if`. The inner call to `consume` sees `"fallback"`. The following call outside the branch uses the original binding. Branch arms and loop bodies have their own scopes. For a range loop the index belongs to the body. [Binding resolution](../../src/engine/variables.odin) · [Parameter wires](../../src/engine/parameter_inputs.odin) · [Address Reads](../../src/engine/read_nodes.odin)
 
 ## Follow a memory lifetime
 
@@ -38,7 +38,7 @@ The timeline shows one bordered row per tracked storage location and one column 
 
 In **Visual Code**, click a lane at a statement to select its graph node. The Inspector shows the storage state and known references **after** that statement, together with the source excerpt. **Pin lifetime for comparison** keeps the row at the top while you select a second one. You can also select a node and click **Follow memory**, or click a value socket while Memory is open. Both actions select the **Memory lifetimes** tab. **Events on nodes** shows operation labels on the canvas.
 
-Try `set_status` in [memory.odin](../src/app/memory.odin). Select the release of `a.status_owned` and compare its row with the allocation named `next`. At Exit, the local name has gone out of scope and both editor fields refer to the new text. The previous value of `a.status` depends on the caller.
+Try `set_status` in [memory.odin](../../src/app/memory.odin). Select the release of `a.status_owned` and compare its row with the allocation named `next`. At Exit, the local name has gone out of scope and both editor fields refer to the new text. The previous value of `a.status` depends on the caller.
 
 Select a **Branch** or **Switch** column and choose an arm in the Inspector. A **Loop** column offers feasible visit counts, including **Skip loop** when the body can be skipped. Steps and storage lanes identify the visit that created each allocation. A label such as **iteration 3+** represents all visits from the third onward. The drawer reports when that grouping or a complex condition makes the exact path uncertain. Opening a loop outcome from the overview selects its visit on the graph. Deferred operations, including temp guards, appear at the scope exit that executes them.
 
@@ -66,7 +66,7 @@ A send copies the Odin value into the channel. Its fields can still point to dif
 
 Routes group uses of a declared channel field across possible runtime instances. A dashed branch has no traced transition. **Unresolved** rows identify where evidence ends, including a missing receiver, untraced shutdown cleanup, or cleanup retained by the sender.
 
-The [parcel depot fixture](../tests/fixtures/memory_handoff) demonstrates these transitions.
+The [parcel depot fixture](../../tests/fixtures/memory_handoff) demonstrates these transitions.
 
 ### Choose a memory scope
 
@@ -80,7 +80,7 @@ Entry procedures begin with **Starting points**, which no other project code cal
 
 Select a row to preview it, then click **Show this scope** to apply it to both views. Double-clicking a row applies it directly. In the search field, Enter selects the first match and a second Enter applies it. A large project can take several seconds to filter. The dialog shows the progress, and **Cancel** or another selection stops it. **Show whole project** restores all indexed results.
 
-Counts, percentages, detail rows and exports use outcomes for the selected scope. A value can cross the boundary. Its origin, transfers and cleanup can appear as **Outside scope** evidence without adding unrelated work from those procedures. In the [scope fixture](../tests/fixtures/memory_scope/roots.odin), selecting `app` shows one released result. Selecting `benchmark` shows one result with no traced release. Selecting the shared `create` procedure shows both outcomes for the same allocation.
+Counts, percentages, detail rows and exports use outcomes for the selected scope. A value can cross the boundary. Its origin, transfers and cleanup can appear as **Outside scope** evidence without adding unrelated work from those procedures. In the [scope fixture](../../tests/fixtures/memory_scope/roots.odin), selecting `app` shows one released result. Selecting `benchmark` shows one result with no traced release. Selecting the shared `create` procedure shows both outcomes for the same allocation.
 
 **Uncertain reach** lists indirect calls with incomplete target information. Select one to inspect its source. Known targets are included. **Partial scope** means the search for related values reached its limit.
 
@@ -130,7 +130,7 @@ Selecting a warning, an owner's store, or a specific allocation outcome draws it
 
 **Last supported step** opens the exact file, line and column where the evidence ends. The reason distinguishes an unresolved target, unknown foreign effects, an ambiguous receiver, uncertain asynchronous ordering and a search limit. A procedure drawer can run out of background search budget while a selected Lifecycle still reaches its endpoint. Open the individual outcome to inspect its own trace.
 
-Each endpoint describes one path. For example, in the [branch fixture](../tests/fixtures/memory_stops/cases.odin), a free when `success` is false says nothing about the other arm. Expand **Compare paths for this caller and allocator** to see the store when `success` is true. An unavailable comparison leaves that alternative unresolved.
+Each endpoint describes one path. For example, in the [branch fixture](../../tests/fixtures/memory_stops/cases.odin), a free when `success` is false says nothing about the other arm. Expand **Compare paths for this caller and allocator** to see the store when `success` is true. An unavailable comparison leaves that alternative unresolved.
 
 When a release is possible, Lifecycle names the reason the selected witness supports. A branch can skip cleanup, the allocator can make an individual free depend on allocation order, or the release operand can point to a different object. **Summarized loop visits** identifies an iteration that also represents later visits.
 
@@ -162,11 +162,11 @@ For a map, `delete(m)` asks the map’s recorded allocator to free its backing s
 
 Odviser follows a free inside a helper back to the argument and allocator at the call site. For example, `item_destroy(item)` counts as a release of `item` when the allocator accepts the free. Deleting a `[dynamic]string` targets the array’s backing storage. To release its strings individually, range over the array and delete each owned string with its allocator. Use-after-release and double-release checks follow the value through field aliases, record copies and synchronous calls. A release in one helper can reach a later read in a sibling call on the same receiver. Code after a `return`, or after `break` or `continue` in the rest of a loop body, does not follow a release made before it on that branch.
 
-Open the [memory overview fixture](../tests/fixtures/memory_overview/frame.odin) as a source project for a worked example. `frame` stores a `fmt.tprintf` result in `state.title`, appends a temp string to `state.names`, and uses one as a key in `state.lookup`. All three are listed as temp escapes. `state.label` holds `aprintf` memory that no procedure frees. `build_label` is listed under **Notes**, but `identity` is not, because it only returns the memory it was given. The [release fixture](../tests/fixtures/memory_release/release.odin) shows each release warning, and the constructor and destroy pairs that produce none.
+Open the [memory overview fixture](../../tests/fixtures/memory_overview/frame.odin) as a source project for a worked example. `frame` stores a `fmt.tprintf` result in `state.title`, appends a temp string to `state.names`, and uses one as a key in `state.lookup`. All three are listed as temp escapes. `state.label` holds `aprintf` memory that no procedure frees. `build_label` is listed under **Notes**, but `identity` is not, because it only returns the memory it was given. The [release fixture](../../tests/fixtures/memory_release/release.odin) shows each release warning, and the constructor and destroy pairs that produce none.
 
-In the [conditional release fixture](../tests/fixtures/memory_conditions/review.odin), `release_if(p, false)` leaves the caller’s allocation live. Passing `true` releases it. Passing an unknown flag produces a possible release, and a later read on that path can produce a possible use-after-free warning. The review selects `when` arms using the catalog’s target and build defines. An unresolved compile-time condition leaves both arms eligible.
+In the [conditional release fixture](../../tests/fixtures/memory_conditions/review.odin), `release_if(p, false)` leaves the caller’s allocation live. Passing `true` releases it. Passing an unknown flag produces a possible release, and a later read on that path can produce a possible use-after-free warning. The review selects `when` arms using the catalog’s target and build defines. An unresolved compile-time condition leaves both arms eligible.
 
-For a pointer to a dynamic array, `delete(array^)` passes the descriptor by value and frees its backing storage if the allocator accepts the free. The caller still owns the descriptor. Writing `array^ = nil` clears it, including for anyone holding another pointer to that descriptor. A copied array, a saved slice, and a pointer to an element retain the old backing address. Accessing an element through them can produce a warning linked to the delete. A separately heap-allocated descriptor has its own lifetime and release site. The [descriptor fixture](../tests/fixtures/memory_descriptors/arrays.odin) shows each case.
+For a pointer to a dynamic array, `delete(array^)` passes the descriptor by value and frees its backing storage if the allocator accepts the free. The caller still owns the descriptor. Writing `array^ = nil` clears it, including for anyone holding another pointer to that descriptor. A copied array, a saved slice, and a pointer to an element retain the old backing address. Accessing an element through them can produce a warning linked to the delete. A separately heap-allocated descriptor has its own lifetime and release site. The [descriptor fixture](../../tests/fixtures/memory_descriptors/arrays.odin) shows each case.
 
 ### Compare a prediction with a run or record a review
 
@@ -176,7 +176,7 @@ Choose **Runtime observations** to import a snapshot from one tracker at one che
 
 Select a finding, choose **Review finding**, enter a reason, then choose **Mark intentional**. The row keeps its hazard label. Use **Intentional only** or **Review and export → Saved intentional findings** to revisit the decision. A changed finding may require a new review.
 
-Under **Review and export**, choose the filtered section, whole overview or selected evidence. Markdown and JSON exports are written to the configured workspace's `.odviser` directory. Both include the static path and source references. With a tracker imported, both also identify the run and checkpoint. A selected path with no matching observations still shows the total number of records in the run. [Verified workflows and open issues](memory-verification.md)
+Under **Review and export**, choose the filtered section, whole overview or selected evidence. Markdown and JSON exports are written to the configured workspace's `.odviser` directory. Both include the static path and source references. With a tracker imported, both also identify the run and checkpoint. A selected path with no matching observations still shows the total number of records in the run. [Verified workflows and open issues](../code/testing/memory-verification.md)
 
 ## Review an arena reset across the project
 
@@ -191,7 +191,7 @@ Select a reset to see its lifetime as a timeline. A red cut line marks the reset
 
 What crosses the cut is listed first. Within the reset's procedure, sites are in statement order; sites in other procedures follow. The tabs **All**, **Allocations**, **References** and **Later uses** filter the rows, and the counts refer to source sites. Click a row to see its source in the Inspector. Select an allocation and choose **Follow this allocation** to narrow the references and later uses. **Open source** jumps to the statement and **Open procedure** selects its enclosing graph node when available. Both open another tab so the review stays in place.
 
-For an example in Odviser itself, filter for `cached_catalog_tree` and select `cache.arena`. A previous call can allocate `cache.nodes` after resetting the arena and leave that field on the cache. The overview lists the allocation and its stored reference under **earlier call**. For an example with local aliases and an indirect callback, open the [cleanup review fixture](../tests/fixtures/cleanup_review/review.odin) as a source project and select the reset in `review`.
+For an example in Odviser itself, filter for `cached_catalog_tree` and select `cache.arena`. A previous call can allocate `cache.nodes` after resetting the arena and leave that field on the cache. The overview lists the allocation and its stored reference under **earlier call**. For an example with local aliases and an indirect callback, open the [cleanup review fixture](../../tests/fixtures/cleanup_review/review.odin) as a source project and select the reset in `review`.
 
 Resets include `free_all(context.temp_allocator)`, `core:mem` and `core:mem/virtual` arena resets and destroys, and the `free_all` of any allocator object built from an arena, scratch, stack, buddy, or rollback-stack allocator. A **Temp region end** can retire allocations made in that arena between the matching begin and end, including through calls within the region. Older allocations remain live for a later full reset. Odin evaluates the `ignore` argument of `runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD` at registration. Passing `true` skips the guard. An active guard unwinds alongside ordinary defers in reverse registration order.
 
@@ -215,12 +215,12 @@ SDL3’s file and folder dialog APIs forward their `userdata` argument to the fi
 
 ## Read folded and grouped assignments
 
-In `parallel_assignments`, `a, b := pair()` assigns two results from one call. Eligible Store nodes appear as attached rows on the call card. **Expand assignments** exposes their individual cards and wires. Folding is a drawing choice. A wire from the call still denotes its original result, even after a later Store changes the variable. [Folding logic](../src/engine/store_folding.odin) · [Storage behavior tests](../tests/store_dataflow.odin)
+In `parallel_assignments`, `a, b := pair()` assigns two results from one call. Eligible Store nodes appear as attached rows on the call card. **Expand assignments** exposes their individual cards and wires. Folding is a drawing choice. A wire from the call still denotes its original result, even after a later Store changes the variable. [Folding logic](../../src/engine/store_folding.odin) · [Storage behavior tests](../../tests/store_dataflow.odin)
 
-The next line, `a, b = b, a`, is a different case. Here the two Store rows form one statement through their shared `assignment_group`. Both right-hand values must be read before either write. Starting with `1, 2` produces `2, 1`. Emitting two independent writes in order would produce `2, 2`. Follow `emit_store_group` to see how the generator preserves that distinction. [Statement groups](../src/engine/store_statements.odin) · [Source fixture](../tests/fixtures/assignments/main.odin) · [Generator](../src/engine/generate.odin)
+The next line, `a, b = b, a`, is a different case. Here the two Store rows form one statement through their shared `assignment_group`. Both right-hand values must be read before either write. Starting with `1, 2` produces `2, 1`. Emitting two independent writes in order would produce `2, 2`. Follow `emit_store_group` to see how the generator preserves that distinction. [Statement groups](../../src/engine/store_statements.odin) · [Source fixture](../../tests/fixtures/assignments/main.odin) · [Generator](../../src/engine/generate.odin)
 
 ## Diagnose a broken connection
 
-If a drag immediately fails, start at `connection_error`. It checks the endpoint sockets, type compatibility, cycles, and which scopes the wire can cross. If a valid-looking wire fails during **Generate**, check execution order next. A call result may have the right type and still be unavailable because the producing call runs later. [Graph checks](../src/engine/model.odin) · [Generation and acceptance tests](../tests/acceptance.odin)
+If a drag immediately fails, start at `connection_error`. It checks the endpoint sockets, type compatibility, cycles, and which scopes the wire can cross. If a valid-looking wire fails during **Generate**, check execution order next. A call result may have the right type and still be unavailable because the producing call runs later. [Graph checks](../../src/engine/model.odin) · [Generation and acceptance tests](../../tests/acceptance.odin)
 
-If a wire breaks after editing a procedure signature, start at `sync_signature`. It updates Inputs, Return, and calls to that authored procedure across the project. Matching socket names and types retain their IDs. A renamed or retyped socket can get a new ID, leaving its previous wire marked broken. That gives the editor enough information to show which caller needs attention. [Signature synchronization](../src/engine/model.odin)
+If a wire breaks after editing a procedure signature, start at `sync_signature`. It updates Inputs, Return, and calls to that authored procedure across the project. Matching socket names and types retain their IDs. A renamed or retyped socket can get a new ID, leaving its previous wire marked broken. That gives the editor enough information to show which caller needs attention. [Signature synchronization](../../src/engine/model.odin)

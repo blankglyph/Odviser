@@ -2,7 +2,7 @@
 
 Odviser is a desktop tool for understanding how an Odin program fits together. It reads your local source files and maps the calls between procedures across files and packages. You can follow those connections to learn your way through an unfamiliar project or see how callers use a procedure before you change it.
 
-All projects currently open read-only. **File → Project mode** shows the current mode and explains why authoring is disabled when you hover over it. Project access is stored in `.odviser/access.json` and moves with the project folder. Notes, layouts, and other browsing state can still be saved. [Project access and files](docs/project-files.md)
+All projects currently open read-only. **File → Project mode** shows the current mode and explains why authoring is disabled when you hover over it. Project access is stored in `.odviser/access.json` and moves with the project folder. Notes, layouts, and other browsing state can still be saved. [Project access and files](docs/guides/project-files.md)
 
 ## Who calls `dispatch`?
 
@@ -15,11 +15,11 @@ Open that line to see why both van routes reach the same call. [Try the caller w
 ## More tutorials
 
 - [Explore relationships between declarations](docs/tutorials/relationship-views.md). Focus on a procedure, filter calls, types, data, and imports, and widen the map by depth.
-- [Trace a call path across packages](docs/exploring-source.md#follow-a-call-from-main). Follow `main → dispatch → step → left.finish` and inspect the call sites along the way.
+- [Trace a call path across packages](docs/tutorials/exploring-source.md#follow-a-call-from-main). Follow `main → dispatch → step → left.finish` and inspect the call sites along the way.
 - [Follow a definition across files](docs/tutorials/follow-a-definition.md). Use the source outline to find a procedure, follow a call inside it, and return to your place.
 - [Follow ownership across a channel](docs/tutorials/channel-handoff.md). Compare who releases a parcel after a failed send and during queue shutdown.
 
-New to the codebase? The [developer guide](docs/README.md) follows a runnable example through the editor, engine, and compiler.
+The developer guide follows a runnable example through the editor, engine, and compiler. The documentation index also links to hands-on tutorials, editor reference, and testing guides. [Developer guide](docs/code/README.md) · [Documentation index](docs/README.md)
 
 ## Build and launch
 
@@ -40,7 +40,7 @@ Windows, from PowerShell:
 
 The normal build is optimized for interactive use. Use `./build.ps1 -Debug` for a separate debugging build. Odviser reopens the most recent project or starts in the bundled demo. **File → Open Recent** lists the ten most recently opened projects.
 
-`-Test` runs the engine, app, widget, and desktop backend tests.
+`-Test` runs the engine, app, widget, and desktop backend tests. To measure frame times in the Explorer or an open procedure, follow the [editor profiling commands](docs/code/testing/memory-benchmarks.md#profile-the-editor).
 
 `./build.ps1 -Package -Test` creates `build/Odviser-windows-x64.zip`. Extract it to a writable folder and open `Odviser.exe`. The bundled demo opens without an Odin installation.
 
@@ -143,7 +143,7 @@ The editable literals demo is in `demos/literals/`, temporarily gitignored until
 
 Recreate it in a new directory with `--literals-demo DIR`. The builder refuses existing demo files. The generated source and node map are beside helpers.odin, which contains runtime assertions. See the [Odin literals reference](https://odin-lang.org/docs/overview/#string-and-character-literals).
 
-These controls follow Blender's operation-selector and socket-default pattern, adapted to Odin's concrete types and compiler semantics. Source-body exploration uses the same standardized cards for resolved scalar operators and `abs`/`min`/`max`/`clamp`, while retaining its read-only behavior. See [operator design and research](docs/operator-nodes.md) for details and upstream sources.
+These controls follow Blender's operation-selector and socket-default pattern, adapted to Odin's concrete types and compiler semantics. Source-body exploration uses the same standardized cards for resolved scalar operators and `abs`/`min`/`max`/`clamp`, while retaining its read-only behavior. See [operator design and research](docs/code/operator-nodes.md) for details and upstream sources.
 
 ### Controls
 
@@ -191,7 +191,7 @@ Open the included control-flow examples with layouts and exports saved under `bu
 
 Every project, including bundled demos, stores browsing state and analysis caches in its own `.odviser` folder. **File → Save** or **Ctrl+S** saves the layout and source catalog. **Edit → Settings → Odviser metadata folder** shows the exact path.
 
-During alpha, back up `.odviser` before upgrading. Odviser supports moving and copying [current projects](docs/project-files.md#moving-or-copying-a-workspace) with their metadata. It skips older absolute-path exploration data and uses `layout.json` when the primary document belongs to an authored project or an older exploration. Conflicting current documents are left intact.
+During alpha, back up `.odviser` before upgrading. Odviser supports moving and copying [current projects](docs/guides/project-files.md#moving-or-copying-a-workspace) with their metadata. It skips older absolute-path exploration data and uses `layout.json` when the primary document belongs to an authored project or an older exploration. Conflicting current documents are left intact.
 
 If Odviser cannot write to `.odviser`, the status bar shows **Session only**. Source, Visual Code, Relationships and Memory still work. Odviser can use readable caches and keeps new analysis in memory. It never moves project data elsewhere. Restore write access and use **Save** to retry. If notes or layouts cannot be saved when switching projects or closing, choose **Stay** to keep editing or **Discard changes** to leave. A cache warning alone does not prevent saving or leaving.
 
@@ -233,7 +233,7 @@ In local handwritten source, **Apply** saves the import while preserving surroun
 
 The tab strip above the central view keeps files, declarations, and graphs open side by side. **Ctrl+click** a file or declaration in the Explorer, or a definition link in Source, to open it in a new tab. A single click or the arrow keys select a row for browsing. Double-click it or press **Enter** to open it in the current tab. Purple marks the browsing selection, and teal highlights the active tab’s file or declaration. If it is inside a collapsed branch, click the teal bar to expand the full path and scroll to the active row. Switching tabs also reveals the active row. Your filters stay in place, with the active item and its path visible even when they fall outside the results. Use **+** for an empty tab, **Ctrl+Tab** or **Ctrl+Shift+Tab** to cycle, and **×** to close a tab. **Project packages** and **Project overview** in the top toolbar each open a dedicated tab and return to it on subsequent visits.
 
-Click **Memory overview** in the top toolbar to see where the indexed project's memory lives. **Overview** lists each allocator with its allocation sites and resets, the fields and globals that hold allocated memory, and what each procedure allocates and frees. It also warns about uses after release, double releases, mismatched allocators, temp memory stored in persistent state, and memory that is never released. **Arena resets** reviews one reset at a time: its allocation sites, references, and possible later uses. Each finding links to its source statement and procedure graph. [See where a project's memory lives](docs/procedure-graphs.md#see-where-a-projects-memory-lives) · [Review an arena reset across the project](docs/procedure-graphs.md#review-an-arena-reset-across-the-project)
+Click **Memory overview** in the top toolbar to see where the indexed project's memory lives. **Overview** lists each allocator with its allocation sites and resets, the fields and globals that hold allocated memory, and what each procedure allocates and frees. It also warns about uses after release, double releases, mismatched allocators, temp memory stored in persistent state, and allocations for which it could trace no release. **Arena resets** shows the allocations, references and possible later uses for one reset at a time. Each finding links to its source statement and procedure graph. [See where a project's memory lives](docs/guides/procedure-graphs.md#see-where-a-projects-memory-lives) · [Review an arena reset across the project](docs/guides/procedure-graphs.md#review-an-arena-reset-across-the-project)
 
 In the parcel depot example, **Send failed** reveals the sender’s call to `retire(&leftover)` alongside the helper’s `delete(box.content)`. [Walk through the channel handoff](docs/tutorials/channel-handoff.md).
 
@@ -241,7 +241,7 @@ In the parcel depot example, **Send failed** reveals the sender’s call to `ret
 
 Memory overview loads in the background when you open a project. The top bar shows the current stage and its progress. To load the overview on demand, clear **Edit → Settings → Load Memory overview when a project opens**. This setting applies across projects.
 
-The [Memory overview baseline](docs/memory-baseline.md) explains how to run and compare the checked-in analyzer fixtures.
+The engine walkthrough follows a temp allocation from its Odin source to an owner row, a warning and reset evidence. The baseline guide explains how to run and compare the checked-in analyzer fixtures. [How Memory overview works](docs/code/memory-overview-internals.md) · [Memory overview baseline](docs/code/testing/memory-baseline.md)
 
 Right-click a file or directory in **Source Explorer** and choose **Exclude from analysis** to remove it from the project index and Memory overview. Grey rows can be restored with **Include in analysis**. To exclude recognized tests across the project, use **Source Explorer → Filters → Exclude test files from analysis**.
 
@@ -259,7 +259,7 @@ Inside a procedure's read-only body, calls expose their parameter types on the l
 
 Double-click a resolved call to enter that procedure, or press **Enter** on a selected call, branch, or loop to enter it. Each scope opens with inputs on the left and results on the right. The statement sequence runs horizontally; argument expressions and local reads sit beside their consumers, with independent inputs in separate vertical lanes. **Arrange L-R** reapplies this layout to the current scope. **Tab**, **Backspace**, or **Back** returns to the caller with its selection, camera, and node arrangement restored. Selecting a source node displays its original text and location. **Defer** opens the action registered for block exit. **Slice** shows the collection and both bounds. Select **Continue** to find its loop or post step, or **Break** to find the statement it exits. **Context** supplies the implicit Odin runtime context. **Map Type** shows the key and value types and passes the resulting type to calls such as `make`. Open **Switch** or **Type Switch** to follow the case tests, or choose a case in the inspector to open its body. **Ternary If** opens the true and false expressions separately. **Type Assertion** exposes an `ok` output when the source consumes it. **Array Type**, **Slice Type**, and **Dynamic Array Type** show the element type and any length, index domain, or fixed capacity. Nested collection types connect to each other. Open a **Procedure Literal** to inspect its parameters, statements, and returns. Calls through an immutable local procedure also open its body. **Compile-time When** shows the condition and opens each alternative. The inspector lets you inspect the condition as its own graph. **or_else** selects the successful values or the fallback. Open a computed fallback to see what runs on failure. **Struct Type** shows local struct fields, nested types, and layout directives. An explicit `---` initializer appears as an **Uninitialized** node with the declared type. Unsupported syntax stays visible as a labeled source block. Unresolved types display `?`.
 
-The project and configured library roots are scanned recursively, excluding Git metadata, build outputs, dependency downloads, and common caches/environments. Direct imported packages are loaded. Dependencies, tests, and inactive declarations are hidden by default and can be included using the catalog filters. Target filenames and parser build tags control active/inactive entries. Indirect calls, overload resolution, and compile-time conditions are treated conservatively. **Refresh** rebuilds the catalog in a background worker. Parsing never writes source files. **Save** exports a [version 2 inspection report](docs/project-files.md#catalog-export) to `.odviser/catalog.json` in the indexed project. Its absolute source paths describe the tree at export time. After moving or copying a project, save again to refresh the report. The catalog indexes Odin files; the TypeScript service and native C++ worker implementations are outside its language scope.
+The project and configured library roots are scanned recursively, excluding Git metadata, build outputs, dependency downloads, and common caches/environments. Direct imported packages are loaded. Dependencies, tests, and inactive declarations are hidden by default and can be included using the catalog filters. Target filenames and parser build tags control active/inactive entries. Indirect calls, overload resolution, and compile-time conditions are treated conservatively. **Refresh** rebuilds the catalog in a background worker. Parsing never writes source files. **Save** exports a [version 2 inspection report](docs/guides/project-files.md#catalog-export) to `.odviser/catalog.json` in the indexed project. Its absolute source paths describe the tree at export time. After moving or copying a project, save again to refresh the report. The catalog indexes Odin files; the TypeScript service and native C++ worker implementations are outside its language scope.
 
 ## Files, configuration, and conflicts
 

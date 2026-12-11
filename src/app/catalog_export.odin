@@ -11,7 +11,7 @@ import "core:thread"
 import e "../engine"
 
 // Public inspection format, independent of project, workspace and cache
-// versions. See docs/project-files.md for compatibility and path semantics.
+// versions. See docs/guides/project-files.md for compatibility and path semantics.
 CATALOG_EXPORT_VERSION :: 2
 
 Exploration_Report :: struct {

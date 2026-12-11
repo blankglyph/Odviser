@@ -107,13 +107,13 @@ For procedures, **Call paths** turns the map into a call graph you can follow st
 
 Click an arrow to see the exact call in the **Source** panel. In the Inspector, **Open in Source tab** opens that line in the whole file. Select another procedure and click **Start path here** to continue from it. **Back** returns you to the map you came from.
 
-To try call sites on a project with more callers, see [Find who calls dispatch](../../demos/control-flow/README.md#find-who-calls-dispatch). To follow a route through several packages, see [Trace a call path across packages](../exploring-source.md#follow-a-call-from-main).
+To try call sites on a project with more callers, see [Find who calls dispatch](../../demos/control-flow/README.md#find-who-calls-dispatch). To follow a route through several packages, see [Trace a call path across packages](exploring-source.md#follow-a-call-from-main).
 
 ## What the map shows and what it doesn't
 
 Relationships come from reading the source, not from running the program. An arrow means the code contains a reference. It doesn't mean the reference runs every time. A call inside an `if` is still a green arrow. Only references inside `when` code and references Odviser can't resolve, such as calls through procedure values, are marked uncertain.
 
-A pair of cards gets one arrow per kind, even if the reference appears several times. Use **Call paths** when you need each call site. For how the index finds and resolves these references, see [How the engine finds those edges](../exploring-source.md#how-the-engine-finds-those-edges).
+A pair of cards gets one arrow per kind, even if the reference appears several times. Use **Call paths** when you need each call site. For how the index finds and resolves these references, see [How the engine finds those edges](exploring-source.md#how-the-engine-finds-those-edges).
 
 ## Keyboard and mouse reference
 
