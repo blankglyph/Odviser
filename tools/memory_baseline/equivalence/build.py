@@ -40,6 +40,10 @@ def stage(root, folder):
             patch(views, '"verified",inc.verified', '"verified",inc.verified,"group_hits",inc.group_hits,"group_checked",inc.group_checked')
         if (engine/"memory_rows.odin").exists():
             patch(views, "main :: proc() {", (HERE/"rolling.odin.in").read_text(encoding="utf8"))
+            # Scope projections, memoized paths and invalidation selections
+            # own heap arenas independently of the enclosing catalog arena.
+            init = "mem.dynamic_arena_init(&v.index_arena); mem.dynamic_arena_init(&v.result_arena)"
+            patch(views, init, init+"\n    defer clear_cleanup_review(v)")
             patch(views, "    a:=new(Editor)", """    if workers>0 { e.eq_workers=workers; e.eq_seed=seed }
     var_rows:^e.Memory_Row_Image
     current:e.Memory_Row_Image
@@ -85,8 +89,25 @@ def stage(root, folder):
     patch(engine/"catalog.odin", hit, hit+" sync.atomic_add(&eq_cached_files,1)")
 
 
-def build(root, folder):
+def build(root, folder, *, graph=False, release=False, state=False):
     stage(root, folder)
+    if graph:
+        app = folder/"src/app"
+        capture = app/"equivalence_capture.odin"
+        patch(capture, 'import "core:encoding/json"', 'import "core:encoding/json"\nimport "base:runtime"')
+        patch(capture, '    row:=make(map[string]any)', '    context.allocator=runtime.heap_allocator()\n    row:=make(map[string]any)')
+        patch(capture, 'use_enum_names=true', 'use_enum_names=true,sort_maps_by_key=true')
+        shutil.copyfile(HERE/"graph.odin.in", app/"equivalence_graph.odin")
+        patch(app/"equivalence_views.odin", '    emit("execution",', '    graph_dump(work,&v.index)\n    emit("execution",')
+    if state:
+        engine = folder/"src/engine"
+        shutil.copyfile(HERE/"state.odin.in",engine/"equivalence_state.odin")
+        codec = engine/"memory_cache.odin"
+        patch(codec, "    if w.local_group {", "    if eq_state_file!=nil { eq_state_write(w); return }\n    if w.local_group {")
+        patch(codec, "    if !w.reading {\n        it:=0", "    if eq_state_file!=nil { eq_state_map(w,m,p,depth); return }\n    if !w.reading {\n        it:=0")
+        patch(codec, "    case .Graph: memory_wire_graph", "    case .Graph: if eq_state_file!=nil { return }; memory_wire_graph")
+        views = folder/"src/app/equivalence_views.odin"
+        patch(views, '    emit("config",', '    if os.args[7]=="state" { e.eq_state_dump(work,&v.index,&v.overview); emit("finished","ok",true); return }\n    emit("config",')
     exe = folder / ("capture.exe" if os.name == "nt" else "capture")
     flags = []
     if (folder/"src/engine/memory_group.odin").exists():
@@ -98,7 +119,7 @@ def build(root, folder):
             flags.append("-define:ODVISER_VERIFY_LEAVES=true")
     if (folder/"src/engine/cleanup_transfers.odin").exists() and os.environ.get("ODVISER_COMPARE_TRANSFERS") == "1":
         flags.append("-define:ODVISER_VERIFY_TRANSFERS=true")
-    subprocess.run(["odin","build","src/app","-o:minimal","-out:"+str(exe),*flags], cwd=folder, check=True)
+    subprocess.run(["odin","build","src/app","-o:speed" if release else "-o:minimal","-out:"+str(exe),*flags], cwd=folder, check=True)
     if os.name == "nt":
         vendor = Path(subprocess.check_output(["odin", "root"], text=True).strip())/"vendor/sdl3"
         for name in ("SDL3.dll", "ttf/SDL3_ttf.dll"):

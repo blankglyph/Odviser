@@ -3528,6 +3528,7 @@ cleanup_filter_resets :: proc(idx:^Cleanup_Index,scratch:mem.Allocator) {
             if info.caps[.Free_All]==.Unsupported || info.caps[.Free_All]==.No_Effect { continue }
             append(&seeds,cleanup_fact(id,0),cleanup_fact(allocator_storage(idx,id),0))
         }
+        slice.sort(seeds[:])
         relevant:=memory_graph_slice(idx.backward,candidates[:],idx.next)
         search:=Cleanup_Search{index=idx}
         reached:=cleanup_flow(&search,idx.forward,seeds[:],{relevant=relevant})
@@ -3535,6 +3536,7 @@ cleanup_filter_resets :: proc(idx:^Cleanup_Index,scratch:mem.Allocator) {
         if len(defaults)>0 {
             clear(&seeds); append(&seeds,cleanup_fact(idx.temp_allocator,0))
             for id in idx.thread_temps { append(&seeds,cleanup_fact(id,0)) }
+            slice.sort(seeds[1:])
             default_reached=cleanup_flow(&search,idx.forward,seeds[:],{relevant=memory_graph_slice(idx.backward,defaults[:],idx.next)})
         }
         idx.reset_flow_limited=search.limited || idx.points_limited
@@ -3876,8 +3878,13 @@ cleanup_discover_fields :: proc(b:^Cleanup_Builder)->(pts:map[int][dynamic]int,s
                 if write[0]==0 || len(idx.call_targets[write[0]])>0 && !open_external[write[0]] { continue }
                 link(idx,&has,&pts,&queue,write[1],write[2]); write[0]=0
             }
+            // A map can select the set but must never order the FIFO.
+            clear(&seeds)
             for param in b.callable_formals {
-                if len(pts[param])!=0 || len(cleanup_edges(idx.backward,param).arcs)!=0 { continue }
+                if len(pts[param])==0 && len(cleanup_edges(idx.backward,param).arcs)==0 { append(&seeds,param) }
+            }
+            slice.sort(seeds[:])
+            for param in seeds {
                 idx.objects[param]="#caller_proc"
                 cleanup_point_add(&has,&pts,&queue,param,cleanup_fact(param,1))
             }

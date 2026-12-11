@@ -12,6 +12,7 @@ import threading
 from contextlib import contextmanager
 import time
 
+from graph import compare_graph
 from run_suite import ROOT, build, checked, compare_run, encode, parse, save
 
 
@@ -134,6 +135,20 @@ integer :: proc() -> int { p:=relay(int(7)); return p }
         ("ownership", base, b"if a.owns {", b"if !a.owns {"),
         ("dependency", src/"lib/value.odin", b"Number :: int", b"Number :: uint"),
     ]
+    if identity:
+        # Existing viable candidate, additional non-matching candidate,
+        # then an absent name becoming a declaration. Revert each in place.
+        for label, text in (
+            ("overload", b"drop_other :: proc(p: ^bool) { free(p) }\n"),
+            ("negative", b"free :: proc(p: ^int) { _ = p }\n"),
+        ):
+            original = owner.read_bytes()
+            changed = original+text
+            if label == "overload":
+                changed = changed.replace(b"drop_int,drop_float}", b"drop_int,drop_float,drop_other}")
+            for action, data in [("add",changed),("undo",original),("redo",changed),("remove",original)]:
+                owner.write_bytes(data)
+                yield label+"_"+action
     for n in range(rounds):
         rng.shuffle(mutations)
         for label, file, a, b in mutations:
@@ -188,10 +203,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--seed", type=int, default=20261210)
     p.add_argument("--rounds", type=int, default=3)
+    p.add_argument("--graph", action="store_true", help="Compare ordered graph occurrences and intermediate facts at every step")
     p.add_argument("--identity", action="store_true")
     p.add_argument("--contributions", action="store_true", help="Require resident attachment and check its cache round trips")
     args = p.parse_args()
-    if args.contributions:
+    if args.contributions or args.graph:
         args.identity = True
     if args.rounds < 1:
         p.error("need at least one round")
@@ -206,7 +222,7 @@ def main():
         src.mkdir()
         rolling = root/"rolling"
         rolling.mkdir()
-        exe = build(ROOT, root/"candidate")
+        exe = build(ROOT, root/"candidate", graph=args.graph)
         odin = Path(checked(["odin","root"]).decode().strip())
         roots = [(str(odin),"$ODIN"), (str(root),"$CORPUS")]
         roots += [(s.replace("\\","/"),t) for s,t in roots]
@@ -221,6 +237,9 @@ def main():
                 assert not baseline["hit"] and not baseline["indexed"] and not baseline["reused"] and not baseline["trace_hits"]
                 actual, meta = request(rng.choice([1,2,4,8]),rng.randrange(1,2**30))
                 row = compare_run(out, f"{step}-{label}", ref, actual, meta)
+                if args.graph:
+                    row["graph_bytes"] = compare_graph(clean, rolling, label)
+                    totals["graphs"] += 1
                 row.update(step=step, label=label, seed=args.seed)
                 print(encode(row),file=log,flush=True)
                 if row["status"]=="DIFFERENT":
@@ -235,11 +254,13 @@ def main():
                     if args.contributions:
                         totals["attached"] += meta["attached"]
                         totals["attached_edges"] += meta["attached_edges"]
-                    if meta["translated"] or args.contributions and meta["attached"]:
+                    if args.graph or meta["translated"] or args.contributions and meta["attached"]:
                         cached, hit = capture(rolling, "cached", 1)
                         check = compare_run(out, f"{step}-restored", ref, cached, hit)
                         if not hit["hit"] or not hit["indexed"] or check["status"] == "DIFFERENT":
                             raise SystemExit(f"restoration mismatch at {step}")
+                        if args.graph:
+                            compare_graph(clean, rolling, label+"-restore")
                         totals["restored"] += 1
                 totals[row["status"]] += 1
                 for field in ("forward_rows","backward_rows","link_hits","group_hits","group_checked","walked","replayed","verified","captured","body_hits","bodies","trace_hits","reused","saved_states","traces","candidates","trivia"):
@@ -248,7 +269,12 @@ def main():
                 if not meta["hit"]:
                     if meta["walked"] + meta["replayed"] + meta.get("group_hits",0) != meta["bodies"]:
                         raise SystemExit(f"unaccounted procedure at {step} {label}")
-                    if step and not (meta["replayed"] or meta["verified"] or meta["group_hits"]):
+                    if label.startswith("negative_"):
+                        # Shadowing free makes every leaf in this single package
+                        # ineligible. Removing it has no eligible prior leaf.
+                        if meta["replayed"] or meta["verified"] or meta["group_hits"] or meta["walked"] != meta["bodies"]:
+                            raise SystemExit("unexpected replay through changed builtin resolution")
+                    elif step and not (meta["replayed"] or meta["verified"] or meta["group_hits"]):
                         raise SystemExit(f"no procedure coverage at {step} {label}")
     if args.contributions and not totals["attached_edges"]:
         raise SystemExit("no certified relationships attached")

@@ -1,0 +1,69 @@
+package main
+
+import "core:mem"
+import "core:fmt"
+import "core:os"
+import e "../src/engine"
+
+main :: proc() {
+    session:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&session); defer mem.dynamic_arena_destroy(&session)
+    context.allocator=mem.dynamic_arena_allocator(&session)
+    project:=e.absolute_path("source")
+    path:=e.memory_cache_path(e.absolute_path("."),false)
+    file:=e.join_path(project,"main.odin")
+    source :: `package fixture
+pass :: proc(p: ^int) -> ^int { if p!=nil { return p }; return nil }
+use :: proc() { p:=new(int); free(pass(p)) }
+relay :: proc(p: ^int) -> ^int { return pass(p) }
+tail :: proc() -> int { return 21 }
+`
+    old:e.Memory_Row_Image
+    defer e.memory_rows_destroy(&old)
+    key:u64
+    for phase in ([]string{"initial","prelude","validate","capture","pin","direction","bodies","fields",
+                          "link","slab","directory","frozen","dependencies","snapshot","manifest",
+                          "part_error","manifest_error","retry"}) {
+        arena:mem.Dynamic_Arena
+        mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        text:=string(source)
+        if phase!="initial" { text=e.cat(text[:len(text)-5],"22 }\n") }
+        assert(os.write_entire_file(file,transmute([]u8)text)==nil)
+        c:=e.build_catalog(project,&e.Config{odin_root=ODIN_ROOT})
+        next:=e.memory_cache_key(&c,false)
+        inc:e.Memory_Increment
+        defer e.memory_finish_increment(&inc)
+        idx:e.Cleanup_Index
+        o:e.Memory_Overview
+        stop:=false
+        assert(!e.memory_prepare_increment(&inc,&c,false,path,next,&idx,&o,&stop))
+        image:e.Memory_Row_Image
+        e.fault=phase; e.tripped=false
+        idx=e.build_cleanup_index(&c,increment=&inc,previous_rows=nil if phase=="capture" else &old,rows=&image,stop=&stop)
+        saved:=false
+        if !stop {
+            o=e.memory_overview(&idx,&c)
+            saved=e.save_memory_cache(path,next,&idx,&o,&stop)
+        }
+        if phase=="initial" {
+            assert(saved && image.frozen && image.connected!=nil && len(image.blocks)>0)
+            old=image; key=next
+            continue
+        }
+        assert(key!=next)
+        if phase=="retry" {
+            assert(saved && inc.group_hits==2 && image.frozen)
+        } else {
+            assert(e.tripped && !saved)
+            restored:e.Cleanup_Index
+            overview:e.Memory_Overview
+            assert(e.load_memory_cache(path,key,&restored,&overview))
+            assert(!e.load_memory_cache(path,next,&restored,&overview))
+        }
+        e.memory_rows_destroy(&image)
+        assert(old.connected.refs==1)
+        for slab in old.blocks { assert(slab.refs==1) }
+        fmt.println(phase,"ok")
+    }
+}

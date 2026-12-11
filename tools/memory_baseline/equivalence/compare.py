@@ -141,8 +141,14 @@ def coverage(snapshot):
                     "summarized_containers"):
             if limits[key]:
                 reasons[key] += int(limits[key])
-        if v["view"][0]["incomplete"]:
+        for key in ("allocator","returned_values","type_resolution","handoffs","interrupted"):
+            if limits.get(key):
+                reasons[key] += 1
+        view = v["view"][0]
+        if view["incomplete"] or limits.get("scope"):
             reasons["scope"] += 1
+        if view.get("uncertain"):
+            uncertainty["scope"] += len(view["uncertain"])
         for p in v["report"][0]["paths"]:
             if p["stop"] in ("Search_Limit","Invalid_Selection") or p["outcome_limited"] or p["ordering_limited"]:
                 reasons["report_path"] += 1

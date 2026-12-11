@@ -268,7 +268,7 @@ memory_group_apply :: proc(b:^Cleanup_Builder,g:^Memory_Group_Capture,old:^Memor
         limit=span.limit
         if pos,ok:=inc.by_entry[span.entry]; ok {
             summary:=&inc.current.bodies[pos]
-            prior:=inc.bodies[summary.identity]
+            prior:=memory_body_prior(inc,summary)
             if prior!=nil && prior.leaf>0 && prior.leaf<=len(inc.old_leaves) {
                 leaf:=&inc.old_leaves[prior.leaf-1]
                 if leaf.identity==summary.identity {

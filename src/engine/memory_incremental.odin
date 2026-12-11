@@ -19,7 +19,8 @@ Memory_Dependencies :: struct {
     group:Memory_Procedure_Group `memory_cache:"transient"`,
 }
 Memory_Solved_Walk :: struct {
-    query, dependencies:u64,
+    query:u64,
+    dependencies:[]int,
     states:[][2]int, // ordered (entry fact, reached fact), including open frames
     parents:[][3]int, // target -> (calling entry, signed call)
 }
@@ -137,9 +138,18 @@ memory_prepare_increment :: proc(inc:^Memory_Increment,c:^Catalog,tests:bool,pat
 // receiver type, layout, aliases and selected declarations on every edit.
 Memory_Body_Summary :: struct {
     identity:u64,
+    key,signature,body:string,
     cleanup:bool,
     leaf:int, // one-based within the same dependency section
     pairs:[][2]Ownership_Selector,
+}
+
+// A digest selects one candidate. Verify its whole syntax witness before
+// using any cleanup flag, ownership pair or portable leaf.
+memory_body_prior :: proc(inc:^Memory_Increment,current:^Memory_Body_Summary)->^Memory_Body_Summary {
+    old:=inc.bodies[current.identity]
+    if old==nil || old.key!=current.key || old.signature!=current.signature || old.body!=current.body { return nil }
+    return old
 }
 
 memory_body_cleanup :: proc(b:^Cleanup_Builder,e:^Catalog_Entry,entry:int)->bool {
@@ -152,7 +162,8 @@ memory_body_cleanup :: proc(b:^Cleanup_Builder,e:^Catalog_Entry,entry:int)->bool
         id=index_order_append(index_order_append(0,e.key),e.signature)
         id=xxhash.XXH64(transmute([]u8)body,id)
         inc.by_entry[entry]=len(inc.current.bodies)
-        if previous:=inc.bodies[id]; previous!=nil {
+        witness:=Memory_Body_Summary{identity=id,key=e.key,signature=e.signature,body=body}
+        if previous:=memory_body_prior(inc,&witness); previous!=nil {
             inc.body_hits+=1
             bench_add(.incremental_body_hits,1)
             fresh:=previous^
@@ -165,7 +176,7 @@ memory_body_cleanup :: proc(b:^Cleanup_Builder,e:^Catalog_Entry,entry:int)->bool
              strings.contains(body,"temp_end") || strings.contains(body,"TEMP_GUARD") || strings.contains(body,"end_arena_temp")
     if inc!=nil && body!="" {
         context.allocator=mem.dynamic_arena_allocator(&inc.arena)
-        append(&inc.current.bodies,Memory_Body_Summary{identity=id,cleanup=cleanup})
+        append(&inc.current.bodies,Memory_Body_Summary{identity=id,key=e.key,signature=e.signature,body=body,cleanup=cleanup})
     }
     return cleanup
 }
@@ -176,7 +187,7 @@ memory_body_ownership :: proc(b:^Cleanup_Builder,e:^Catalog_Entry,entry:int)->[]
     if inc!=nil {
         if index,ok:=inc.by_entry[entry]; ok {
             row=&inc.current.bodies[index]
-            if row.identity in inc.bodies {
+            if memory_body_prior(inc,row)!=nil {
                 // Rules and evidence may outlive the replay arena.
                 pairs:=make([][2]Ownership_Selector,len(row.pairs),b.scratch)
                 for pair,i in row.pairs {

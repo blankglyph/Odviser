@@ -1,0 +1,94 @@
+package main
+
+import "base:runtime"
+import "core:encoding/json"
+import "core:mem"
+import "core:os"
+import "core:slice"
+import e "../engine"
+
+// Deliberately stronger than the semantic comparator. Both builders have
+// the same catalog order. Compare every bound occurrence in reader order,
+// never memory addresses, spare capacity, raw unions or slab offsets.
+graph_write :: proc(file:^os.File, bytes:[]u8) {
+    for at:=0; at<len(bytes); {
+        n,err:=os.write(file,bytes[at:])
+        if err!=nil || n<=0 { os.exit(21) }
+        at+=n
+    }
+}
+
+graph_table :: proc(file:^os.File, items:[]$T) {
+    n:=len(items)
+    graph_write(file,mem.ptr_to_bytes(&n))
+    for i:=0;i<n;i+=256 {
+        context.allocator=runtime.heap_allocator()
+        data,err:=json.marshal(items[i:min(i+256,n)])
+        if err!=nil { os.exit(22) }
+        graph_write(file,data)
+        delete(data)
+    }
+}
+
+graph_int_map :: proc(file:^os.File, table:map[int]$T) {
+    // Serialize logical keys, never hash buckets, raw pointers or padding.
+    keys:=make([dynamic]int,0,len(table),runtime.heap_allocator())
+    defer delete(keys)
+    for id in table { append(&keys,id) }
+    slice.sort(keys[:])
+    Row :: struct { key:int, value:T }
+    chunk:=make([]Row,256,runtime.heap_allocator())
+    defer delete(chunk,runtime.heap_allocator())
+    n:=len(keys)
+    graph_write(file,mem.ptr_to_bytes(&n))
+    for start:=0;start<n;start+=len(chunk) {
+        size:=min(len(chunk),n-start)
+        for i in 0..<size { key:=keys[start+i]; chunk[i]={key,table[key]} }
+        graph_table(file,chunk[:size])
+    }
+}
+
+graph_dump :: proc(work:string,idx:^e.Cleanup_Index) {
+    file,err:=os.open(e.join_path(work,"bound.graph"),os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+    if err!=nil { os.exit(20) }
+    defer os.close(file)
+    graph_write(file,mem.ptr_to_bytes(&idx.next))
+    buf:=make([][6]int,8192,runtime.heap_allocator())
+    defer delete(buf,runtime.heap_allocator())
+    for graph,d in ([2]e.Cleanup_Graph{idx.forward,idx.backward}) {
+        used:=0
+        for id in 1..=idx.next {
+            row:=e.cleanup_edges(graph,id)
+            for arc in row.arcs {
+                x:=e.cleanup_bound(row,arc)
+                if x.to<=0 || x.to>idx.next || x.evidence<0 || x.evidence>len(idx.evidence) { os.exit(23) }
+                buf[used]={id,x.to,x.call,x.path,int(x.kind),x.evidence}
+                used+=1
+                if used==len(buf) { graph_write(file,mem.slice_to_bytes(buf)); used=0 }
+            }
+        }
+        buf[used]={0,d,0,0,0,0}
+        graph_write(file,mem.slice_to_bytes(buf[:used+1]))
+    }
+    graph_table(file,idx.paths[:])
+    graph_table(file,idx.conditions.nodes[:])
+    graph_table(file,idx.local_bindings[:])
+    graph_table(file,idx.allocations[:])
+    graph_table(file,idx.releases[:])
+    graph_table(file,idx.fields[:])
+    graph_table(file,idx.stores[:])
+    graph_table(file,idx.reads[:])
+    graph_table(file,idx.dereferences[:])
+    graph_table(file,idx.evidence[:])
+    graph_int_map(file,idx.objects)
+    graph_int_map(file,idx.field_origin)
+    graph_int_map(file,idx.mixed_receiver)
+    graph_int_map(file,idx.fallback)
+    graph_int_map(file,idx.loop_headers)
+    graph_int_map(file,idx.loop_choices)
+    graph_int_map(file,idx.backing_choices)
+    graph_int_map(file,idx.call_targets)
+    graph_int_map(file,idx.allocator_roots)
+    graph_int_map(file,idx.allocator_alternatives)
+    graph_write(file,transmute([]u8)string("graph-end"))
+}

@@ -134,11 +134,37 @@ cleanup_finish_descriptor_calls :: proc(b:^Cleanup_Builder) {
             b.descriptor_unchanged[growth.allocation.value]=before
         }
     }
-    for phi,inputs in idx.loop_headers {
+    // A nested loop can prove an enclosing back edge unchanged. Visit
+    // inner headers first and revisit a pending equality whenever one of
+    // its unresolved endpoints becomes an alias. No speculative unions.
+    pending:=make([dynamic]int,b.scratch)
+    waiting:=make(map[int][dynamic]int,b.scratch)
+    registered:=make(map[[2]int]bool,b.scratch)
+    for phi in idx.loop_headers { append(&pending,phi) }
+    slice.sort(pending[:])
+    for len(pending)>0 {
+        phi:=pop(&pending)
+        if phi in b.descriptor_unchanged { continue }
+        inputs:=idx.loop_headers[phi]
         incoming,back:=inputs[0],inputs[1]
+        if incoming==0 || back==0 { continue }
         for (incoming in b.descriptor_unchanged) { incoming=b.descriptor_unchanged[incoming] }
         for (back in b.descriptor_unchanged) { back=b.descriptor_unchanged[back] }
-        if back==phi || back==incoming { b.descriptor_unchanged[phi]=incoming }
+        if incoming==phi { continue }
+        if back==phi || back==incoming {
+            b.descriptor_unchanged[phi]=incoming
+            dependents:=waiting[phi]
+            append(&pending,..dependents[:])
+        } else {
+            for endpoint in ([2]int{incoming,back}) {
+                if endpoint not_in idx.loop_headers || registered[{endpoint,phi}] { continue }
+                registered[{endpoint,phi}]=true
+                ids:=waiting[endpoint]
+                ids.allocator=b.scratch
+                append(&ids,phi)
+                waiting[endpoint]=ids
+            }
+        }
     }
     for after,&before in b.descriptor_unchanged {
         for next,ok:=b.descriptor_unchanged[before]; ok; next,ok=b.descriptor_unchanged[before] { before=next }

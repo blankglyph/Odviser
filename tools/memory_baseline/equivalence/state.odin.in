@@ -1,0 +1,94 @@
+package engine
+
+// Test-only canonical traversal of every persisted index and overview field.
+// The separate bound.graph stream already includes both complete graphs.
+import "base:runtime"
+import "core:bytes"
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:reflect"
+import "core:slice"
+import "core:strings"
+
+eq_state_file:^os.File
+eq_state_offset:int
+eq_key_compare :: proc(a,b:rawptr,p:^Memory_Wire_Type)->int {
+    #partial switch p.kind {
+    case .Integer,.Scalar: return bytes.compare(mem.byte_slice(a,p.info.size),mem.byte_slice(b,p.info.size))
+    case .Text: return strings.compare((^string)(a)^,(^string)(b)^)
+    case .Record:
+        for f in p.fields {
+            c:=eq_key_compare(rawptr(uintptr(a)+f.offset),rawptr(uintptr(b)+f.offset),f.plan)
+            if c!=0 { return c }
+        }
+        return 0
+    case .Array:
+        for i in 0..<p.count {
+            d:=uintptr(i*p.elem.info.size)
+            c:=eq_key_compare(rawptr(uintptr(a)+d),rawptr(uintptr(b)+d),p.elem)
+            if c!=0 { return c }
+        }
+        return 0
+    }
+    os.exit(24)
+}
+eq_state_map :: proc(w:^Memory_Wire,m:^runtime.Raw_Map,p:^Memory_Wire_Type,depth:int) {
+    Pair :: struct { key,value:rawptr, plan:^Memory_Wire_Type }
+    items:=make([dynamic]Pair,0,runtime.map_len(m^),runtime.heap_allocator())
+    defer delete(items)
+    it:=0
+    for k,v in reflect.iterate_map(any{m,p.info.id},&it) { append(&items,Pair{k.data,v.data,p.key}) }
+    slice.sort_by(items[:],proc(a,b:Pair)->bool { return eq_key_compare(a.key,b.key,a.plan)<0 })
+    for item,i in items {
+        if i>0 && eq_key_compare(items[i-1].key,item.key,p.key)==0 { os.exit(25) }
+        memory_wire_value(w,item.key,p.key,depth)
+        memory_wire_value(w,item.value,p.elem,depth)
+    }
+}
+eq_state_write :: proc(w:^Memory_Wire) {
+    data:=w.writer.body[:]
+    eq_state_offset+=len(data)
+    for len(data)>0 {
+        n,err:=os.write(eq_state_file,data)
+        if err!=nil || n<=0 { os.exit(26) }
+        data=data[n:]
+    }
+    clear(&w.writer.body)
+}
+eq_state_dump :: proc(work:string,idx:^Cleanup_Index,o:^Memory_Overview) {
+    file,err:=os.open(join_path(work,"state.bin"),os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+    if err!=nil { os.exit(26) }
+    eq_state_file=file
+    defer { eq_state_file=nil; os.close(file) }
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    w:=Memory_Wire{}
+    memory_wire_init(&w,&arena); defer memory_wire_destroy(&w)
+    w.writer.body=make([dynamic]u8,0,MEMORY_WIRE_WINDOW,runtime.heap_allocator())
+    defer delete(w.writer.body)
+    layout,err2:=os.open(join_path(work,"state.fields"),os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+    if err2!=nil { os.exit(26) }
+    defer os.close(layout)
+    eq_state_offset=0
+    fields :: proc(w:^Memory_Wire,layout:^os.File,obj:^$T) {
+        plan:=memory_wire_plan(w,type_info_of(T))
+        Struct_Info :: ^runtime.Type_Info_Struct when RTTI_POINTER_VARIANTS else runtime.Type_Info_Struct
+        t:=runtime.type_info_base(type_info_of(T)).variant.(Struct_Info)
+        for f in plan.fields {
+            name:string
+            for i in 0..<t.field_count { if t.offsets[i]==f.offset { name=t.names[i]; break } }
+            clear(&w.writer.ids); clear(&w.object_ids)
+            memory_wire_value(w,rawptr(uintptr(obj)+f.offset),f.plan,0)
+            memory_wire_flush(w)
+            fmt.fprintln(layout,eq_state_offset,name)
+        }
+    }
+    fields(&w,layout,idx)
+    fields(&w,layout,o)
+    memory_wire_flush(&w)
+    if w.failed { os.exit(27) }
+    end:=transmute([]u8)string("state-end")
+    n,e:=os.write(file,end)
+    if e!=nil || n!=len(end) { os.exit(28) }
+}

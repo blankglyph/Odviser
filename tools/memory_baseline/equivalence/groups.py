@@ -8,6 +8,7 @@ import tempfile
 import time
 
 from edits import rolling_capture
+from graph import compare_graph
 from build import ROOT, build
 from run_suite import NESTED, checked, compare_run, corpus, encode, observe, save
 
@@ -16,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="Walk independently and check intermediate records")
     parser.add_argument("--connected", action="store_true", help="Retain only the row image between fixture edits")
+    parser.add_argument("--graph", action="store_true", help="Also check ordered bound graphs and fact tables")
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     mode = "VERIFY" if args.verify else "MEMORY"
@@ -28,10 +30,10 @@ def main():
         fixtures = corpus(tmp)
         for flag in ("ODVISER_VERIFY_GROUPS", "ODVISER_MEMORY_GROUPS", "ODVISER_VERIFY_CONNECTED", "ODVISER_MEMORY_CONNECTED"):
             os.environ.pop(flag, None)
-        ordinary = build(ROOT, tmp/"clean")
+        ordinary = build(ROOT, tmp/"clean", graph=args.graph)
         feature = "CONNECTED" if args.connected else "GROUPS"
         os.environ[f"ODVISER_{mode}_{feature}"] = "1"
-        candidate = build(ROOT, tmp/"candidate")
+        candidate = build(ROOT, tmp/"candidate", graph=args.graph)
         odin = Path(checked(["odin", "root"]).decode().strip())
         roots = [(str(odin), "$ODIN"), (str(tmp), "$CORPUS")]
         roots += [(s.replace("\\", "/"), t) for s,t in roots]
@@ -71,6 +73,8 @@ def main():
                     actual,meta = observe(candidate,src,work,"incremental",4,31,view,False,roots,90)
                 ref,_ = observe(ordinary,src,tmp/(name+"-ref"),"clean",1,0,view,False,roots,90)
                 row = compare_run(out,name,ref,actual,meta)
+                if args.graph:
+                    row["graph_bytes"] = compare_graph(tmp/(name+"-ref"), work, name)
                 hits = meta["group_checked" if args.verify else "group_hits"]
                 counts["procedures"] += hits
                 counts["fallback"] += int(hits==0)

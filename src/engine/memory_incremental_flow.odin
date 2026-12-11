@@ -47,9 +47,12 @@ memory_walk_commit :: proc(inc:^Memory_Increment,attempts:[][2]Memory_Walk_Attem
                 bench_add(.incremental_hits,1)
                 bench_add(.incremental_states,len(r.states))
             }
-            cost:=1+len(r.states)+len(r.parents)
+            // Charge high-degree rows against the optional storage quota.
+            // A declined record does not change any search budget.
+            cost:=max(1+len(r.states)+len(r.parents),(len(r.dependencies)+15)/16)
             if len(r.states)==0 || cost>inc.remaining { continue }
             if !a.hit {
+                r.dependencies=slice.clone(r.dependencies)
                 r.states=slice.clone(r.states)
                 r.parents=slice.clone(r.parents)
             }
@@ -72,32 +75,29 @@ memory_walk_filter :: #force_inline proc(o:Cleanup_Flow_Options,v:int)->int {
 // empty rows. Recheck the entire outgoing frontier, even edges that failed a
 // filter. Any newly enabled path has a first changed seed or predecessor.
 // Facts and observation masks are projections applied anew below.
-memory_walk_dependencies :: proc(idx:^Cleanup_Index,graph:Cleanup_Graph,seeds:[]int,o:Cleanup_Flow_Options,states:[][2]int)->(u64,bool) {
-    mode:=[5]bool{o.backward,o.origins!=nil,o.roles!=nil,o.covered!=nil,o.allocates!=nil}
-    h:=xxhash.XXH64(mem.ptr_to_bytes(&mode))
+memory_walk_dependencies :: proc(w:^Memory_Witness,idx:^Cleanup_Index,graph:Cleanup_Graph,seeds:[]int,o:Cleanup_Flow_Options,states:[][2]int)->bool {
+    if o.origins!=nil && (o.origins.capture!=nil || o.origins.prepare_stores!=nil || o.origins.store_frames!=nil) { return false }
+    if !memory_witness(w,int(o.backward),int(o.origins!=nil),int(o.roles!=nil),int(o.covered!=nil),int(o.allocates!=nil),len(seeds)) { return false }
     for seed in seeds {
-        mask:=memory_walk_filter(o,cleanup_fact_value(seed))
-        h=xxhash.XXH64(mem.ptr_to_bytes(&mask),h)
+        if !memory_witness(w,seed,memory_walk_filter(o,cleanup_fact_value(seed))) { return false }
     }
     inspected:=0
     for state,i in states {
-        if i%1024==0 && cleanup_stopping(idx) { return 0,false }
+        if i%1024==0 && cleanup_stopping(idx) { return false }
         value:=cleanup_fact_value(state[1])
-        if value<=0 || value>idx.next || state[0]<0 || cleanup_fact_value(state[0])>idx.next { return 0,false }
+        if value<=0 || value>idx.next || state[0]<0 || cleanup_fact_value(state[0])>idx.next { return false }
         edges:=cleanup_edges(graph,value)
         targets:=o.allocates[value]
         inspected+=len(edges.arcs)+len(targets)
-        if inspected>MEMORY_SAVED_STATES { return 0,false }
-        row:=[4]int{value,int(idx.shared[value]),len(edges.arcs),len(targets)}
-        h=xxhash.XXH64(mem.ptr_to_bytes(&row),h)
-        if len(targets)>0 { h=xxhash.XXH64(mem.slice_to_bytes(targets[:]),h) }
+        if inspected>MEMORY_SAVED_STATES { return false }
+        if !memory_witness(w,value,int(idx.shared[value]),len(edges.arcs),len(targets)) ||
+           !memory_witness(w,..targets[:]) { return false }
         for arc in edges.arcs {
             edge:=cleanup_bound(edges,arc)
-            link:=[4]int{edge.to,edge.call,int(edge.kind),memory_walk_filter(o,edge.to)}
-            h=xxhash.XXH64(mem.ptr_to_bytes(&link),h)
+            if !memory_witness(w,edge.to,edge.call,int(edge.kind),memory_walk_filter(o,edge.to)) { return false }
         }
     }
-    return h,true
+    return !w.checking || w.at==len(w.prior)
 }
 
 memory_walk_restore :: proc(a:^Memory_Walk_Attempt,idx:^Cleanup_Index,graph:Cleanup_Graph,seeds:[]int,o:Cleanup_Flow_Options)->(Cleanup_Reached,bool) {
@@ -105,8 +105,8 @@ memory_walk_restore :: proc(a:^Memory_Walk_Attempt,idx:^Cleanup_Index,graph:Clea
     a.allocator=context.allocator
     r:=a.old
     if r==nil || len(r.states)==0 || len(r.states)>CLEANUP_FLOW_LIMIT { return nil,false }
-    digest,valid:=memory_walk_dependencies(idx,graph,seeds,o,r.states)
-    if !valid || digest!=r.dependencies { return nil,false }
+    w:=Memory_Witness{checking=true,prior=r.dependencies}
+    if !memory_walk_dependencies(&w,idx,graph,seeds,o,r.states) { return nil,false }
     a.hit=true; a.row=r^
     if q:=o.origins; q!=nil {
         f:=Cleanup_Flow_State{}
@@ -139,9 +139,11 @@ memory_walk_capture :: proc(a:^Memory_Walk_Attempt,idx:^Cleanup_Index,graph:Clea
             if len(f.work)+count>=a.limit { return }
         }
     }
-    digest,ok:=memory_walk_dependencies(idx,graph,seeds,o,f.work[:])
-    if !ok { return }
-    a.row.dependencies=digest
+    // Bound optional storage proportionally to each saved state. A
+    // large frontier simply continues through the ordinary full walk.
+    w:=Memory_Witness{limit=min(16*a.limit,512+16*(1+len(f.work)+count))}
+    if !memory_walk_dependencies(&w,idx,graph,seeds,o,f.work[:]) { return }
+    a.row.dependencies=slice.clone(w.words[:],a.allocator)
     a.row.states=slice.clone(f.work[:],a.allocator)
     if count>0 {
         a.row.parents=make([][3]int,count,a.allocator)

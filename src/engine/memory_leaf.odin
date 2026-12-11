@@ -165,7 +165,7 @@ memory_leaf_body :: proc(r:^Cleanup_Reader,e:^Catalog_Entry,info:Cleanup_Proc,on
     if !exists || !memory_leaf_eligible(r,e) { return false }
     summary:=&inc.current.bodies[pos]
     old:^Memory_Leaf
-    if prior:=inc.bodies[summary.identity]; prior!=nil && prior.leaf>0 && prior.leaf<=len(inc.old_leaves) {
+    if prior:=memory_body_prior(inc,summary); prior!=nil && prior.leaf>0 && prior.leaf<=len(inc.old_leaves) {
         candidate:=&inc.old_leaves[prior.leaf-1]
         if candidate.identity==summary.identity { old=candidate }
     }

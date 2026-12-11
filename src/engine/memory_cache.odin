@@ -9,7 +9,7 @@ import "core:sync"
 // A static overview and its query index form one snapshot. Their integer IDs
 // refer to each other and to catalog entries in this exact order. Bump the
 // revision for changes to analyzer semantics or the on-disk representation.
-MEMORY_CACHE_REVISION :: 31 when MEMORY_GROUPS else 30 // Deterministic descriptor and result-alias order.
+MEMORY_CACHE_REVISION :: 33 when MEMORY_GROUPS else 32 // Exact incremental witnesses and ordered fallback seeds.
 MEMORY_CACHE_MAGIC :: u64(0x314d454d4956444f) // ODVIMEM1
 Memory_Cache_Header :: struct { magic,revision,key,size,checksum:u64 }
 

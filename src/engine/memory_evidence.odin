@@ -120,6 +120,9 @@ memory_evidence_index :: proc(idx:^Cleanup_Index,o:^Memory_Overview) -> Memory_E
         if exit!= -1 || !ok { continue }
         list:=e.returning_arms[condition.entry]; append(&list,p); e.returning_arms[condition.entry]=list
     }
+    // Each candidate can consume predicate and evidence work before a
+    // preferable branch is found. Use path creation order for every query.
+    for _,&arms in e.returning_arms { slice.sort(arms[:]) }
     for r,i in idx.resets {
         list:=e.resets[r.arena]; append(&list,Evidence_Reset_Candidate{i,0,r.site.guard}); e.resets[r.arena]=list
         for c in r.callers {

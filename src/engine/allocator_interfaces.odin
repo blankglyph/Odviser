@@ -349,6 +349,9 @@ allocator_tracker_arguments :: proc(b:^Cleanup_Builder) {
     targets:=make(map[int][dynamic]Link,b.scratch)
     queue:=make([dynamic]int,b.scratch)
     for id,info in idx.interfaces { if info.kind==.Tracking { append(&queue,id) } }
+    // This queue allocates new handles. Its order also affects which
+    // projected events fit within the existing propagation budget.
+    slice.sort(queue[:])
     seen:=make(map[int]bool,b.scratch)
     for head:=0;head<len(queue);head+=1 {
         id:=queue[head]; if seen[id] { continue }; seen[id]=true
@@ -379,7 +382,10 @@ allocator_tracker_arguments :: proc(b:^Cleanup_Builder) {
     memo:=make(map[Cleanup_Predicate]Cleanup_Predicate,b.scratch)
     Work :: struct { handle,backing,internals,depth:int, kind:Allocator_Event_Kind, flag:Cleanup_Predicate, site:Cleanup_Site }
     pending:=make([dynamic]Work,b.scratch)
-    for id in targets {
+    clear(&queue)
+    for id in targets { append(&queue,id) }
+    slice.sort(queue[:])
+    for id in queue {
         for cfg in idx.interfaces[id].configurations { append(&pending,Work{handle=id,backing=cfg.backing,internals=cfg.internals,kind=.Init,site=cfg.site}) }
         for ev in idx.allocator_events { if ev.handle==id && ev.kind!=.Init {
             append(&pending,Work{handle=id,kind=ev.kind,flag=ev.flag,site=ev.site})
@@ -469,7 +475,14 @@ allocator_resolve_interfaces :: proc(idx:^Cleanup_Index) {
     for id,root in seeds { group:=origins[root]; append(&group,cleanup_fact(id,0)); origins[root]=group }
     search:=Cleanup_Search{index=idx}
     transfers:=Cleanup_Transfers{index=idx,family=.Interfaces,relevant=relevant}
-    for root,inputs in origins {
+    // Preserve the same allocator alternatives and work order on every
+    // invocation, including when several ambient seeds share one root.
+    roots:=[dynamic]int{}
+    for root in origins { append(&roots,root) }
+    slice.sort(roots[:])
+    for root in roots {
+        inputs:=origins[root]
+        slice.sort(inputs[:])
         reach:=cleanup_transfer_flow(&transfers,&search,inputs[:])
         for fact in reach {
             if fact%CLEANUP_LAYERS!=0 { continue }
@@ -496,7 +509,11 @@ allocator_resolve_interfaces :: proc(idx:^Cleanup_Index) {
         info.internals=info.metadata[0] if len(info.metadata)==1 else 0
         info.mixed=len(info.parents)>1
     }
-    for id in idx.interfaces {
+    // Recursive resolution memoizes results and enforces a depth limit.
+    handles:=[dynamic]int{}
+    for id in idx.interfaces { append(&handles,id) }
+    slice.sort(handles[:])
+    for id in handles {
         caps:=allocator_resolve_capabilities(idx,id,0)
         idx.individual_free[id]=allocator_free_mode(caps[.Free]); idx.allocator_limited=idx.allocator_limited || idx.interfaces[id].limited
     }

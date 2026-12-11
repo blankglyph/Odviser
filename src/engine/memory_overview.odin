@@ -532,7 +532,8 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     temp:=new_group(&groups,.Temp,"context.temp_allocator",out)
     temp.allocator.identity=idx.temp_allocator
     append(&temp.seeds,cleanup_fact(idx.temp_allocator,0))
-    for id,site in idx.thread_temps {
+    for id in cleanup_ordered_slots(idx.thread_temps,context.allocator) {
+        site:=idx.thread_temps[id]
         label:=fmt.aprintf("%s temp (started by %s, line %d)",site.label,c.entries[site.entry].name,site.source.line,allocator=out)
         g:=new_group(&groups,.Temp,label,out)
         g.allocator.identity=id; g.allocator.site=site; g.allocator.has_site=true
@@ -565,7 +566,8 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     cleanup_transfer_destroy(&ancestry)
     // The context allocator a procedure receives from outside the project:
     // the heap by default, unless an unindexed caller overrides it.
-    for id,label in idx.boundary_domains {
+    for id in cleanup_ordered_slots(idx.boundary_domains,context.allocator) {
+        label:=idx.boundary_domains[id]
         g:=new_group(&groups,.External,label,out); g.allocator.identity=id; g.mode=.Individual
         append(&g.seeds,cleanup_fact(id,0))
     }
@@ -573,9 +575,11 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     context_group.allocator.identity=idx.heap_allocator; context_group.mode=.Individual
     append(&context_group.seeds,cleanup_fact(idx.heap_allocator,0))
     for ambient in idx.ambients { if len(cleanup_edges(idx.backward,ambient).arcs)==0 { append(&context_group.seeds,cleanup_fact(ambient,0)) } }
+    slice.sort(context_group.seeds[1:])
     context_values:Cleanup_Reached
     referenced:=make(map[int]bool)
-    for id,info in idx.interfaces {
+    for id in cleanup_ordered_slots(idx.interfaces,context.allocator) {
+        info:=idx.interfaces[id]
         kind:=Memory_Allocator_Kind.Caller
         root:=info.storage
         if root==idx.heap_allocator { kind=.Context }
@@ -635,7 +639,8 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     // A formal with no indexed caller has a contract, but its default is
     // only used when a real caller omits that argument.
     allocator_procedures:=make(map[int]bool)
-    for id,param in idx.allocator_parameters {
+    for id in cleanup_ordered_slots(idx.allocator_parameters,context.allocator) {
+        param:=idx.allocator_parameters[id]
         allocator_procedures[param.site.entry]=true
         if !to_site[id] || param.site.entry in callers { continue }
         entry:=&c.entries[param.site.entry]
@@ -780,10 +785,11 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
         if a.kind!=b.kind { return a.kind<b.kind }
         if a.label!=b.label { return a.label<b.label }
         if a.site.source.offset!=b.site.source.offset { return a.site.source.offset<b.site.source.offset }
-        return a.site.order<b.site.order
+        if a.site.order!=b.site.order { return a.site.order<b.site.order }
+        return a.identity<b.identity
     })
     for &g in groups {
-        for a,i in o.allocators { if a.kind==g.allocator.kind && a.label==g.allocator.label && a.site==g.allocator.site { g.index=i; break } }
+        for a,i in o.allocators { if a.identity==g.allocator.identity && a.kind==g.allocator.kind && a.label==g.allocator.label && a.site==g.allocator.site { g.index=i; break } }
     }
     ids:=make(map[int]int)
     for a,i in o.allocators { ids[a.identity]=i }
@@ -1052,8 +1058,12 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
     // of the same value. Values are bindings: reassigning the variable gives
     // it a new value, so `free(p); p = nil` is not followed by a use of p.
     reads_in:=make(map[int][dynamic]int); releases_in:=make(map[int][dynamic]int)
+    // Predicate interning and its budget are shared across entries. Keep
+    // first-release order, including when two entries have identical guards.
+    release_entries:[dynamic]int
     for release,i in idx.releases {
         if allocator_effects[i]!=.Effective { continue }
+        if release.site.entry not_in releases_in { append(&release_entries,release.site.entry) }
         list:=releases_in[release.site.entry]; append(&list,i); releases_in[release.site.entry]=list
     }
     for &use,i in idx.reads {
@@ -1072,9 +1082,10 @@ memory_overview :: proc(idx:^Cleanup_Index,c:^Catalog,order_budget:=MEMORY_ORDER
             reported^[key]=len(o.warnings); append(&o.warnings,w)
         }
     }
-    for _,list in releases_in {
+    for entry in release_entries {
+        list:=releases_in[entry]
         if cleanup_stopping(idx) { o.interrupted=true; o.limited=true; return o }
-        uses:=reads_in[idx.releases[list[0]].site.entry]
+        uses:=reads_in[entry]
         // Only simple values can be filtered by origin. Carry loop and
         // backing alternatives through the original guarded target checks.
         simple:map[int][dynamic]int

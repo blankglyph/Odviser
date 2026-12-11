@@ -101,6 +101,16 @@ class EquivalenceTests(unittest.TestCase):
         self.assertTrue(coverage(s)["limits"])
 
 
+    def test_independent_coverage_flags(self):
+        for flag in ("allocator","scope","interrupted","returned_values","handoffs","type_resolution"):
+            s=snapshot()
+            s["views"][0]["report"][0]["limits"][flag]=True
+            self.assertTrue(coverage(s)["limits"],flag)
+        s=snapshot()
+        s["views"][0]["view"][0]["uncertain"]=[7]
+        self.assertTrue(coverage(s)["uncertainty"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
