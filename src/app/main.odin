@@ -359,13 +359,16 @@ save_editor_on_leave :: proc(a:^Editor) -> string {
 }
 open_graph :: proc(a:^Editor,id:e.Id,keep_navigation:=false) { store_view(a); forget_view_selection(a); a.explorer_selected_path=""; a.view_mode=.VisualCode; a.visual_code_selection_unavailable=false; if !keep_navigation { clear(&a.navigation) }; a.viewing=false; a.entry_key=""; a.body_entry_key=""; a.catalog_selected_index=-1; a.source_location={}; a.relation_overview=false; a.relation_focus=""; a.active_graph=id; g:=current_graph(a); if g!=nil { a.scope=g.root_scope }; a.selected=0; clear(&a.selection); a.inspect_id=0 }
 Source_Open_Destination :: enum { Preview, New_Tab }
-open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Open_Destination.Preview) {
+open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Open_Destination.Preview,expected:string="") {
     new_tab:=destination==.New_Tab
     if !new_tab && a.catalog==nil { supersede_refresh(a) }
     started:=profile_navigation_work_start(a)
     defer profile_navigation_work_end(a,.Source_Open,started)
     buffer:=source_buffer_new()
     data,err:=read_navigation_source(location.file,source_buffer_allocator(buffer),a.persistence.owner)
+    if err=="" && expected!="" && string(data)!=expected {
+        err="Source changed. Refresh Memory to navigate to this allocation."
+    }
     if err!="" {
         source_buffer_release(&buffer)
         if !new_tab {

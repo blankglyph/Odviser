@@ -12,7 +12,9 @@ import e "../engine"
 import ui "../ui"
 
 initialize_editor_workspace :: proc(a:^Editor) {
-    a.workspace={}
+    // A delayed Memory click from the previous project must never match
+    // a new job just because both were the first build in their workspace.
+    a.workspace={cleanup_review={generation=a.cleanup_review.generation}}
     heap:=runtime.default_context().allocator
     a.catalog_expanded.states=make(map[string]bool,heap)
     a.catalog_filter_expanded.states=make(map[string]bool,heap)

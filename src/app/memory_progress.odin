@@ -33,6 +33,7 @@ project_loading_progress :: proc(a:^Editor) -> (label:string,completed,total:int
 }
 
 memory_overview_progress :: proc(a:^Editor,rect:gfx.Rectangle) {
+    sites:=current_memory_sites(a)
     ctx:=&a.ui
     if !panel(ctx,"Memory overview",rect) { return }; defer ui.end_window(ctx)
     row(ctx,34)
@@ -41,4 +42,9 @@ memory_overview_progress :: proc(a:^Editor,rect:gfx.Rectangle) {
     label,completed,total:=project_loading_progress(a)
     if label=="" { label="Waiting for the project index…" }
     draw_job_progress(ctx,bounds,label,completed,total)
+    if sites!=nil { memory_sites_panel(a,sites) }
+    else if job:=a.cleanup_review.pending; job!=nil && !job.verify_only && !sync.atomic_load(&job.stop) {
+        row(ctx,24)
+        ui.draw_control_text(ctx,"Allocation sites unavailable until verified. Warnings pending.",ui.layout_next(ctx),.ACCENT)
+    }
 }

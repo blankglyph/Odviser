@@ -71,6 +71,7 @@ Tab_Request :: struct {
     source:e.Source_Location,
     path:Memory_Graph_Path,
     memory_destination:Maybe(Memory_Investigation_View),
+    site_generation,site_row:int, // pending allocation browser, one-based row
     invalidation_event:int, // one-based selection to apply after restoring the overview tab
 }
 
@@ -475,7 +476,8 @@ service_editor_tab_request :: proc(a:^Editor) {
         a.cleanup_review.page=.Map
         a.status="See where memory comes from and how it is retired, then review allocators, owners and warnings."
     case .MemorySite:
-        open_memory_site(a,request)
+        if request.site_row>0 { open_pending_memory_site(a,request) }
+        else { open_memory_site(a,request) }
     }
 }
 

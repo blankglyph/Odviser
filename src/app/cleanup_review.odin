@@ -38,6 +38,7 @@ Cleanup_Review_View :: struct {
     scope:Memory_Scope_View,
     overview:e.Memory_Overview,
     generation:int,
+    retained_site:Memory_Site_Identity,
     lookup:e.Memory_Evidence_Index,
     paths:map[e.Memory_Evidence_Selection]e.Memory_Evidence,
     overview_section:Overview_Section,
@@ -79,6 +80,9 @@ Cleanup_Review_Build :: struct {
     progress:e.Memory_Progress,
     cache_path:string,
     cache_hit,stale,verify_only,verify_sources:bool,
+    offer_sites,sites_ready,sites_limited:bool,
+    sites:[dynamic]Memory_Source_Site,
+    chosen_site:int, // one-based, UI thread only
     selecting_reset:bool,
     reset,only:int,
     reset_result:e.Cleanup_Findings,
@@ -138,6 +142,10 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
         job.index=e.build_cleanup_index(job.catalog,job.tests,stop=&job.stop,progress=&job.progress,increment=increment,
                                         previous_rows=job.previous_rows,rows=image)
         if sync.atomic_load(&job.stop) { return }
+        if job.offer_sites {
+            publish_memory_sites(job)
+            if job.stale || sync.atomic_load(&job.stop) { return }
+        }
         job.overview=e.memory_overview(&job.index,job.catalog,progress=&job.progress,prepared=&job.lookup)
         job.index.stop=nil
     }
@@ -159,6 +167,7 @@ cleanup_review_worker :: proc(t:^thread.Thread) {
 }
 cleanup_review_loading_text :: proc(v:^Cleanup_Review_View)->string {
     if v.pending==nil { return "Waiting for the project index…" }
+    if sync.atomic_load(&v.pending.stop) { return "Stopping memory analysis…" }
     if v.pending.selecting_reset { return "Tracing reset references…" }
     return memory_progress_label(e.memory_progress_snapshot(&v.pending.progress).stage)
 }
@@ -181,11 +190,14 @@ reap_cleanup_review :: proc(v:^Cleanup_Review_View) {
     if job:=v.pending; job!=nil && sync.atomic_load(&job.stop) && thread.is_done(job.worker) { clear_cleanup_review(v) }
 }
 clear_cleanup_review :: proc(v:^Cleanup_Review_View,keep_rows:=false) {
+    retained_site:Memory_Site_Identity
+    if keep_rows { retained_site=remember_memory_site(v) }
     clear_memory_reviews(&v.reviews)
     has_results:=v.ready
     if job:=v.pending; job!=nil {
         sync.atomic_store(&job.stop,true)
         thread.destroy(job.worker)
+        delete(job.sites)
         e.memory_rows_destroy(&job.rows)
         e.destroy_source_guard(&job.guard)
         if job.verify_only { has_results=true } else { mem.dynamic_arena_destroy(&v.index_arena) }
@@ -204,7 +216,7 @@ clear_cleanup_review :: proc(v:^Cleanup_Review_View,keep_rows:=false) {
     if !keep_rows { e.memory_rows_destroy(&v.rows) }
     preferences:[Overview_Section]struct { filter:Memory_List_Filter, scroll:i32, restore_scroll:bool }
     for &list,section in v.lists { preferences[section]={list.filter,list.scroll,list.restore_scroll} }
-    v^={rows=v.rows,generation=v.generation+1,page=v.page,overview_section=v.overview_section,
+    v^={rows=v.rows,generation=v.generation+1,retained_site=retained_site,page=v.page,overview_section=v.overview_section,
         filter=v.filter,channel_filter=v.channel_filter,show_limits=v.show_limits,handoff_stage=v.handoff_stage}
     for &list,section in v.lists {
         p:=&preferences[section]
@@ -282,6 +294,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
         }
         job.verify_sources=a.local_root!=""
         job.standalone=index==nil
+        job.offer_sites=job.verify_sources && !retained && memory_sites_guarded(a)
         if job.standalone && job.verify_sources { e.begin_source_guard(&job.guard,a.root,&a.catalog.analysis_settings) }
         job.owner=a.persistence.owner
         job.read_only_cache=a.persistence.session_only
@@ -321,6 +334,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     }
     v.pending=nil
     defer free(job,heap)
+    defer delete(job.sites)
     defer delete(job.cache_path,heap)
     if job.selecting_reset {
         v.index.conditions=job.index.conditions
@@ -341,6 +355,7 @@ prepare_cleanup_review :: proc(a:^Editor,preload:=false) {
     v.path_step= -1
     v.item= -1; v.site_reset= -1
     v.reset= -1
+    restore_memory_site(v,job)
     if cleanup_tab_active(a) && v.page==.Resets && len(v.index.resets)>0 {
         request_cleanup_reset(v,0)
         // A restored reset page is ready only after its selection is ready.
@@ -1182,6 +1197,9 @@ memory_detail_sites :: proc(a:^Editor) {
     case .Procedures:
         if v.item>=len(o.procedures) { return }
         p:=&o.procedures[v.item]
+        if v.has_site && subject.kind==.Allocation {
+            row(ctx); ui.caption(ctx,memory_site_status(v,subject.index))
+        }
         row(ctx,44); ui.text(ctx,memory_procedure_detail(a,p^))
         memory_async_group(a,p.async_rows[:])
         memory_indirect_group(a,p.indirect[:])
