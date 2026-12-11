@@ -1,9 +1,11 @@
 package main
 
 import "core:mem"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import e "../engine"
+import ui "../ui"
 
 @test
 source_links_prefer_active_definitions_and_only_follow_unique_inactive_names :: proc(t:^testing.T) {
@@ -72,4 +74,66 @@ source_links_keep_lexical_bindings_and_original_token_offsets :: proc(t:^testing
     fragment.text="different text"
     build_source_links(&catalog,fragment,&targets)
     testing.expect(t,len(targets)==0,"Stale index offsets cannot become clickable")
+}
+
+when ODIN_TEST {
+    @test
+    source_definition_navigation_reveals_active_explorer_row :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena
+        mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t)
+        root:=persistence_fixture(t,home)
+        caller:=e.join_path(root,"main.odin")
+        destination:=e.join_path(root,"run.odin")
+        if !testing.expect(t,os.write_entire_file(caller,"package sample\nmain :: proc() { run() }\n")==nil &&
+                os.write_entire_file(destination,"package sample\nrun :: proc() {}\n")==nil) { return }
+        a:=layout_test_open(t,home,root); defer switch_test_close(a)
+        main:=e.unique_active_catalog_entry(a.catalog,e.cat(a.catalog.root,"::main"))
+        if !testing.expect(t,main!=nil) { return }
+        a.preferred_view_mode=.Source
+        select_catalog_declaration(a,main)
+        source_history_record(a,{})
+        text_set(&a.query,"main")
+        active_tab:=a.tabs.active
+
+        draw_tree :: proc(a:^Editor) {
+            ui.begin(&a.ui)
+            _=ui.begin_window(&a.ui,"Catalog",{0,0,280,140},{.NO_TITLE,.NO_SCROLL})
+            catalog_tree_ui(a)
+            ui.end_window(&a.ui); ui.end(&a.ui)
+        }
+        expect_highlight :: proc(t:^testing.T,a:^Editor,label:string) {
+            draw_tree(a)
+            body:=a.catalog_tree_area
+            for cmd in a.ui.commands {
+                text,ok:=cmd.variant.(ui.Command_Text)
+                if !ok || text.str!=label || !ui.contains(body,text.pos) { continue }
+                for item in a.ui.commands {
+                    rect,filled:=item.variant.(ui.Command_Rect)
+                    if filled && item.clip==body && rect.color==a.ui.style.colors[.SELECTION_BG] && ui.contains(rect.rect,text.pos) { return }
+                }
+            }
+            testing.expectf(t,false,"Expected the Explorer to reveal and highlight %s",label)
+        }
+        draw_tree(a)
+        root_key:=catalog_tree_path_key(.Directory,root)
+        set_catalog_tree_expansion(&a.catalog_filter_expanded,root_key,false)
+        targets:=make(map[int]Source_Definition)
+        content:=a.source_view_content
+        build_source_links(a.catalog,content,&targets)
+        link:=targets[content.first_offset+strings.index(content.text,"run()")]
+        if !testing.expect(t,link.file!=nil && same_path(link.source.file,destination)) { return }
+        source_follow_definition(a,link)
+        source_history_record(a,{})
+        expect_highlight(t,a,"run.odin")
+        testing.expect(t,a.source_view_content.whole_file && !visual_code_view_available(a))
+
+        set_catalog_tree_expansion(&a.catalog_filter_expanded,root_key,false)
+        source_history_move(a,-1)
+        expect_highlight(t,a,"main")
+        source_history_move(a,1)
+        expect_highlight(t,a,"run.odin")
+        testing.expect(t,a.tabs.active==active_tab && len(a.tabs.items)==1 && text_get(&a.query)=="main")
+    }
 }

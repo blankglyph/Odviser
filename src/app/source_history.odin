@@ -109,4 +109,5 @@ source_history_move :: proc(a:^Editor,step:int) {
     a.source_view_reset_scroll=false; a.source_view_reveal_offset=0
     if a.ui.autoscroll.target==cnt { a.ui.autoscroll={} }
     cnt.scroll=p.scroll
+    a.catalog_reveal_workspace=true
 }

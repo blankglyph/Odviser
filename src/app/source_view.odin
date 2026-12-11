@@ -256,6 +256,8 @@ source_follow_definition :: proc(a:^Editor,d:Source_Definition) {
         select_catalog_container(a,.File,d.source.file)
         content=a.source_view_content
     }
+    // Reveal the file in the Explorer even when a same-tab jump opens it.
+    a.catalog_reveal_workspace=true
     if !content.available || content.text!=d.file.src {
         a.status="The source has changed. Reindex to refresh definition links."; return
     }

@@ -207,7 +207,9 @@ catalog_tree_ui :: proc(a:^Editor) {
     workspace:=catalog_workspace_selection(a)
     expand_reveal:^Catalog_Tree_Expansion
     if a.catalog_reveal_workspace {
-        a.catalog_revealed_workspace=own_view_selection(a,workspace)
+        if a.catalog_revealed_workspace!=workspace {
+            a.catalog_revealed_workspace=own_view_selection(a,workspace)
+        }
         expand_reveal=expanded
         if ctx.autoscroll.target==cnt { ctx.autoscroll={} }
     } else if a.catalog_revealed_workspace!=workspace {
