@@ -70,7 +70,7 @@ def instrument(src):
         diag.copy_bytes+=len(row.buffer)*size_of(Cleanup_Arc)
         copy(buffer,row.buffer);"""),
         ("if len(b.links)==0 { return }", "if len(b.links)==0 { return }; diag.buffered+=len(b.links); diag.batch+=1"),
-        ("block:=make([]Cleanup_Arc,size,", "diag.allocations+=1; diag.grow_bytes+=size*size_of(Cleanup_Arc)\n    block:=make([]Cleanup_Arc,size,"),
+        ("block:=make([]Cleanup_Arc,size if idx.row_build==nil else 0,", "diag.allocations+=1; diag.grow_bytes+=size*size_of(Cleanup_Arc)\n    block:=make([]Cleanup_Arc,size if idx.row_build==nil else 0,"),
         ("copy(block[:n],row.buffer[:row.count])", "diag.copy_bytes+=row.count*size_of(Cleanup_Arc); copy(block[:n],row.buffer[:row.count])"))
     patch("memory_rows",
         ("Memory_Row_Image :: struct {", "Memory_Row_Image :: struct {\n    sources:[dynamic]int,"),
@@ -78,16 +78,16 @@ def instrument(src):
         ("delete(image.producers)", "delete(image.sources)\n    delete(image.producers)"),
         ("memory_rows_destroy :: proc(image:^Memory_Row_Image) {", """memory_rows_destroy :: proc(image:^Memory_Row_Image) {
     st:=bench_now(); defer { diag.retire+=int(bench_now()-st) }"""),
-        ("if b!=nil && sync.atomic_sub", "if b!=nil { diag.retired_refs+=1 }; if b!=nil && sync.atomic_sub"),
+        ("if sync.atomic_sub", "diag.retired_refs+=1; if sync.atomic_sub"),
         ("delete(b.arcs,heap)", "diag.retired_blocks+=1; delete(b.arcs,heap)"),
         ("if old!=nil && old.configuration", 'if variant!="repack" && old!=nil && old.configuration'),
-        ("for len(b.prior)<=last {", """diag.binds+=1
+        ("for b.bound<=last {", """diag.binds+=1
     sample:=(diag.binds%1021)==1
     st:i64
     if sample { st=bench_now() }
-    for len(b.prior)<=last {
-        if len(b.prior)==cap(b.prior) { diag.prior_growth+=cap(b.prior)*size_of(int) }"""),
-        ("append(&b.prior,id)\n    }", "append(&b.prior,id); diag.bound+=1\n    }\n    if sample { diag.bind_ns+=int(bench_now()-st) }"),
+    for b.bound<=last {
+        if b.bound%len(Memory_Prior_Page)==0 && len(b.prior)==cap(b.prior) { diag.prior_growth+=cap(b.prior)*size_of(int) }"""),
+        ("memory_prior_append(b,id)\n    }", "memory_prior_append(b,id); diag.bound+=1\n    }\n    if sample { diag.bind_ns+=int(bench_now()-st) }"),
         ("key:=Memory_Row_Key{kind=kind}", "st:=bench_now(); defer { diag.identity+=int(bench_now()-st) }; key:=Memory_Row_Key{kind=kind}"),
         ("f:=memory_rows_extend", """diag.probes+=1
     sample:=(diag.probes%1021)==1
@@ -108,15 +108,15 @@ def instrument(src):
     }"""),
         ("row.buffer=prior.arcs[:n+1]", "accepted=true; row.buffer=prior.arcs[:n+1]"),
         ("out.values=idx.next", """out.values=idx.next
-    diag.prior_capacity=cap(b.prior)*size_of(int)
+    diag.prior_capacity=len(b.prior)*size_of(Memory_Prior_Page)+len(b.wide)*size_of(Memory_Wide_Page)
     diag.before_freeze=bench_resident()
     lap:=bench_now()"""),
-        ("if n<total/2 { usage[slab]=0 }", 'if variant!="loose" && n<total/2 { usage[slab]=0; diag.compacted+=n }'),
+        ("if n<total/2 { usage[slab]={}; continue }", 'if variant!="loose" && n<total/2 { usage[slab]={}; diag.compacted+=n; continue }'),
         ("        out.pages[d]=make", "        if d==0 { diag.usage=int(bench_now()-lap); lap=bench_now() }\n        out.pages[d]=make"),
-        ("sync.atomic_add(&old.block.refs,1)", "sync.atomic_add(&old.block.refs,1); diag.refs+=1"),
+        ("sync.atomic_add(&slab.refs,1)", "sync.atomic_add(&slab.refs,1); diag.refs+=1"),
         ("slab:=new(Memory_Row_Block,heap)", "diag.blocks+=1; diag.slab_bytes+=count*size_of(Cleanup_Arc)+details*size_of(Cleanup_Arc_Detail)\n            slab:=new(Memory_Row_Block,heap)"),
         ("// Publish independent", "diag.pack=int(bench_now()-lap); lap=bench_now()\n    // Publish independent"),
-        ("when MEMORY_BENCH {\n        old_values", "diag.publish=int(bench_now()-lap); lap=bench_now()\n    when MEMORY_BENCH {\n        old_values"),
+        ("when MEMORY_BENCH {\n        bench_storage.image", "diag.publish=int(bench_now()-lap); lap=bench_now()\n    when MEMORY_BENCH {\n        bench_storage.image"),
         ("idx.row_build=nil", "diag.audit=int(bench_now()-lap); diag.after_freeze=bench_resident()\n    idx.row_build=nil"))
     patch("memory_partitions",
         ("memory_wire_dependencies(&w,&idx.increment.current)", "t0:=bench_now(); memory_wire_dependencies(&w,&idx.increment.current); diag.leaf_wire=int(bench_now()-t0)"),

@@ -13,7 +13,11 @@ generation :: proc(root,work:string, /* IMAGES */ ) {
     e.bench_start()
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena)
-    defer mem.dynamic_arena_destroy(&arena)
+    defer {
+        start:=e.bench_now()
+        mem.dynamic_arena_destroy(&arena)
+        fmt.println("ARENA_DROP",e.bench_now()-start)
+    }
     context.allocator=mem.dynamic_arena_allocator(&arena)
     c:=e.build_catalog(root,&e.Config{odin_root=ODIN_ROOT},cache_path=e.index_cache_path(work))
     first:=e.bench_now()
@@ -33,8 +37,11 @@ generation :: proc(root,work:string, /* IMAGES */ ) {
     if !e.save_memory_cache(path,key,&idx,&overview) { os.exit(5) }
     idx.increment=nil
     e.memory_finish_increment(&inc)
+    release:=e.bench_now()
     /* RELEASE */
-    fmt.println("PUBLISHED",e.bench_now())
+    published:=e.bench_now()
+    fmt.println("PUBLISHED",published)
+    fmt.println("RETIRE",published-release)
     e.bench_emit(&c,&idx,&overview,false,first,ready,&arena)
 }
 

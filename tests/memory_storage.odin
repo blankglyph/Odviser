@@ -109,6 +109,14 @@ memory_cache_partition_recovery :: proc(t:^testing.T) {
     if !testing.expect(t,len(forward.arcs)==1 && len(backward.arcs)==1) { return }
     testing.expect_value(t,e.cleanup_at(forward,0).evidence,23)
     testing.expect_value(t,e.cleanup_at(backward,0).call,-777)
+    // The stage has already been written and synced when cancellation is
+    // observed at the publication boundary. Neither file may be replaced.
+    abort:=true
+    for _ in 0..<8 {
+        testing.expect(t,!e.memory_publish_file(path,[]u8{1,2,3},{},&abort))
+        testing.expect(t,!e.memory_publish_file(target,[]u8{4,5,6},{},&abort))
+        testing.expect(t,e.load_memory_cache(path,11,&restored,&saved))
+    }
     // A contending writer and an interrupted result cannot replace this generation.
     identity:=e.canonical_path(path)
     if !testing.expect(t,e.memory_writer_claim(identity)) { return }

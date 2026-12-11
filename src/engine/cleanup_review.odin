@@ -453,8 +453,8 @@ cleanup_link :: proc(idx:^Cleanup_Index,from,to:int,call:=0,path:=0,kind:=Cleanu
         if len(b.links)==CLEANUP_EDGE_BATCH_SIZE { cleanup_flush_edges(idx) }
         return
     }
-    cleanup_insert_edge(&idx.forward,from,arc)
-    cleanup_insert_edge(&idx.backward,to,cleanup_reverse(arc,from,idx.forward.allocator))
+    cleanup_insert_edge(&idx.forward,from,arc,idx.row_build,0)
+    cleanup_insert_edge(&idx.backward,to,cleanup_reverse(arc,from,idx.forward.allocator),idx.row_build,1)
 }
 cleanup_site :: proc(r:^Cleanup_Reader,n:^ast.Node,label:string) -> Cleanup_Site {
     r.order^+=1
@@ -3053,6 +3053,7 @@ build_cleanup_index :: proc(c:^Catalog,include_tests:=false,measure_selectors:=f
     idx:=cleanup_grow_index(c,include_tests,measure_selectors,stop,progress,index_clock,increment,previous_rows,rows,work)
     if idx.row_build!=nil {
         // Early cancellation never publishes temporary graph storage.
+        memory_rows_discard_pending(idx.row_build.out)
         idx.row_build=nil; idx.forward={}; idx.backward={}
     }
     // Only these flat tables are built on the heap. They contain value

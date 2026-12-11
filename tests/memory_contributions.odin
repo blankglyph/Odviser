@@ -74,7 +74,9 @@ memory_contribution_history :: proc(t:^testing.T) {
                 aborted:e.Memory_Row_Image
                 builder:=e.Cleanup_Index{stop=&stop}
                 e.memory_rows_begin(&builder,&current,&aborted,current.configuration,context.allocator)
-                e.memory_partition_bind(builder.row_build,&p.partition.base,record)
+                part:=p.partition
+                base:=e.Memory_Leaf_Capture{start=part.start,proof=part.proof,result=part.result,params=part.params}
+                e.memory_partition_bind(builder.row_build,&base,record)
                 testing.expect_value(t,record.refs,refs+1)
                 builder.next=2
                 e.cleanup_link(&builder,1,2)

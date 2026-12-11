@@ -18,11 +18,13 @@ Memory_Partition_Record :: struct {
     rows:[]Memory_Partition_Row,
 }
 Memory_Partition_Row :: struct {
-    direction,slot,target,count:int,
+    direction,slot,target:u16,
+    count:int,
 }
 Memory_Partition :: struct {
     record:^Memory_Partition_Record,
-    base:Memory_Leaf_Capture,
+    start,proof,result:int,
+    params:[]int,
 }
 
 memory_partition_drop :: proc(p:^Memory_Partition) {
@@ -35,7 +37,8 @@ memory_partition_bind :: proc(b:^Memory_Row_Build,c:^Memory_Leaf_Capture,record:
     a:=mem.dynamic_arena_allocator(b.out.arena)
     part:=new(Memory_Partition,a)
     part.record=record
-    part.base={start=c.start,proof=c.proof,result=c.result,ambient=c.ambient,temp=c.temp,params=slice.clone(c.params,a)}
+    part.start=c.start; part.proof=c.proof; part.result=c.result
+    part.params=slice.clone(c.params,a)
     sync.atomic_add(&record.refs,1)
     b.out.producers[len(b.out.producers)-1].partition=part
 }
@@ -55,21 +58,21 @@ memory_partition_capture :: proc(idx:^Cleanup_Index,c:^Memory_Leaf_Capture,x:^Me
         if i%256==0 && cleanup_stopping(idx) { return }
         for d in 0..<2 {
             slot,target:=link[d],link[1-d]
-            if slot<=0 || slot==LEAF_TEMP || slot==LEAF_AMBIENT { return }
+            if min(slot,target)<=0 || max(slot,target)>int(max(u16)) || slot==LEAF_TEMP || slot==LEAF_AMBIENT { return }
             key:=[2]int{d,slot}
             if n:=at[key]; n>0 {
                 row:=&rows[n-1]
-                if row.target!=target && max(row.target,target)>x.values { return }
+                if int(row.target)!=target && max(int(row.target),target)>x.values { return }
                 row.count+=1
             } else {
-                append(&rows,Memory_Partition_Row{d,slot,target,1})
+                append(&rows,Memory_Partition_Row{u16(d),u16(slot),u16(target),1})
                 at[key]=len(rows)
             }
         }
     }
     for row in rows {
-        g:=idx.forward if row.direction==0 else idx.backward
-        if len(cleanup_edges(g,leaf_value(c,row.slot)).arcs)!=row.count { return }
+        g:=idx.forward if int(row.direction)==0 else idx.backward
+        if len(cleanup_edges(g,leaf_value(c,int(row.slot))).arcs)!=row.count { return }
     }
     heap:=runtime.heap_allocator()
     record:=new(Memory_Partition_Record,heap)
@@ -104,9 +107,10 @@ memory_partition_attach :: proc(idx:^Cleanup_Index,c:^Memory_Leaf_Capture,identi
     b:=idx.row_build
     if b==nil || b.previous.partition==nil || idx.increment.group_capture!=nil { return nil }
     part:=b.previous.partition
+    base:=Memory_Leaf_Capture{start=part.start,result=part.result,params=part.params}
     record:=part.record
     x:=&record.leaf
-    if x.identity!=identity || len(c.params)!=len(part.base.params) || x.values>=max(int)-c.start ||
+    if x.identity!=identity || len(c.params)!=len(part.params) || x.values>=max(int)-c.start ||
        len(x.evidence)>max(int)-c.proof || len(x.aliases)>max(int)-c.borrow ||
        b.out.producers[len(b.out.producers)-1].links!=0 { return nil }
     begin:=bench_now(); defer bench_end(.partition_attach,begin)
@@ -114,27 +118,25 @@ memory_partition_attach :: proc(idx:^Cleanup_Index,c:^Memory_Leaf_Capture,identi
     // Compare the previous generation's actual slot with the range map.
     for row,i in record.rows {
         if i%256==0 && cleanup_stopping(idx) { return nil }
-        id:=leaf_value(c,row.slot)
-        prior:=leaf_value(&part.base,row.slot)
+        id:=leaf_value(c,int(row.slot))
+        prior:=leaf_value(&base,int(row.slot))
         if id<=0 || prior<=0 { return nil }
-        if row.slot>x.values && (id>=len(b.prior) || b.prior[id]!=prior) { return nil }
-        g:=idx.forward if row.direction==0 else idx.backward
+        if int(row.slot)>x.values && (id>=b.bound || memory_prior(b,id)!=prior) { return nil }
+        g:=idx.forward if int(row.direction)==0 else idx.backward
         if len(cleanup_edges(g,id).arcs)!=0 { return nil }
-        pages:=b.old.pages[row.direction]
-        page:=prior/len(Memory_Row_Page)
-        if page>=len(pages) || pages[page]==nil || len(pages[page][prior%len(Memory_Row_Page)].arcs)!=row.count { return nil }
+        if len(memory_image_row(b.old,int(row.direction),prior).arcs)!=row.count { return nil }
     }
     // No cancellation return halfway through installation. The bounded
     // leaf finishes atomically with respect to the private builder.
     for row in record.rows {
-        d:=row.direction
+        d:=int(row.direction)
         g:=&idx.forward if d==0 else &idx.backward
-        id,prior:=leaf_value(c,row.slot),leaf_value(&part.base,row.slot)
-        old:=b.old.pages[d][prior/len(Memory_Row_Page)][prior%len(Memory_Row_Page)]
+        id,prior:=leaf_value(c,int(row.slot)),leaf_value(&base,int(row.slot))
+        old:=memory_image_row(b.old,d,prior)
         shift:=Cleanup_Shift{}
         if prev:=cleanup_shift(b.old.bindings[d],prior); prev!=nil { shift=prev^ }
-        shift.value+=leaf_value(c,row.target)-leaf_value(&part.base,row.target)
-        shift.evidence+=c.proof-part.base.proof
+        shift.value+=leaf_value(c,int(row.target))-leaf_value(&base,int(row.target))
+        shift.evidence+=c.proof-part.proof
         if shift!={} { memory_row_set_shift(b,g,d,id,shift) }
         dest:=cleanup_graph_row(g,id)
         dest^={old.arcs,row.count}
@@ -161,14 +163,14 @@ memory_partition_temps :: proc(idx:^Cleanup_Index,ordered:[]int)->bool {
     root:=idx.temp_allocator
     if len(cleanup_edges(idx.forward,root).arcs)!=0 { return false }
     memory_rows_bind(b,idx.next)
-    reuse:=b.old!=nil && b.old.external_count==len(ordered) && b.prior[root]==root &&
+    reuse:=b.old!=nil && b.old.external_count==len(ordered) && memory_prior(b,root)==root &&
         len(memory_previous_row(b,0,root).arcs)==len(ordered)
     last:=0
     for id,i in ordered {
         if i%1024==0 && cleanup_stopping(idx) { return true }
         if id<=last || len(cleanup_edges(idx.backward,id).arcs)!=0 { return false }
         last=id
-        if reuse && (b.prior[id]!=id || len(memory_previous_row(b,1,id).arcs)!=1) { reuse=false }
+        if reuse && (memory_prior(b,id)!=id || len(memory_previous_row(b,1,id).arcs)!=1) { reuse=false }
     }
     out:=b.out
     out.external_count=len(ordered)

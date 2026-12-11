@@ -67,10 +67,23 @@ Memory_Row_Name :: struct { key,signature:string }
 memory_row_identity :: proc(b:^Memory_Row_Build,e:^Catalog_Entry,kind:Memory_Row_Kind)->Memory_Row_Identity {
     if e==nil { return {} }
     a:=mem.dynamic_arena_allocator(b.out.arena)
+    // A unique declaration's later body/initializer has the same catalog
+    // witness. Keep an ordinal, since the producer vector can move.
+    key:=Memory_Row_Name{e.key,e.signature}
+    if n:=b.names[key]; n<0 && (kind==.Body || kind==.Initializer) {
+        id:=b.out.producers[-n-1].identity
+        if kind==.Body {
+            id.version=strings.clone(source_slice(e.file,e.body),a)
+            b.out.identity_bytes+=len(id.version)
+            bench_add(.row_witness_bytes,len(id.version))
+        }
+        return id
+    } else if n==1 && kind==.Declaration { b.names[key]= -len(b.out.producers)-1 }
     declared:=source_slice(e.file,e.declared_type)
     version:string
     if kind==.Body { version=source_slice(e.file,e.body) }
     else if e.kind!=.Procedure { version=source_slice(e.file,e.value) }
+    bench_add(.row_witness_bytes,len(e.key)+len(e.signature)+len(declared)+len(version)+len(e.foreign_link_name))
     b.out.identity_bytes+=len(e.key)+len(e.signature)+len(declared)+len(version)+len(e.foreign_link_name)
     return {strings.clone(e.key,a),strings.clone(e.signature,a),strings.clone(declared,a),strings.clone(version,a),strings.clone(e.foreign_link_name,a),
             e.kind,e.active,e.conditional,e.project_source,e.test_file,e.foreign_c_abi,e.callable}
@@ -131,12 +144,14 @@ memory_row_set_shift :: proc(b:^Memory_Row_Build,g:^Cleanup_Graph,direction,id:i
     if i>=len(pages^) { resize(pages,i+1) }
     if pages^[i]==nil {
         pages^[i]=new(Cleanup_Shift_Page,a)
+        bench_add(.row_translation_bytes,size_of(Cleanup_Shift_Page))
         b.out.identity_bytes+=size_of(Cleanup_Shift_Page)
     }
     shift:=b.shifts[delta]
     if shift==nil {
         shift=new(Cleanup_Shift,a); shift^=delta
         b.shifts[delta]=shift
+        bench_add(.row_translation_bytes,size_of(Cleanup_Shift))
         b.out.identity_bytes+=size_of(Cleanup_Shift)
     }
     pages^[i][id%len(Cleanup_Shift_Page)]=shift
@@ -144,12 +159,12 @@ memory_row_set_shift :: proc(b:^Memory_Row_Build,g:^Cleanup_Graph,direction,id:i
 
 // A later supporter may invalidate a previously matching prefix. Detach
 // into current-generation coordinates before allowing ordinary append.
-memory_row_detach :: proc(g:^Cleanup_Graph,id:int) {
+memory_row_detach :: proc(g:^Cleanup_Graph,id:int,b:^Memory_Row_Build,d:int) {
     s:=cleanup_shift(g.bindings,id)
     if s==nil { return }
     row:=cleanup_graph_row(g,id)
     old:=Cleanup_Edges{row.buffer[:row.count],s}
-    row.buffer=make([]Cleanup_Arc,row.count+1,g.allocator)
+    row.buffer=memory_row_buffer(b,d,id,row.count+1,g.allocator)
     for arc,i in old.arcs { row.buffer[i]=cleanup_arc(cleanup_bound(old,arc),g.allocator) }
     g.bindings.pages[id/len(Cleanup_Shift_Page)][id%len(Cleanup_Shift_Page)]=nil
 }
@@ -157,12 +172,24 @@ memory_row_detach :: proc(g:^Cleanup_Graph,id:int) {
 memory_row_namespace :: proc(b:^Memory_Row_Build,c:^Catalog) {
     if c==nil { return }
     b.names=make(map[Memory_Row_Name]int,len(c.entries),b.scratch)
-    for &e in c.entries { b.names[{e.key,e.signature}]+=1 }
+    estimate:=len(c.entries)+3
+    for &e in c.entries {
+        b.names[{e.key,e.signature}]+=1
+        if e.project_source && e.active && (e.kind==.Global || e.kind==.Constant || e.kind==.Procedure && e.body!=nil) { estimate+=1 }
+    }
+    reserve(&b.out.producers,estimate)
 }
 
-memory_row_arena :: proc()->^mem.Dynamic_Arena {
+memory_row_arena :: proc(backing:^Bench_Backing,c:^Catalog)->^mem.Dynamic_Arena {
     heap:=runtime.heap_allocator()
     arena:=new(mem.Dynamic_Arena,heap)
-    mem.dynamic_arena_init(arena,heap,heap)
+    a:=bench_backing(backing)
+    // The default out-of-band threshold allocates each 24 KiB reader
+    // page separately. Group pages with the same retirement boundary.
+    // Keep the normal small first block for small projects and fixtures.
+    if c!=nil && len(c.entries)>=len(Cleanup_Graph_Page) {
+        page :: size_of(Cleanup_Graph_Page)
+        mem.dynamic_arena_init(arena,a,a,block_size=32*page,out_band_size=page+1)
+    } else { mem.dynamic_arena_init(arena,a,a) }
     return arena
 }

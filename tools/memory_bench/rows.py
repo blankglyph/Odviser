@@ -128,6 +128,8 @@ def run(exe, folder, target, original, prelink=False, graph_only=False):
     if scans:
         assert len(scans)==2
         observation["scans"]=scans
+    for label in ("RETIRE","ARENA_DROP"):
+        observation[label.lower()+"_ns"] = [int(x.split()[1]) for x in lines if x.startswith(label+" ")]
     observation.update(initial=reports[0],edited=reports[1],published_ns=published,
                        cache_bytes=sum(p.stat().st_size for p in work.rglob("*.bin")))
     return observation

@@ -135,6 +135,7 @@ memory_row_cancel_and_replace :: proc(t:^testing.T) {
         testing.expect_value(t,partial.shared_links,0 if changed else 1)
         stop=true
         e.memory_rows_freeze(&idx)
+        testing.expect(t,!partial.frozen && len(idx.forward.pages)==0 && len(idx.backward.pages)==0)
         e.memory_rows_destroy(&partial)
         testing.expect_value(t,len(e.cleanup_edges(published.forward,30).arcs),2)
         testing.expect_value(t,e.cleanup_at(before,0).evidence,1)

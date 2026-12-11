@@ -32,6 +32,9 @@ Bench_Count :: enum {
     graph_producers,graph_skipped,graph_emitted,graph_compared,graph_synthetic,graph_values,
     graph_forward_written,graph_reverse_written,graph_arcs_packed,graph_temp_allocations,graph_temp_bytes,
     rows_forward_shared, rows_backward_shared, row_bytes, row_obsolete_bytes, row_links_avoided,
+    row_pins,row_previous_bytes,row_shared_slab_bytes,row_slab_count,row_pool_reserved,row_pool_used,row_pool_allocations,
+    row_directory_bytes,row_owner_bytes,row_ref_bytes,row_translation_bytes,row_producer_bytes,row_producer_spare,
+    row_prior_bytes,row_witness_bytes,row_record_bytes,row_record_reserved,row_evidence_bytes,row_forward_bytes,row_reverse_bytes,
     row_identity_bytes,row_translated,row_translated_arcs,row_ambiguous,row_rejected,
     row_values_new, row_values_removed, row_values_bound, row_links_new, row_links_removed, row_links_replaced,
     transfer_queries, transfer_hits, transfer_entries, transfer_rows, transfer_retries, transfer_order_declines, transfer_one_off,
@@ -62,7 +65,7 @@ when MEMORY_BENCH {
         elapsed_ns,collect_ns:i64, limited:bool,
     }
     Bench_Storage :: struct {
-        root, overview, builder: Bench_Region,
+        root, overview, builder, image: Bench_Region,
         worker_outputs:[dynamic]Bench_Region,
         slice_workers,name_workers:int,
         reach_workers,followup_workers,store_workers,origin_workers,order_workers,lifetime_workers:int,

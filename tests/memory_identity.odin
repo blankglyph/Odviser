@@ -72,7 +72,7 @@ memory_identity_history :: proc(t:^testing.T) {
         next:e.Memory_Row_Image
         idx:=identity_fixture(&old,&next,base,proof,path,change)
         if i>0 {
-            prev:=old.pages[0][(last+2)/1024][(last+2)%1024]
+            prev:=e.memory_image_row(&old,0,last+2)
             row:=e.cleanup_edges(idx.forward,base+2)
             testing.expect(t,raw_data(row.arcs)==raw_data(prev.arcs))
             testing.expect(t,next.shared_forward>=29 && next.shared_backward>=29)

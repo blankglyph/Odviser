@@ -63,10 +63,10 @@ cleanup_graph_row :: #force_inline proc(g:^Cleanup_Graph,value:int) -> ^Cleanup_
     if g.pages[page]==nil { g.pages[page]=new(Cleanup_Graph_Page,g.pages.allocator) }
     return &g.pages[page][value%len(Cleanup_Graph_Page)]
 }
-cleanup_insert_edge :: proc(g:^Cleanup_Graph,value:int,edge:Cleanup_Arc) {
+cleanup_insert_edge :: proc(g:^Cleanup_Graph,value:int,edge:Cleanup_Arc,b:^Memory_Row_Build,d:int) {
     row:=cleanup_graph_row(g,value)
     if row.count==len(row.buffer) {
-        buffer:=make([]Cleanup_Arc,max(1,2*row.count),g.allocator)
+        buffer:=memory_row_buffer(b,d,value,max(1,2*row.count),g.allocator)
         bench_add(.graph_temp_allocations,1); bench_add(.graph_temp_bytes,len(buffer)*size_of(Cleanup_Arc))
         copy(buffer,row.buffer); row.buffer=buffer
     }
@@ -78,7 +78,7 @@ cleanup_insert_edge :: proc(g:^Cleanup_Graph,value:int,edge:Cleanup_Arc) {
 // Pack a bounded batch of affected rows into one allocation, retaining the
 // original append order in both directions (including parallel call edges).
 Cleanup_Buffered_Link :: struct { from:int, edge:Cleanup_Arc }
-Cleanup_Pending_Row :: struct { row:^Cleanup_Adjacency, original:int }
+Cleanup_Pending_Row :: struct { row:^Cleanup_Adjacency, original,endpoint:int }
 Cleanup_Edge_Batch :: struct { links:[dynamic]Cleanup_Buffered_Link, rows:[dynamic]Cleanup_Pending_Row }
 CLEANUP_EDGE_BATCH_SIZE :: 32_768
 
@@ -92,12 +92,12 @@ cleanup_flush_edges :: proc(idx:^Cleanup_Index) {
         return
     }
     for link in b.links {
-        for row in ([2]^Cleanup_Adjacency{cleanup_graph_row(&idx.forward,link.from),cleanup_graph_row(&idx.backward,abs(link.edge.endpoint))}) {
+        for row,d in ([2]^Cleanup_Adjacency{cleanup_graph_row(&idx.forward,link.from),cleanup_graph_row(&idx.backward,abs(link.edge.endpoint))}) {
             // During this exclusive sizing pass, negative counts mark a
             // touched row and encode minus its final length. No reader
             // sees the mark. Restore every length before writing links.
             if row.count>=0 {
-                append(&b.rows,Cleanup_Pending_Row{row,row.count})
+                append(&b.rows,Cleanup_Pending_Row{row,row.count,link.from if d==0 else -abs(link.edge.endpoint)})
                 row.count= -row.count
             }
             row.count-=1
@@ -108,13 +108,16 @@ cleanup_flush_edges :: proc(idx:^Cleanup_Index) {
         required:= -item.row.count
         if required>len(item.row.buffer) { size+=max(required,2*item.original) }
     }
-    block:=make([]Cleanup_Arc,size,idx.forward.allocator)
+    block:=make([]Cleanup_Arc,size if idx.row_build==nil else 0,idx.forward.allocator)
     bench_add(.graph_temp_allocations,1); bench_add(.graph_temp_bytes,size*size_of(Cleanup_Arc))
     for item in b.rows {
         row:=item.row
         required:= -row.count; row.count=item.original
         if required<=len(row.buffer) { continue }
         n:=max(required,2*row.count)
+        if idx.row_build!=nil {
+            block=memory_row_buffer(idx.row_build,int(item.endpoint<0),abs(item.endpoint),n,idx.forward.allocator)
+        }
         copy(block[:n],row.buffer[:row.count])
         row.buffer=block[:n]; block=block[n:]
     }

@@ -10,7 +10,9 @@ import "core:time"
 
 // One process, alternating disposable projects. Rebuild with the same catalog,
 // retire the arena on refresh, cancel during indexing, then reopen the cache.
+RESIDENT :: #config(ODVISER_MEMORY_ROWS,false)
 Task :: struct {
+    old,out:^e.Memory_Row_Image,
     catalog:^e.Catalog,
     arena:^mem.Dynamic_Arena,
     progress:e.Memory_Progress,
@@ -20,8 +22,8 @@ Task :: struct {
 cancel_worker :: proc(t:^thread.Thread) {
     job:=(^Task)(t.data)
     context.allocator=mem.dynamic_arena_allocator(job.arena)
-    idx:=e.build_cleanup_index(job.catalog,stop=&job.stop,progress=&job.progress)
-    if job.target!=.Procedures {
+    idx:=e.build_cleanup_index(job.catalog,stop=&job.stop,progress=&job.progress,previous_rows=job.old,rows=job.out)
+    if job.target!=.Procedures && job.target!=.Linking {
         overview:=e.memory_overview(&idx,job.catalog,progress=&job.progress)
         job.interrupted=overview.interrupted && overview.limited
     }
@@ -36,43 +38,71 @@ when e.MEMORY_BENCH {
         assert(len(c.entries)>0)
         path:=e.memory_cache_path(work,false)
         key:=e.memory_cache_key(&c,false)
-        for phase in ([]string{"fresh","refresh","cancel","cancel_search","cancel_hazards","cache"}) {
+        published:e.Memory_Row_Image
+        defer e.memory_rows_destroy(&published)
+        for phase in ([]string{"fresh","refresh","cancel","cancel_link","cancel_search","cancel_hazards","cache"}) {
+            if phase=="cancel_link" && !RESIDENT { continue }
+            candidate:e.Memory_Row_Image
+            old,out:^e.Memory_Row_Image
+            when RESIDENT { old=&published; out=&candidate }
             backing:e.Bench_Backing
             blocks:=e.bench_backing(&backing)
             arena:mem.Dynamic_Arena
             mem.dynamic_arena_init(&arena,blocks,blocks)
             start:=e.bench_resident()
-            if phase=="cancel" || phase=="cancel_search" || phase=="cancel_hazards" {
-                job:=Task{catalog=&c,arena=&arena,target=.Procedures}
+            if phase=="cancel" || phase=="cancel_link" || phase=="cancel_search" || phase=="cancel_hazards" {
+                job:=Task{catalog=&c,arena=&arena,target=.Procedures,old=old,out=out}
+                if phase=="cancel_link" { job.target=.Linking }
                 if phase=="cancel_search" { job.target=.Allocators }
                 if phase=="cancel_hazards" { job.target=.Hazards }
-                worker:=thread.create(cancel_worker)
-                worker.data=&job; thread.start(worker)
-                for !thread.is_done(worker) {
-                    sample:=e.memory_progress_snapshot(&job.progress)
-                    if sample.stage>=job.target && (sample.stage!=.Allocators || sample.completed>0) {
-                        sync.atomic_store(&job.stop,true)
-                        break
+                // A small project can finish linking inside a single sleep.
+                // Retry a missed window with fresh private storage. A finished
+                // candidate never counts as a canceled linker.
+                for attempt in 0..<4 {
+                    worker:=thread.create(cancel_worker)
+                    worker.data=&job; thread.start(worker)
+                    for !thread.is_done(worker) {
+                        sample:=e.memory_progress_snapshot(&job.progress)
+                        if sample.stage>=job.target && (sample.stage!=.Allocators || sample.completed>0) {
+                            sync.atomic_store(&job.stop,true)
+                            break
+                        }
+                        if job.target==.Linking || sample.stage>=.Preparing_Analysis { thread.yield() }
+                        else { time.sleep(time.Millisecond) }
                     }
-                    if sample.stage>=.Preparing_Analysis { thread.yield() }
-                    else { time.sleep(time.Millisecond) }
+                    thread.join(worker); thread.destroy(worker)
+                    if job.target!=.Linking || job.stop && !candidate.frozen { break }
+                    assert(attempt<3)
+                    e.memory_rows_destroy(&candidate)
+                    mem.dynamic_arena_free_all(&arena)
+                    job.stop=false; job.progress={}
                 }
-                thread.join(worker); thread.destroy(worker)
-                assert(job.stop && (job.target==.Procedures || job.interrupted))
+                assert(job.stop && (job.target==.Procedures || job.target==.Linking || job.interrupted))
             } else {
                 context.allocator=mem.dynamic_arena_allocator(&arena)
                 idx:e.Cleanup_Index
                 overview:e.Memory_Overview
                 lookup:e.Memory_Evidence_Index
                 if phase=="cache" {
+                    e.memory_rows_destroy(&published)
                     assert(e.load_memory_cache(path,key,&idx,&overview))
                     lookup=e.memory_evidence_index(&idx,&overview)
                 } else {
-                    idx=e.build_cleanup_index(&c)
+                    idx=e.build_cleanup_index(&c,previous_rows=old,rows=out)
+                    when RESIDENT {
+                        assert(candidate.frozen)
+                        if phase=="refresh" { assert(candidate.shared_links>0) }
+                        e.memory_rows_destroy(&published)
+                        published=candidate; candidate={}
+                    }
                     overview=e.memory_overview(&idx,&c,prepared=&lookup)
                     if phase=="fresh" { assert(e.save_memory_cache(path,key,&idx,&overview)) }
                 }
                 assert(!overview.interrupted && len(idx.allocations)==len(overview.allocations))
+            }
+            when RESIDENT {
+                e.memory_rows_destroy(&candidate)
+                for block in published.blocks { assert(block.refs==1) }
             }
             live:=e.bench_region(&backing).live
             ready:=e.bench_resident()

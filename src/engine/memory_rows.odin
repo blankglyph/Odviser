@@ -11,6 +11,7 @@ import "core:sync"
 Memory_Row_Image :: struct {
     configuration:u64,
     arena:^mem.Dynamic_Arena,
+    backing:^Bench_Backing,
     end:Memory_Local_Bases,
     frozen:bool,
     bindings:[2]^Cleanup_Bindings,
@@ -19,6 +20,8 @@ Memory_Row_Image :: struct {
     attached,attached_edges,attached_values,attached_rows,comparisons,emitted,synthetic:int,
     external_count,external_shared:int,
     pages:[2][]^Memory_Row_Page,
+    blocks:[dynamic]^Memory_Row_Block,
+    pending:[2]Memory_Row_Pool,
     values,links,shared_values,shared_links,shared_forward,shared_backward:int,
     live_bytes,obsolete_bytes:int,
 }
@@ -38,36 +41,81 @@ Memory_Row_Block :: struct {
     refs:int,
 }
 Memory_Row :: struct { arcs:[]Cleanup_Arc, block:^Memory_Row_Block, bytes:int }
-Memory_Row_Page :: [len(Cleanup_Graph_Page)]Memory_Row
+// A page borrows the image's reader directory. Each nonempty slot names
+// one of at most 1024 slabs. A saturated detail count is an escape, never
+// a truncated byte count. Counts and graph endpoints remain native ints.
+Memory_Row_Page :: struct {
+    rows:^Cleanup_Graph_Page,
+    owners:[dynamic]^Memory_Row_Block,
+    wide:[]int,
+    slots:[len(Cleanup_Graph_Page)]struct { owner,details:u16 },
+}
+#assert(len(Cleanup_Graph_Page)<=max(u16))
+Memory_Row_Usage :: struct { live:int, page:^Memory_Row_Page, owner:u16 }
+
+memory_image_row :: #force_inline proc(image:^Memory_Row_Image,direction,id:int)->Memory_Row {
+    pages:=image.pages[direction]
+    i,j:=id/len(Cleanup_Graph_Page),id%len(Cleanup_Graph_Page)
+    if id<=0 || i>=len(pages) || pages[i]==nil { return {} }
+    page:=pages[i]
+    slot:=page.slots[j]
+    if slot.owner==0 { return {} }
+    arcs:=page.rows[j].buffer
+    details:=int(slot.details)
+    if slot.details==max(u16) { details=page.wide[j] }
+    bytes:=len(arcs)*size_of(Cleanup_Arc)+details*size_of(Cleanup_Arc_Detail)
+    return {arcs,page.owners[slot.owner-1],bytes}
+}
 Memory_Row_Build :: struct {
     old,out:^Memory_Row_Image,
     producers:map[Memory_Row_Key]int,
     names:map[Memory_Row_Name]int,
     shifts:map[Cleanup_Shift]^Cleanup_Shift,
     // Current dense ID -> previous candidate, zero for an unmatched endpoint.
-    prior:[dynamic]int,
+    prior:[dynamic]^Memory_Prior_Page,
+    wide:[dynamic]^Memory_Wide_Page,
+    bound:int,
     previous:Memory_Row_Producer,
     matches:[dynamic]int, // scratch, current producer -> prior producer + 1
     scratch:mem.Allocator,
 }
 
+// Grow only the directory. The previous image determines whether every
+// possible mapping fits, independently of the new image's size.
+Memory_Prior_Page :: [4096]u32
+Memory_Wide_Page :: [len(Memory_Prior_Page)]int
+memory_prior_append :: #force_inline proc(b:^Memory_Row_Build,id:int) {
+    i,j:=b.bound/len(Memory_Prior_Page),b.bound%len(Memory_Prior_Page)
+    if u64(b.old.values)<=u64(max(u32)) {
+        if j==0 { append(&b.prior,new(Memory_Prior_Page,b.scratch)) }
+        assert(id>=0 && id<=b.old.values)
+        b.prior[i][j]=u32(id)
+    } else {
+        if j==0 { append(&b.wide,new(Memory_Wide_Page,b.scratch)) }
+        b.wide[i][j]=id
+    }
+    b.bound+=1
+}
+
+memory_prior :: #force_inline proc(b:^Memory_Row_Build,id:int)->int {
+    i,j:=id/len(Memory_Prior_Page),id%len(Memory_Prior_Page)
+    if len(b.wide)>0 { return b.wide[i][j] }
+    return int(b.prior[i][j])
+}
+
 memory_rows_destroy :: proc(image:^Memory_Row_Image) {
     heap:=runtime.heap_allocator()
-    for pages in image.pages {
-        for page in pages {
-            if page==nil { continue }
-            for row in page {
-                b:=row.block
-                if b!=nil && sync.atomic_sub(&b.refs,1)==1 {
-                    delete(b.arcs,heap); delete(b.details,heap); free(b,heap)
-                }
-            }
-            free(page,heap)
+    memory_rows_discard_pending(image)
+    for b in image.blocks {
+        if sync.atomic_sub(&b.refs,1)==1 {
+            delete(b.arcs,heap); delete(b.details,heap); free(b,heap)
         }
-        delete(pages,heap)
     }
     for p in image.producers { memory_partition_drop(p.partition) }
     if image.arena!=nil { mem.dynamic_arena_destroy(image.arena); free(image.arena,heap) }
+    when MEMORY_BENCH {
+        if image.backing!=nil { bench_release(image.backing); free(image.backing,heap) }
+    }
     delete(image.producers)
     image^={}
 }
@@ -80,14 +128,14 @@ memory_rows_bind :: proc(b:^Memory_Row_Build,last:int) {
     p:=&b.out.producers[len(b.out.producers)-1]
     p.count=last-p.start
     if b.old==nil { return }
-    if len(b.prior)>last { return }
+    if b.bound>last { return }
     start:=bench_now(); defer bench_end(.row_rebind,start)
-    for len(b.prior)<=last {
-        ordinal:=len(b.prior)-p.start
+    for b.bound<=last {
+        ordinal:=b.bound-p.start
         id:=0
         if ordinal>0 && ordinal<=b.previous.count { id=b.previous.start+ordinal }
         if id!=0 { b.out.shared_values+=1 }
-        append(&b.prior,id)
+        memory_prior_append(b,id)
     }
 }
 memory_rows_owner :: proc(idx:^Cleanup_Index,kind:Memory_Row_Kind,e:^Catalog_Entry=nil) {
@@ -113,7 +161,8 @@ memory_rows_owner :: proc(idx:^Cleanup_Index,kind:Memory_Row_Kind,e:^Catalog_Ent
 memory_rows_begin :: proc(idx:^Cleanup_Index,old,out:^Memory_Row_Image,configuration:u64,scratch:mem.Allocator,c:^Catalog=nil) {
     assert(old!=out && len(out.producers)==0)
     out.configuration=configuration
-    out.arena=memory_row_arena()
+    when MEMORY_BENCH { out.backing=new(Bench_Backing,runtime.heap_allocator()) }
+    out.arena=memory_row_arena(out.backing,c)
     out.producers.allocator=runtime.heap_allocator()
     b:=new(Memory_Row_Build,scratch)
     b.out=out; b.scratch=scratch
@@ -128,24 +177,24 @@ memory_rows_begin :: proc(idx:^Cleanup_Index,old,out:^Memory_Row_Image,configura
         }
         b.matches=make([dynamic]int,0,len(old.producers),scratch)
         b.prior.allocator=scratch
-        append(&b.prior,0)
+        b.wide.allocator=scratch
+        memory_prior_append(b,0)
     }
     bench_end(.row_identity,identity_begin)
     idx.row_build=b
     idx.forward.allocator=scratch; idx.backward.allocator=scratch
-    idx.forward.pages.allocator=context.allocator; idx.backward.pages.allocator=context.allocator
+    a:=mem.dynamic_arena_allocator(out.arena)
+    idx.forward.pages.allocator=a; idx.backward.pages.allocator=a
+    out.blocks.allocator=a
+    for &pool in out.pending { pool.pages.allocator=runtime.heap_allocator() }
     memory_rows_owner(idx,.Builtins)
     // The default allocator IDs already exist when builder scratch opens.
     out.producers[0].start=0
 }
 
 memory_previous_row :: #force_inline proc(b:^Memory_Row_Build,direction,id:int)->Memory_Row {
-    if b.old==nil || id<=0 || id>=len(b.prior) { return {} }
-    previous:=b.prior[id]
-    pages:=b.old.pages[direction]
-    page:=previous/len(Memory_Row_Page)
-    if previous==0 || page>=len(pages) || pages[page]==nil { return {} }
-    return pages[page][previous%len(Memory_Row_Page)]
+    if b.old==nil || id<=0 || id>=b.bound { return {} }
+    return memory_image_row(b.old,direction,memory_prior(b,id))
 }
 
 // Expose exactly the supported prefix. Giving a borrowed slice no spare
@@ -160,12 +209,12 @@ memory_rows_extend :: proc(b:^Memory_Row_Build,g:^Cleanup_Graph,direction,id:int
     // Do not bind a deleted destination to a new occupant of its dense slot.
     // Producer matching selects candidates only. Each occurrence still has
     // to be supported by the fresh stream in its original order.
-    old:=Cleanup_Edges{prior.arcs,cleanup_shift(b.old.bindings[direction],b.prior[id])}
+    old:=Cleanup_Edges{prior.arcs,cleanup_shift(b.old.bindings[direction],memory_prior(b,id))}
     when MEMORY_BENCH { b.out.comparisons+=1 }
     before:=cleanup_at(old,n)
-    if edge.to>=len(b.prior) || b.prior[edge.to]!=before.to { return false }
+    if edge.to>=b.bound || memory_prior(b,edge.to)!=before.to { return false }
     if edge.call!=0 {
-        if edge.call==min(int) || abs(edge.call)>=len(b.prior) || b.prior[abs(edge.call)]!=abs(before.call) { return false }
+        if edge.call==min(int) || abs(edge.call)>=b.bound || memory_prior(b,abs(edge.call))!=abs(before.call) { return false }
     }
     // The common case is an event allocated by the active producer.
     // Its ordinal must agree as well as its wire representation.
@@ -190,27 +239,31 @@ memory_rows_extend :: proc(b:^Memory_Row_Build,g:^Cleanup_Graph,direction,id:int
 
 memory_rows_link :: proc(idx:^Cleanup_Index,from:int,edge:Cleanup_Edge) {
     b:=idx.row_build
-    if len(b.prior)<=max(from,edge.to,abs(edge.call)) { memory_rows_bind(b,idx.next) }
+    if b.bound<=max(from,edge.to,abs(edge.call)) { memory_rows_bind(b,idx.next) }
     reverse:=edge
     reverse.to=from; reverse.call= -edge.call
     f:=memory_rows_extend(b,&idx.forward,0,from,edge)
     r:=memory_rows_extend(b,&idx.backward,1,edge.to,reverse)
     if f && r { b.out.shared_links+=1; return }
-    if !f { memory_row_detach(&idx.forward,from) }
-    if !r { memory_row_detach(&idx.backward,edge.to) }
+    if !f { memory_row_detach(&idx.forward,from,b,0) }
+    if !r { memory_row_detach(&idx.backward,edge.to,b,1) }
     if !f {
         arc:=cleanup_arc(edge,idx.forward.allocator)
-        cleanup_insert_edge(&idx.forward,from,arc)
-        if !r { cleanup_insert_edge(&idx.backward,edge.to,cleanup_reverse(arc,from,idx.forward.allocator)) }
+        cleanup_insert_edge(&idx.forward,from,arc,b,0)
+        if !r { cleanup_insert_edge(&idx.backward,edge.to,cleanup_reverse(arc,from,idx.forward.allocator),b,1) }
     } else {
-        cleanup_insert_edge(&idx.backward,edge.to,cleanup_arc(reverse,idx.backward.allocator))
+        cleanup_insert_edge(&idx.backward,edge.to,cleanup_arc(reverse,idx.backward.allocator),b,1)
     }
 }
 
-memory_row_bytes :: proc(arcs:[]Cleanup_Arc)->int {
-    n:=len(arcs)*size_of(Cleanup_Arc)
-    for a in arcs { if a.endpoint<0 { n+=size_of(Cleanup_Arc_Detail) } }
-    return n
+memory_row_slot :: proc(page:^Memory_Row_Page,j:int,owner:u16,details:int) {
+    if details>=int(max(u16)) {
+        if page.wide==nil { page.wide=make([]int,len(page.slots),page.owners.allocator) }
+        page.wide[j]=details
+        page.slots[j]={owner,max(u16)}
+        return
+    }
+    page.slots[j]={owner,u16(details)}
 }
 
 // Pack only replacement rows. Every slab owns its details, so one shared
@@ -223,42 +276,71 @@ memory_rows_freeze :: proc(idx:^Cleanup_Index) {
     out.values=idx.next
     out.end=memory_local_bases(idx)
     heap:=runtime.heap_allocator()
-    usage:=make(map[^Memory_Row_Block]int,b.scratch)
-    for g,d in ([2]^Cleanup_Graph{&idx.forward,&idx.backward}) {
-        for page,i in g.pages {
-            if page==nil { continue }
-            if cleanup_stopping(idx) { return }
-            for &row,j in page {
-                if row.count==0 { continue }
-                old:=memory_previous_row(b,d,i*len(Memory_Row_Page)+j)
-                if row.count==len(old.arcs) && raw_data(row.buffer)==raw_data(old.arcs) {
-                    usage[old.block]+=old.bytes
+    a:=mem.dynamic_arena_allocator(out.arena)
+    defer {
+        // A canceled low-level build must not expose pointers to released
+        // scratch chunks or borrowed prefixes, even before its caller joins.
+        if !out.frozen { idx.forward={}; idx.backward={} }
+        memory_rows_discard_pending(out)
+    }
+    if cleanup_stopping(idx) { return }
+    usage:=make(map[^Memory_Row_Block]Memory_Row_Usage,b.scratch)
+    if b.old!=nil {
+        for g,d in ([2]^Cleanup_Graph{&idx.forward,&idx.backward}) {
+            for page,i in g.pages {
+                if page==nil { continue }
+                if cleanup_stopping(idx) { return }
+                for &row,j in page {
+                    if row.count==0 { continue }
+                    old:=memory_previous_row(b,d,i*len(Cleanup_Graph_Page)+j)
+                    if row.count==len(old.arcs) && raw_data(row.buffer)==raw_data(old.arcs) {
+                        if u:=&usage[old.block]; u!=nil { u.live+=old.bytes }
+                        else { usage[old.block]={live=old.bytes} }
+                    }
                 }
             }
         }
-    }
-    for slab,n in usage {
-        total:=len(slab.arcs)*size_of(Cleanup_Arc)+len(slab.details)*size_of(Cleanup_Arc_Detail)
-        if n<total/2 { usage[slab]=0 }
-        else { out.obsolete_bytes+=total-n }
+        // Pin in prior directory order, once per image, including partial
+        // builds. Destruction never depends on how many pages were packed.
+        for slab in b.old.blocks {
+            n:=usage[slab].live
+            if n==0 { continue }
+            total:=len(slab.arcs)*size_of(Cleanup_Arc)+len(slab.details)*size_of(Cleanup_Arc_Detail)
+            if n<total/2 { usage[slab]={}; continue }
+            sync.atomic_add(&slab.refs,1)
+            append(&out.blocks,slab)
+            out.obsolete_bytes+=total-n
+            bench_add(.row_shared_slab_bytes,total)
+        }
+        bench_add(.row_pins,len(out.blocks))
+        bench_add(.row_previous_bytes,b.old.live_bytes+b.old.obsolete_bytes)
     }
     for g,d in ([2]^Cleanup_Graph{&idx.forward,&idx.backward}) {
-        out.pages[d]=make([]^Memory_Row_Page,len(g.pages),heap)
+        out.pages[d]=make([]^Memory_Row_Page,len(g.pages),a)
         for page,i in g.pages {
-            if page==nil { continue }
             if cleanup_stopping(idx) { return }
-            dest:=new(Memory_Row_Page,heap)
+            if i%ROW_POOL_PAGES==0 && i!=0 { memory_row_release(&out.pending[d],i/ROW_POOL_PAGES-1) }
+            if page==nil { continue }
+            dest:=new(Memory_Row_Page,a)
+            dest.rows=page
+            dest.owners.allocator=a
             out.pages[d][i]=dest
             count,details:=0,0
             for &row,j in page {
                 if row.count==0 { continue }
-                old:=memory_previous_row(b,d,i*len(Memory_Row_Page)+j)
-                if row.count==len(old.arcs) && raw_data(row.buffer)==raw_data(old.arcs) && usage[old.block]>0 {
-                    dest[j]=old
-                    if cleanup_shift(g.bindings,i*len(Memory_Row_Page)+j)!=nil {
+                id:=i*len(Cleanup_Graph_Page)+j
+                old:=memory_previous_row(b,d,id)
+                if row.count==len(old.arcs) && raw_data(row.buffer)==raw_data(old.arcs) && usage[old.block].live>0 {
+                    u:=&usage[old.block]
+                    if u.page!=dest {
+                        append(&dest.owners,old.block)
+                        u.page=dest; u.owner=u16(len(dest.owners))
+                    }
+                    annotations:=(old.bytes-row.count*size_of(Cleanup_Arc))/size_of(Cleanup_Arc_Detail)
+                    memory_row_slot(dest,j,u.owner,annotations)
+                    if cleanup_shift(g.bindings,id)!=nil {
                         out.translated+=1; out.translated_arcs+=row.count
                     }
-                    sync.atomic_add(&old.block.refs,1)
                     if d==0 { out.shared_forward+=1 } else { out.shared_backward+=1 }
                     out.live_bytes+=old.bytes
                     continue
@@ -270,30 +352,63 @@ memory_rows_freeze :: proc(idx:^Cleanup_Index) {
             if count==0 { continue }
             bench_add(.graph_arcs_packed,count)
             slab:=new(Memory_Row_Block,heap)
+            slab.refs=1
+            append(&out.blocks,slab)
+            append(&dest.owners,slab)
             slab.arcs=make([]Cleanup_Arc,count,heap)
             slab.details=make([]Cleanup_Arc_Detail,details,heap)
             out.live_bytes+=count*size_of(Cleanup_Arc)+details*size_of(Cleanup_Arc_Detail)
             at,detail:=0,0
             for &row,j in page {
-                if row.count==0 || dest[j].block!=nil { continue }
+                if row.count==0 || dest.slots[j].owner!=0 { continue }
                 arcs:=slab.arcs[at:at+row.count]; at+=row.count
                 copy(arcs,row.buffer[:row.count])
-                for &a in arcs {
-                    if a.endpoint>=0 { continue }
-                    slab.details[detail]=a.detail^
-                    a.detail=&slab.details[detail]; detail+=1
+                first:=detail
+                for &arc in arcs {
+                    if arc.endpoint>=0 { continue }
+                    slab.details[detail]=arc.detail^
+                    arc.detail=&slab.details[detail]; detail+=1
                 }
-                slab.refs+=1
                 row.buffer=arcs
-                dest[j]={arcs,slab,memory_row_bytes(arcs)}
+                memory_row_slot(dest,j,u16(len(dest.owners)),detail-first)
             }
         }
+        if len(g.pages)>0 { memory_row_release(&out.pending[d],(len(g.pages)-1)/ROW_POOL_PAGES) }
     }
     // Publish independent descriptors in place. Directory pages were
-    // allocated from the result arena. Each nonempty buffer now points
+    // allocated from the image arena. Each nonempty buffer now points
     // either into a retained immutable slab or its packed replacement.
     idx.forward.allocator=context.allocator; idx.backward.allocator=context.allocator
     when MEMORY_BENCH {
+        bench_storage.image=bench_region(out.backing)
+        bench_add(.row_slab_count,len(out.blocks))
+        bench_add(.row_ref_bytes,len(out.blocks)*size_of(int))
+        bench_add(.row_prior_bytes,len(b.prior)*size_of(Memory_Prior_Page)+len(b.wide)*size_of(Memory_Wide_Page))
+        bench_add(.row_producer_bytes,len(out.producers)*size_of(Memory_Row_Producer))
+        bench_add(.row_producer_spare,(cap(out.producers)-len(out.producers))*size_of(Memory_Row_Producer))
+        bench_add(.row_evidence_bytes,len(idx.evidence)*size_of(Memory_Evidence_Step))
+        for &producer in out.producers {
+            if p:=producer.partition; p!=nil {
+                r:=p.record
+                bench_add(.row_record_bytes,memory_leaf_size(&r.leaf)+len(r.rows)*size_of(Memory_Partition_Row)+size_of(Memory_Partition_Record)-size_of(Memory_Leaf))
+                bench_add(.row_record_reserved,size_of(Memory_Partition_Record)+r.arena.block_size*(len(r.arena.used_blocks)+int(r.arena.current_block!=nil)))
+            }
+        }
+        for pages,d in out.pages {
+            bytes:=0
+            bench_add(.row_directory_bytes,len(pages)*size_of(^Memory_Row_Page))
+            for p in pages {
+                if p==nil { continue }
+                bench_add(.row_owner_bytes,size_of(Memory_Row_Page)+cap(p.owners)*size_of(^Memory_Row_Block)+len(p.wide)*size_of(int))
+                for &row,j in p.rows {
+                    bytes+=row.count*size_of(Cleanup_Arc)
+                    n:=int(p.slots[j].details)
+                    if n==int(max(u16)) { n=p.wide[j] }
+                    bytes+=n*size_of(Cleanup_Arc_Detail)
+                }
+            }
+            bench_add(.row_forward_bytes if d==0 else .row_reverse_bytes,bytes)
+        }
         old_values,old_links,kept,replaced:=0,0,0,0
         if b.old!=nil {
             old_values=b.old.values; old_links=b.old.links
@@ -306,7 +421,7 @@ memory_rows_freeze :: proc(idx:^Cleanup_Index) {
                     kept+=len(prior)
                     continue
                 }
-                previous:=Cleanup_Edges{prior,cleanup_shift(b.old.bindings[0],b.prior[id])}
+                previous:=Cleanup_Edges{prior,cleanup_shift(b.old.bindings[0],memory_prior(b,id))}
                 for j in 0..<min(len(prior),len(arcs.arcs)) {
                     if cleanup_at(previous,j)==cleanup_at(arcs,j) { kept+=1 }
                     else { replaced+=1 }
@@ -320,6 +435,7 @@ memory_rows_freeze :: proc(idx:^Cleanup_Index) {
         bench_add(.row_links_removed,old_links-kept-replaced)
         bench_add(.row_links_replaced,replaced)
     }
+    if cleanup_stopping(idx) { return }
     out.frozen=true
     idx.row_build=nil
     out.identity_bytes+=cap(out.producers)*size_of(Memory_Row_Producer)
