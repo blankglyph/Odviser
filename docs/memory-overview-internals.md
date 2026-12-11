@@ -34,12 +34,13 @@ flowchart TD
     Preload["service_memory_preload (every frame)"] --> Prepare
     Tab --> UI["cleanup_review_ui (every frame)"] --> Prepare["prepare_cleanup_review"]
     Prepare -->|starts thread| Worker["cleanup_review_worker"]
-    Worker --> Cache{"load_memory_cache hit?"}
+    Worker --> Cache{"Verified cache hit?"}
     Cache -->|yes| Map
     Cache -->|no| Index["Stage 1: build_cleanup_index<br/>Catalog AST → Cleanup_Index"]
+    Index -->|when verified| Sites["Allocation sites and Source navigation"]
     Index --> Overview["Stage 2: memory_overview<br/>Cleanup_Index → Memory_Overview"]
     Overview --> Map["Stage 3: build_memory_map<br/>Memory_Overview → Memory_Map"]
-    Map --> Save["save_memory_cache (on a miss)"]
+    Map --> Save["Verify sources and save on a writable miss"]
     Save --> Publish["prepare_cleanup_review publishes<br/>index, overview, map into Cleanup_Review_View"]
     Publish --> Draw["Stage 4: panels draw rows, counts, details"]
 ```
@@ -93,25 +94,27 @@ Two calls in the main frame procedure in [src/app/ui.odin](../src/app/ui.odin) d
 
 ### 2.4 `cleanup_review_worker`: the background thread
 
-[src/app/cleanup_review.odin:93](../src/app/cleanup_review.odin#L93).
+[Background worker](../src/app/cleanup_review.odin#L112) and [early site checks](../src/app/memory_sites.odin).
 
 ```text
 context.allocator = job.arena                      // all results live in v.index_arena
 key = memory_cache_key(catalog, tests)
-if load_memory_cache(path, key, &index, &overview): cache_hit = true
+if load_memory_cache(...) or memory_prepare_increment(...): cache_hit = true
 else:
-    index    = build_cleanup_index(catalog, tests, stop, progress)    // Stage 1
+    index    = build_cleanup_index(..., increment=increment)          // Stage 1
+    if offer_sites: publish_memory_sites(job)     // verifies sources first
+    if stale or stopping: return
     overview = memory_overview(&index, catalog, progress)             // Stage 2
 map_model = build_memory_map(&index, &overview)                       // Stage 3
 if verify_sources: verify_cleanup_sources()        // sets job.stale if files changed
-if !cache_hit && !stale: save_memory_cache(path, key, &index, &overview)
+if writable && !cache_hit && !stale && !stopping: save_memory_cache(...)
 ```
 
 **Persistent Memory cache**
 
 * [The key and wire format](../src/engine/memory_cache.odin) bind a generation to the compiler, settings, root, platform, scope, dependencies, source contents and ordered declaration identities. Bump `MEMORY_CACHE_REVISION` for wire or analyzer changes.
 * [Publication and restore](../src/engine/memory_partitions.odin) use `memory.bin` or `memory-tests.bin` as a manifest. The sibling `.bin.parts` directory stores bounded index, forward graph, backward graph and overview records. Each graph group covers up to 128 pages. The writer publishes the manifest last and then reclaims superseded records.
-* The worker validates the complete generation before exposing results. A miss or damaged record triggers fresh analysis. Read-only projects skip writes. The worker rebuilds the memory map from the restored index and overview.
+* On a miss the worker reconstructs the graph, reusing supported inputs only after dependency validation. It recomputes unsupported or damaged data. A complete hit restores the index and overview and rebuilds the map. Read-only projects skip writes.
 
 Every long loop in stages 1 and 2 checks `cleanup_stopping(idx)` (which reads the `stop` flag) so a superseded job can exit early.
 
@@ -135,7 +138,7 @@ Every long loop in stages 1 and 2 checks `cleanup_stopping(idx)` (which reads th
 | `Saving` | Saving the Memory overview… | `save_memory_cache` |
 | `Preparing_Map` | Preparing the memory map… | `build_memory_map` |
 
-While `v.ready` is false, `cleanup_review_ui` draws `memory_overview_progress` instead of the overview.
+While `v.ready` is false, `memory_overview_progress` can offer verified allocation locations for the current project, settings and source generation. Warnings and lifetimes stay pending until the complete view replaces the list. Without a current verified list, only progress is available.
 
 ---
 
@@ -247,7 +250,7 @@ The result `Cleanup_Reached` maps each fact to a bit set: `Reached`, and `Unmatc
 | `definite_receivers` | Skip field versions that only *may* refer to a receiver. |
 | `reset`, `retired_calls`, `window`, `path` | Used by reset and evidence queries (not by the overview's main passes). |
 
-**Origins and frames.** `Cleanup_Origins{frames, parents, limited}` ([L40](../src/engine/cleanup_findings.odin#L40)) is the compact output of a backward search. `frames[allocation]` lists the caller frames from which that allocation can reach the seed. Frame 0 means "from any caller". `parents[frame]` lists `{entry, call}` pairs: which caller frame entered this frame through which call. `cleanup_collect_origins` builds it from the work queue. Section [5.8](#58-per-allocation-outcomes-the-fate-algorithm) walks these frames up the call stack.
+**Origins and frames.** `Cleanup_Origins{frames, parents, limited}` ([L40](../src/engine/cleanup_findings.odin#L40)) is the compact output of a backward search. `frames[allocation]` lists the caller frames from which that allocation can reach the seed. Frame 0 means "from any caller". `parents[frame]` lists `{entry, call}` pairs identifying which caller entered this frame through which call. `cleanup_collect_origins` builds it from the work queue. [Section 5.8](#memory_trace_outcomes-walking-up-the-call-stack) walks these frames up the call stack.
 
 **Safety limit.** `CLEANUP_FLOW_LIMIT :: 8_000_000` path edges. Reaching it sets `s.limited=true`; the overview then reports partial results (see [section 10](#10-limits-and-partial-results)).
 
