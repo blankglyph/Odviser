@@ -1,0 +1,209 @@
+package engine
+
+import ast "core:odin/ast"
+
+state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool) {
+    r:=State_Reader{b=b,entry=entry,conditional=conditional}
+    #partial switch entry.kind {
+    case .Type:
+        if typ:=state_decl_type(b,entry); typ.record==entry { state_record(b,entry) }
+    case .Global:
+        token:=b.globals[{entry.file,entry.source.offset,entry.name}]
+        if token==nil { state_gap(&r,nil,"Missing global declaration syntax"); return }
+        v:=state_global(&r,entry,token)
+        state_record_site(&r,v,.Initialize)
+        state_rhs(&r,entry.value,v)
+    case .Procedure:
+        if entry.value==nil || entry.body==nil {
+            state_gap(&r,entry.value,"Missing procedure body")
+            return
+        }
+        lit,ok:=entry.value.derived.(^ast.Proc_Lit)
+        if !ok { state_gap(&r,entry.value,"Missing procedure signature"); return }
+        for list,i in ([2]^ast.Field_List{lit.type.params,lit.type.results}) {
+            if list==nil { continue }
+            for f in list.list {
+                typ:=state_type(b,entry,f.type)
+                for name in f.names {
+                    v:=state_binding(name,typ,.Parameter if i==0 else .Result)
+                    v.using_fields=.Using in f.flags
+                    append(&r.locals,v)
+                }
+                if .Using in f.flags && typ.record==nil { state_gap(&r,f,"Unknown using parameter type") }
+            }
+        }
+        state_walk(&r,entry.body)
+    }
+}
+
+state_walk :: proc(r:^State_Reader,node:^ast.Node) {
+    if node==nil || state_stopping(r.b) { return }
+    v:=ast.Visitor{visit=state_visit,data=r}
+    ast.walk(&v,node)
+}
+
+state_scoped :: proc(r:^State_Reader,node:^ast.Node,conditional:=true) {
+    mark,old:=len(r.locals),r.conditional
+    r.conditional=old || conditional
+    state_walk(r,node)
+    resize(&r.locals,mark)
+    r.conditional=old
+}
+
+state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt) {
+    for stmt in statements {
+        before:=r.returns
+        state_walk(r,stmt)
+        // A preceding branch can leave this procedure. This flag is only
+        // positive evidence of a guard, never a proof of unconditionality.
+        if r.returns!=before { r.conditional=true }
+    }
+}
+
+state_when_arm :: proc(r:^State_Reader,stmt:^ast.Stmt) {
+    if stmt==nil { return }
+    // Selected when declarations remain visible in the surrounding block.
+    if block,ok:=stmt.derived.(^ast.Block_Stmt); ok { state_statements(r,block.stmts) }
+    else { state_walk(r,stmt) }
+}
+
+state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
+    // Initializers see the previous bindings, even for simultaneous shadows.
+    bindings:=make([]State_Value,len(n.names))
+    for x,i in n.names {
+        typ:=state_type(r.b,r.entry,n.type)
+        if n.type==nil && i<len(n.values) { typ=state_infer(r,n.values[i]) }
+        if n.type==nil && len(n.values)==1 && len(n.names)>1 {
+            if call,ok:=ast.unparen_expr(n.values[0]).derived.(^ast.Call_Expr); ok {
+                typ=state_result_type(r.b,state_unshadowed(r,call.expr),i)
+            }
+        }
+        bindings[i]=state_binding(x,typ,.Local)
+        bindings[i].using_fields=n.is_using
+        if n.is_using && typ.record==nil { state_gap(r,n,"Unknown using declaration type") }
+    }
+    for rhs,i in n.values {
+        if i<len(bindings) { state_rhs(r,rhs,bindings[i]) } else { state_walk(r,rhs) }
+    }
+    append(&r.locals,..bindings)
+}
+
+state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
+    if node==nil { return nil }
+    r:=(^State_Reader)(visitor.data)
+    if state_stopping(r.b) { return nil }
+    mark:=len(r.locals)
+    #partial switch n in node.derived {
+    case ^ast.Comment_Group,^ast.Implicit_Selector_Expr,^ast.Branch_Stmt,^ast.Proc_Lit,
+         ^ast.Struct_Type,^ast.Proc_Type,^ast.Enum_Type,^ast.Union_Type,^ast.Field:
+        // The catalog indexes each nested procedure as its own declaration.
+        return nil
+    case ^ast.Ident,^ast.Implicit,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Call_Expr,
+         ^ast.Comp_Lit,^ast.Unary_Expr,^ast.Type_Cast,^ast.Type_Assertion:
+        state_record_site(r,state_value(r,(^ast.Expr)(node),true),.Read)
+    case ^ast.Field_Value:
+        // A named call argument is a parameter label, not a lexical read.
+        state_walk(r,n.value)
+    case ^ast.Value_Decl: state_declare(r,n)
+    case ^ast.Assign_Stmt:
+        kind:=State_Access_Kind.Write if n.op.text=="=" else State_Access_Kind.Read_Write
+        for lhs in n.lhs { state_record_site(r,state_value(r,lhs,true),kind) }
+        for rhs,i in n.rhs {
+            if _,literal:=ast.unparen_expr(rhs).derived.(^ast.Comp_Lit); literal && i<len(n.lhs) {
+                destination:=state_value(r,n.lhs[i],false)
+                destination.path=source_slice(r.entry.file,n.lhs[i])
+                state_rhs(r,rhs,destination)
+            } else { state_walk(r,rhs) }
+        }
+    case ^ast.Block_Stmt:
+        state_statements(r,n.stmts)
+        resize(&r.locals,mark)
+    case ^ast.Defer_Stmt:
+        old:=r.deferred; r.deferred=true
+        state_scoped(r,n.stmt,false)
+        r.deferred=old
+    case ^ast.If_Stmt:
+        state_walk(r,n.init); state_walk(r,n.cond)
+        state_scoped(r,n.body); state_scoped(r,n.else_stmt)
+        resize(&r.locals,mark)
+    case ^ast.When_Stmt:
+        scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
+        switch body_when_choice(&scope,n.cond) {
+        case .Yes: state_when_arm(r,n.body)
+        case .No: state_when_arm(r,n.else_stmt)
+        case .Unknown: state_scoped(r,n.body); state_scoped(r,n.else_stmt)
+        }
+    case ^ast.For_Stmt:
+        state_walk(r,n.init); state_walk(r,n.cond)
+        state_scoped(r,n.body); state_scoped(r,n.post)
+        resize(&r.locals,mark)
+    case ^ast.Range_Stmt:
+        state_walk(r,n.init); state_walk(r,n.expr)
+        container:=state_infer(r,n.expr)
+        for x,i in n.vals {
+            name:=x
+            if ref,ok:=x.derived.(^ast.Unary_Expr); ok { name=ref.expr }
+            typ:State_Type
+            if container.element!=nil && i==int(container.is_map) { typ=container.element^ }
+            append(&r.locals,state_binding(name,typ,.Local))
+        }
+        state_scoped(r,n.body); resize(&r.locals,mark)
+    case ^ast.Inline_Range_Stmt:
+        state_walk(r,n.expr)
+        for name in ([2]^ast.Expr{n.val0,n.val1}) {
+            if name!=nil { append(&r.locals,state_binding(name,{},.Local)) }
+        }
+        state_scoped(r,n.body); resize(&r.locals,mark)
+    case ^ast.Switch_Stmt:
+        state_walk(r,n.init); state_walk(r,n.cond); state_scoped(r,n.body)
+        resize(&r.locals,mark)
+    case ^ast.Type_Switch_Stmt:
+        if n.tag==nil || n.body==nil { state_gap(r,n,"Incomplete type switch"); return nil }
+        tag,valid:=n.tag.derived.(^ast.Assign_Stmt)
+        block,ok:=n.body.derived.(^ast.Block_Stmt)
+        if !valid || !ok { state_gap(r,n,"Unresolved type switch"); return nil }
+        for rhs in tag.rhs { state_walk(r,rhs) }
+        for stmt in block.stmts {
+            arm,is_case:=stmt.derived.(^ast.Case_Clause)
+            if !is_case { continue }
+            typ:State_Type
+            if len(arm.list)==1 { typ=state_type(r.b,r.entry,arm.list[0]) }
+            for name in tag.lhs { append(&r.locals,state_binding(name,typ,.Local)) }
+            old:=r.conditional; r.conditional=true
+            state_statements(r,arm.body)
+            r.conditional=old; resize(&r.locals,mark)
+        }
+    case ^ast.Case_Clause:
+        for expr in n.list { state_walk(r,expr) }
+        state_statements(r,n.body)
+        resize(&r.locals,mark)
+    case ^ast.Return_Stmt:
+        r.returns+=1
+        for x,i in n.results {
+            if _,ok:=ast.unparen_expr(x).derived.(^ast.Comp_Lit); ok {
+                state_rhs(r,x,{typ=state_result_type(r.b,r.entry,i),root=.Temporary,path="return",offset=x.pos.offset})
+            } else { state_walk(r,x) }
+        }
+    case ^ast.Or_Return_Expr:
+        state_walk(r,n.expr)
+        r.returns+=1
+    case ^ast.Ternary_If_Expr:
+        state_walk(r,n.cond); state_scoped(r,n.x); state_scoped(r,n.y)
+    case ^ast.Ternary_When_Expr:
+        scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
+        switch body_when_choice(&scope,n.cond) {
+        case .Yes: state_walk(r,n.x)
+        case .No: state_walk(r,n.y)
+        case .Unknown: state_scoped(r,n.x); state_scoped(r,n.y)
+        }
+    case ^ast.Using_Stmt:
+        for x in n.list {
+            v:=state_value(r,x,true)
+            if v.typ.record==nil { state_gap(r,x,"Unknown using statement type"); continue }
+            v.using_fields=true
+            append(&r.locals,v)
+        }
+    case: return visitor
+    }
+    return nil
+}

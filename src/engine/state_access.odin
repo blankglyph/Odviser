@@ -1,0 +1,229 @@
+package engine
+
+import ast "core:odin/ast"
+
+// Paths are for display. The binding offset, declaring catalog entry and
+// target are the identities. A pointer expression alone is never a store.
+State_Value :: struct {
+    typ:State_Type,
+    root:State_Root,
+    offset:int,
+    path:string,
+    target:State_Target,
+    token:^ast.Node,
+    indirect,using_fields:bool,
+}
+State_Reader :: struct {
+    b:^State_Builder,
+    entry:^Catalog_Entry,
+    locals:[dynamic]State_Value,
+    conditional,deferred:bool,
+    returns:int,
+}
+
+state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
+    append(&r.b.gaps,State_Gap{r.entry,location(node),reason})
+}
+
+state_local :: proc(r:^State_Reader,name:string) -> (State_Value,bool) {
+    if name=="" { return {},false }
+    for i:=len(r.locals)-1; i>=0; i-=1 {
+        v:=r.locals[i]
+        if v.path==name { return v,true }
+        if v.using_fields {
+            member:=state_member(r.b,v.typ.record,name)
+            if member.uncertain { return {},true }
+            if member.target.owner!=nil {
+                v.typ=member.typ; v.target=member.target
+                v.path=cat(v.path,".",member.route)
+                return v,true
+            }
+        }
+    }
+    return {},false
+}
+
+state_binding :: proc(x:^ast.Expr,typ:State_Type,root:State_Root) -> State_Value {
+    if x==nil { return {} }
+    return {typ=typ,root=root,offset=x.pos.offset,path=name_of(x),token=x}
+}
+
+state_global :: proc(r:^State_Reader,d:^Catalog_Entry,token:^ast.Node) -> State_Value {
+    name:=r.b.globals[{d.file,d.source.offset,d.name}]
+    offset:=d.source.offset
+    if name!=nil { offset=name.pos.offset }
+    return {typ=state_decl_type(r.b,d),root=.Global,offset=offset,path=d.name,target={d,""},token=token}
+}
+
+state_record_site :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind) {
+    if v.token==nil || v.path=="" || v.path=="_" { return }
+    replaced:^Catalog_Entry
+    if kind==.Write || kind==.Read_Write { replaced=state_inline_record(v.typ) }
+    if replaced!=nil { state_record(r.b,replaced) }
+    if v.target.owner==nil && !v.indirect && replaced==nil { return }
+    append(&r.b.sites,State_Site{
+        entry=r.entry,source=location(v.token),target=v.target,kind=kind,
+        root=v.root,root_offset=v.offset,path=v.path,replaced=replaced,
+        conditional=r.conditional,deferred=r.deferred,
+    })
+}
+
+state_infer :: proc(r:^State_Reader,x:^ast.Expr,depth:=0) -> State_Type {
+    return state_value(r,x,false,depth).typ
+}
+
+state_result_type :: proc(b:^State_Builder,d:^Catalog_Entry,position:int) -> State_Type {
+    if d==nil || d.value==nil { return {} }
+    lit,ok:=d.value.derived.(^ast.Proc_Lit)
+    if !ok || lit.type.results==nil { return {} }
+    pos:=position
+    for f in lit.type.results.list {
+        pos-=max(1,len(f.names))
+        if pos<0 { return state_type(b,d,f.type) }
+    }
+    return {}
+}
+
+state_unshadowed :: proc(r:^State_Reader,x:^ast.Expr) -> ^Catalog_Entry {
+    if x==nil { return nil }
+    expr:=ast.unparen_expr(x)
+    name:=name_of(expr)
+    if sel,ok:=expr.derived.(^ast.Selector_Expr); ok { name=name_of(sel.expr) }
+    if _,local:=state_local(r,name); local { return nil }
+    return state_symbol(r.b,r.entry,expr)
+}
+
+// With emit=false this is a side-effect-free type lookup. Otherwise evaluate
+// each receiver, index and call argument once, leaving the final access to the
+// caller. Selecting an inline subfield doesn't read the entire enclosing value.
+state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Value {
+    if x==nil { return {} }
+    if depth>64 {
+        if emit { state_gap(r,x,"Expression nesting limit") }
+        return {}
+    }
+    b:=r.b; expr:=ast.unparen_expr(x)
+    #partial switch n in expr.derived {
+    case ^ast.Implicit:
+        // The implicit context belongs to the compiler's runtime collection.
+        // An unrelated project declaration named Context is not a substitute.
+        return {typ=state_decl_type(b,b.context_record),root=.Context,path="context",token=n}
+    case ^ast.Ident:
+        if v,local:=state_local(r,n.name); local { v.token=n; return v }
+        key:=Catalog_Name{r.entry.package_path,n.name}
+        if d,ok:=b.names[key]; ok {
+            if d==nil {
+                if emit { state_gap(r,n,"Ambiguous declaration") }
+            } else if d.kind==.Global { return state_global(r,d,n) }
+        }
+    case ^ast.Selector_Expr:
+        alias:=name_of(n.expr)
+        if _,local:=state_local(r,alias); !local && alias!="" {
+            if path,imported:=b.c.navigation.body_imports[{r.entry.file,alias}]; imported {
+                d:=b.names[{path,n.field.name}]
+                if d==nil {
+                    if emit { state_gap(r,n.field,"Unresolved package member") }
+                } else if d.kind==.Global { return state_global(r,d,n.field) }
+                return {}
+            }
+        }
+        if d:=state_unshadowed(r,n.expr); d!=nil && d.kind==.Type { return {} }
+        v:=state_value(r,n.expr,emit,depth+1)
+        if emit && v.typ.pointers>0 { state_record_site(r,v,.Read) }
+        m:=state_member(b,v.typ.record,n.field.name)
+        if m.target.owner==nil || m.uncertain {
+            if emit { state_gap(r,n.field,"Unresolved or ambiguous field") }
+            return {}
+        }
+        if emit { v.path=cat(v.path,".",m.route) }
+        v.typ=m.typ; v.target=m.target; v.token=n.field
+        return v
+    case ^ast.Deref_Expr:
+        v:=state_value(r,n.expr,emit,depth+1)
+        if emit { state_record_site(r,v,.Read); v.path=cat(v.path,"^") }
+        if v.typ.pointers>0 { v.typ.pointers-=1 } else { v.typ={} }
+        v.target={}; v.token=n; v.indirect=true
+        return v
+    case ^ast.Index_Expr:
+        v:=state_value(r,n.expr,emit,depth+1)
+        if emit {
+            state_record_site(r,v,.Read)
+            state_walk(r,n.index)
+            v.path=cat(v.path,"[]")
+        }
+        v.typ=v.typ.element^ if v.typ.element!=nil else State_Type{}
+        v.target={}; v.token=n; v.indirect=true
+        return v
+    case ^ast.Unary_Expr:
+        if n.op.text=="&" {
+            v:=state_value(r,n.expr,emit,depth+1)
+            if emit { state_record_site(r,v,.Address) }
+            v.typ.pointers+=1; v.target={}; v.token=nil
+            return v
+        }
+        if emit { state_walk(r,n.expr) }
+    case ^ast.Call_Expr:
+        d:=state_unshadowed(r,n.expr)
+        typ:State_Type
+        if _,local:=state_local(r,name_of(n.expr)); !local && d==nil {
+            switch name_of(n.expr) {
+            case "type_of","size_of","align_of","offset_of","offset_of_member","typeid_of":
+                return {} // compile-time operands, not runtime reads
+            }
+        }
+        if d!=nil && d.kind==.Type { typ=state_decl_type(b,d) }
+        else if d!=nil && (d.kind==.Procedure || d.kind==.Foreign) { typ=state_result_type(b,d,0) }
+        else if _,local:=state_local(r,name_of(n.expr)); !local && d==nil && len(n.args)>0 && name_of(n.expr)=="new" {
+            typ=state_type(b,r.entry,n.args[0]); typ.pointers+=1
+        }
+        if emit {
+            state_walk(r,n.expr)
+            for arg in n.args { state_walk(r,arg) }
+        }
+        return {typ=typ,root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
+    case ^ast.Comp_Lit:
+        v:=State_Value{typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n.type),offset=n.pos.offset}
+        if emit { state_literal(r,n,v) }
+        return v
+    case ^ast.Type_Cast:
+        if emit { state_walk(r,n.expr) }
+        return {typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
+    case ^ast.Type_Assertion:
+        if emit { state_walk(r,n.expr) }
+        return {typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
+    case:
+        if emit { state_walk(r,expr) }
+    }
+    return {}
+}
+
+state_rhs :: proc(r:^State_Reader,x:^ast.Expr,destination:State_Value) {
+    if x==nil { return }
+    if lit,ok:=ast.unparen_expr(x).derived.(^ast.Comp_Lit); ok {
+        v:=destination
+        if lit.type!=nil { v.typ=state_type(r.b,r.entry,lit.type) }
+        state_literal(r,lit,v)
+    } else { state_walk(r,x) }
+}
+
+state_literal :: proc(r:^State_Reader,lit:^ast.Comp_Lit,v:State_Value) {
+    rec:=state_record(r.b,v.typ.record)
+    for elem,i in lit.elems {
+        m:State_Member
+        token,value:=elem,elem
+        if f,ok:=elem.derived.(^ast.Field_Value); ok {
+            token=f.field; value=f.value
+            if rec!=nil { m=state_member(r.b,v.typ.record,name_of(f.field)) }
+            else if v.typ.is_map || name_of(f.field)=="" { state_walk(r,f.field) }
+            else if v.typ.element==nil { state_gap(r,f.field,"Unknown literal type") }
+        } else if rec!=nil && i<len(rec.order) { m=rec.order[i] }
+        child:=v; child.token=token; child.target=m.target; child.typ=m.typ
+        if m.target.owner!=nil && !m.uncertain {
+            child.path=cat(v.path,".",m.route)
+            state_record_site(r,child,.Initialize)
+        } else if v.typ.element!=nil {
+            child.typ=v.typ.element^; child.path=cat(v.path,"[]")
+        } else if rec!=nil { state_gap(r,token,"Unresolved literal member") }
+        state_rhs(r,value,child)
+    }
+}
