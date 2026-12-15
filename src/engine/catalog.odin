@@ -55,6 +55,7 @@ Relation :: struct {
     nested_procedure:bool `json:"nested_procedure,omitempty"`,
 }
 Catalog :: struct {
+    c_index:^C_Index, // Optional editor snapshot, separate from Odin declarations and analysis.
     excluded:[dynamic]Excluded_Source, // physical rows for restoring analysis scope in Explorer
     entries: [dynamic]Catalog_Entry,
     relations: [dynamic]Relation,
@@ -948,6 +949,10 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
     // Build the shared lookups before publishing so source and graph
     // navigation can use them on their very first frame.
     c.navigation=catalog_navigation(c)
+    if job!=nil && job.index_c {
+        index_editor_c_sources(c,job)
+        if index_cancelled(&s) { return }
+    }
     if deferred!=nil && job!=nil {
         s.published=true
         sync.mutex_lock(&job.mutex); job.preview_ready=true; sync.mutex_unlock(&job.mutex)

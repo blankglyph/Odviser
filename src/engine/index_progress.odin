@@ -2,7 +2,7 @@ package engine
 
 import "core:sync"
 
-Index_Stage :: enum { Idle, Load_Cache, Discover, Source_Files, Imported_Files, Packages, Resolve, References, Restore, Save, Syntax, Ready }
+Index_Stage :: enum { Idle, Load_Cache, Discover, Source_Files, Imported_Files, Packages, Resolve, References, Restore, C_Files, Save, Syntax, Ready }
 Index_Progress :: struct {
     stage: Index_Stage,
     completed,total: int, // Units belong to the current stage. Zero total means unknown.

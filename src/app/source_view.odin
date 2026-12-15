@@ -41,7 +41,11 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
             document.source_view_content.file=strings.clone(content.file,allocator)
             document.source_view_content.title=strings.clone(content.title,allocator)
             if parent==nil { document.source_view_content.text=strings.clone(content.text,allocator) }
-            document.source_view_lines,document.source_view_highlights=source_highlight_lines(document.source_view_content.text,allocator)
+            if src:=e.c_source(a.catalog,content.file); src!=nil || c_source_path(content.file) {
+                document.source_view_lines,document.source_view_highlights=c_highlight_lines(src,document.source_view_content.text,allocator)
+            } else {
+                document.source_view_lines,document.source_view_highlights=source_highlight_lines(document.source_view_content.text,allocator)
+            }
         } else {
             // Empty selections keep only their labels, without a buffer each.
             session:=mem.dynamic_arena_allocator(&a.session_arena)
@@ -244,24 +248,39 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
         if memory_clicked.step>=0 { memory_jump(a,memory_clicked.step,memory_clicked.track,reveal_source=false) }
         else { source_memory_focus(a,memory_focus,select_step=true) }
         a.source_side_tab=.Inspector
-    } else if clicked.file!=nil {
+    } else if clicked.source.file!="" {
         if links.open_in_tab { a.tabs.request={kind=.Definition,definition=clicked} } else { source_follow_definition(a,clicked) }
     }
-    else if hovered.file!=nil { links.hovered=true; source_definition_tooltip(a,body,hovered) }
+    else if hovered.source.file!="" { links.hovered=true; source_definition_tooltip(a,body,hovered) }
 }
 
-source_follow_definition :: proc(a:^Editor,d:Source_Definition) {
-    content:=a.source_view_content
-    if !content.whole_file || a.source_view_selection.kind!=.Container || !same_path(content.file,d.source.file) {
-        select_catalog_container(a,.File,d.source.file)
-        content=a.source_view_content
+source_follow_definition :: proc(a:^Editor,d:Source_Definition,new_tab:=false) {
+    if a.catalog==nil || d.source.file=="" { return }
+    expected,ok:=indexed_source_text(a.catalog,d)
+    stale :: "The source has changed. Refresh the index to follow this link."
+    if !ok || d.source.offset<0 || d.source.offset>=len(expected) { a.status=stale; return }
+    // Validate the actual bytes once, before replacing the current document
+    // or creating a tab. Never replay an offset against a newer file.
+    buffer:=source_buffer_new()
+    data,err:=read_navigation_source(d.source.file,source_buffer_allocator(buffer),a.persistence.owner)
+    if err!="" || string(data)!=expected {
+        source_buffer_release(&buffer)
+        a.status=err if err!="" else stale
+        return
     }
-    // Reveal the file in the Explorer even when a same-tab jump opens it.
+    if new_tab { new_editor_tab(a) }
+    _=begin_catalog_selection(a,.Source,nil,true)
+    if a.source_view_content.whole_file && a.source_view_content.file==d.source.file && a.source_view_content.text==expected && a.source_text==expected {
+        // The history already owns this document. Keep sharing it for
+        // same-file jumps after validating the copy on disk.
+        source_buffer_release(&buffer)
+        select_source_file_identity(a,d.source.file)
+    } else {
+        install_source_file(a,d.source,buffer,data,false)
+    }
     a.catalog_reveal_workspace=true
-    if !content.available || content.text!=d.file.src {
-        a.status="The source has changed. Reindex to refresh definition links."; return
-    }
     source_reveal_location(a,d.source)
+    a.source_outline.show_bindings=false
     a.source_outline.selected=0
     for symbol,index in a.source_outline.symbols {
         if symbol.source.offset==d.source.offset && symbol.name==d.name { a.source_outline.selected=index+1; break }

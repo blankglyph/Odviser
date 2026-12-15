@@ -17,6 +17,7 @@ C_Config :: struct {
 C_Compile_Command :: struct { directory,file,command:string, arguments:[]string }
 C_Inputs :: struct {
     catalog:^Catalog,
+    job:^Job,
     index:^C_Index,
     roots:[dynamic]string,
     files:map[string][]string,
@@ -40,6 +41,7 @@ c_source_allowed :: proc(inputs:^C_Inputs,path:string,directory:=false) -> bool 
 c_discover :: proc(inputs:^C_Inputs,root:string) {
     dirs:[dynamic]string; append(&dirs,root)
     for i:=0; i<len(dirs); i+=1 {
+        if inputs.job!=nil && is_stopping(inputs.job) { return }
         path:=dirs[i]
         if !c_source_allowed(inputs,path,true) { continue }
         dir,err:=os.open(path)

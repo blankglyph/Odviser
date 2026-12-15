@@ -71,17 +71,16 @@ cleanup_source_node :: proc(g:^e.Graph,source:e.Source_Location) -> e.Id {
 }
 
 open_memory_site :: proc(a:^Editor,request:Tab_Request) {
-    link:=request.path; target:=request.definition
+    link:=request.path; target:=request.definition; entry:=request.memory_entry
     if link.choice.valid {
         if !memory_path_current(a,link) { return }
         path:=memory_selected_path(&a.cleanup_review,link.choice)
         if link.step<0 { link.step=memory_path_start(path,link.site) }
         if link.step>=0 && link.step<len(path.steps) {
             site:=path.steps[link.step].site
-            target.entry=&a.catalog.entries[site.entry]; target.source=site.source; target.file=target.entry.file
-        } else if len(path.steps)==0 || target.entry==nil { return }
+            entry=&a.catalog.entries[site.entry]; target.source=site.source
+        } else if len(path.steps)==0 || entry==nil { return }
     }
-    entry:=target.entry
     if target.source.file=="" && entry!=nil { target.source=entry.source }
     if target.source.file=="" {
         a.status="This memory event has no source location."
@@ -104,7 +103,7 @@ open_memory_site :: proc(a:^Editor,request:Tab_Request) {
     a.tabs.items[a.tabs.active].path=link
     a.catalog_reveal_workspace=true
     if !visual {
-        if open_memory_source(a,target) && destination==.VisualCode {
+        if open_memory_source(a,target,entry) && destination==.VisualCode {
             a.status="This site has no Visual Code graph. Opened its source."
         }
         return

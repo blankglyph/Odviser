@@ -199,6 +199,7 @@ resolve_c_calls :: proc(c:^Catalog,index:^C_Index,config:C_Config) {
         bindings[e.key]=len(index.bindings)
         append(&index.bindings,c_find_binding(&l,&e,config))
     }
+    if len(index.navigation.files)>0 { c_prepare_navigation(&l,targets) }
     for &r in c.relations {
         if r.kind!=.Call || r.unresolved || r.conditional || r.nested_procedure { continue }
         i,ok:=bindings[r.to_key]; if !ok { continue }

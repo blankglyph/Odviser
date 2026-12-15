@@ -496,12 +496,19 @@ catalog_panel :: proc(a:^Editor,h:f32) {
         }
     }
     if a.catalog==nil { return }
-    matches:=cached_catalog_matches(a)
-    if !showing_progress {
-        ui.draw_control_text(ctx,fmt.tprintf("%d declarations / %d indexed files",len(matches),a.catalog.file_count),index_row,.SECONDARY_TEXT)
+    files:=a.catalog.file_count
+    if idx:=a.catalog.c_index; idx!=nil {
+        files+=len(idx.navigation.files)
+        if !showing_progress && idx.incomplete && len(idx.diagnostics)>0 {
+            row(ctx,44); ui.text(ctx,fmt.tprintf("C index incomplete. %s",idx.diagnostics[0].message))
+        }
     }
     if a.scan_job!=nil { row(ctx); ui.label(ctx,"Checking source changes…") }
     catalog_tree_ui(a)
+    if !showing_progress {
+        cache:=&a.catalog_tree_cache
+        ui.draw_control_text(ctx,fmt.tprintf("%d declarations / %d indexed files",len(cache.matches)+cache.c_count,files),index_row,.SECONDARY_TEXT)
+    }
 }
 catalog_matches :: proc(a:^Editor) -> [dynamic]int {
     matches:[dynamic]int; matches.allocator=context.temp_allocator
@@ -633,6 +640,8 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
     } else if entry.signature!="" { row(ctx,80); ui.text(ctx,short_text(entry.signature,500)) }
     if entry.documentation!="" { row(ctx,65); ui.text(ctx,short_text(entry.documentation,350)) }
     if entry.members!="" { row(ctx,65); ui.text(ctx,fmt.tprintf("Members: %s",short_text(entry.members,350))) }
+    if a.view_mode==.Source { source_language_actions(a) }
+    else { source_binding_actions(a,source_c_binding(a.catalog,entry)) }
     if source_file_button(a,entry.source) { return }
     if entry.restrictions!="" { row(ctx,35); ui.text(ctx,entry.restrictions) }
     if a.view_mode==.VisualCode && (entry.body!=nil || entry.kind==.Procedure && entry.file in a.catalog.pending_syntax) { row(ctx); if button(ctx,"Open procedure body") { open_declaration(a,entry); return } }
@@ -722,7 +731,7 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
         if site.conditional { row(ctx); ui.label(ctx,"Conditional call") }
         if caller.file!=nil {
             row(ctx); if button(ctx,"Open in Source tab") {
-                a.tabs.request={kind=.Definition,definition={name=site.label,source=site.source,file=caller.file}}
+                a.tabs.request={kind=.Definition,definition={name=site.label,source=site.source}}
             }
         }
         if a.call_query.allocators { allocator_context_inspector(a) }

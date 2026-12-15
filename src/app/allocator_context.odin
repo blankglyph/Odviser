@@ -94,7 +94,7 @@ allocator_source :: proc(a:^Editor,site:e.Cleanup_Site,label:string) {
     ctx:=&a.ui
     row(ctx,23)
     if button(ctx,fmt.tprintf("%s · %s",memory_endpoint_location(site),label)) {
-        a.tabs.request={kind=.Definition,definition={source=site.source,file=a.catalog.entries[site.entry].file,name=site.label}}
+        a.tabs.request={kind=.Definition,definition={source=site.source,name=site.label}}
     }
 }
 

@@ -120,7 +120,12 @@ service_index_job :: proc(a:^Editor) {
         if !index_snapshot_current(a,job,handoff) { return }
     }
     if a.catalog==nil {
-        a.catalog=&job.catalog; set_status(a,"Indexed %d declarations in %d files",len(a.catalog.entries),a.catalog.file_count)
+        a.catalog=&job.catalog
+        if idx:=a.catalog.c_index; idx!=nil {
+            set_status(a,"Indexed %d Odin files / %d C sources and headers",a.catalog.file_count,len(idx.navigation.files))
+        } else {
+            set_status(a,"Indexed %d declarations in %d files",len(a.catalog.entries),a.catalog.file_count)
+        }
         edit:=a.pending_index_edit; a.pending_index_edit={}
         if restore_editor_workspace(a) { return }
         install_index_view(a,restore_index_edit(a,edit))

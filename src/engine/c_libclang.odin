@@ -14,6 +14,7 @@ CX_Cursor :: struct { kind,xdata:i32, data:[3]rawptr }
 CX_Type :: struct { kind:i32, data:[2]rawptr }
 CX_Location :: struct { ptrs:[2]rawptr, data:u32 }
 CX_Range :: struct { ptrs:[2]rawptr, first,last:u32 }
+CX_Token :: struct { data:[4]u32, ptr:rawptr }
 CX_Visitor :: #type proc "c" (CX_Cursor,CX_Cursor,rawptr) -> u32
 CX_Inclusion :: #type proc "c" (rawptr,^CX_Location,u32,rawptr)
 
@@ -39,6 +40,13 @@ Clang_API :: struct {
     disposeDiagnostic:proc "c" (rawptr),
     getInclusions:proc "c" (rawptr,CX_Inclusion,rawptr),
     visitChildren:proc "c" (CX_Cursor,CX_Visitor,rawptr) -> u32,
+    getFileContents:proc "c" (rawptr,rawptr,^uint) -> [^]u8,
+    getLocationForOffset:proc "c" (rawptr,rawptr,u32) -> CX_Location,
+    getRange:proc "c" (CX_Location,CX_Location) -> CX_Range,
+    tokenize:proc "c" (rawptr,CX_Range,^[^]CX_Token,^u32),
+    disposeTokens:proc "c" (rawptr,[^]CX_Token,u32),
+    getTokenExtent:proc "c" (rawptr,CX_Token) -> CX_Range,
+    getTokenKind:proc "c" (CX_Token) -> u32,
     getFileName:proc "c" (rawptr) -> CX_String,
     getExpansionLocation:proc "c" (CX_Location,^rawptr,^u32,^u32,^u32),
     getCursorLocation:proc "c" (CX_Cursor) -> CX_Location,

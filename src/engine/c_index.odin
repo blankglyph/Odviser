@@ -9,6 +9,7 @@ import "core:strings"
 // All results belong to the caller's arena. They may borrow Odin strings,
 // but contain no pointers into Clang or into a mutable Odin syntax tree.
 C_Index :: struct {
+    navigation:C_Navigation `json:"-"`,
     compiler,resource_dir:string,
     incomplete:bool,
     units:[dynamic]C_Unit,
@@ -65,6 +66,7 @@ C_Scan :: struct {
     inputs:^C_Inputs,
     api:^Clang_API,
     unit:int,
+    tu:rawptr,
     caller:string,
     files:map[rawptr]string,
     sites:map[Source_Location]int,
@@ -97,8 +99,9 @@ c_span :: proc(s:^C_Scan,cur:CX_Cursor) -> Source_Location {
 c_inclusion :: proc "c" (file:rawptr,stack:^CX_Location,depth:u32,data:rawptr) {
     s:=(^C_Scan)(data)
     context=s.ctx
-    if depth==0 { return }
     path:=c_local_file(s,file)
+    if path!="" && s.inputs.job!=nil { c_capture_source(s,file,path) }
+    if depth==0 { return }
     if path!="" { append(&s.inputs.index.units[s.unit].includes,path) }
 }
 
@@ -227,6 +230,7 @@ c_parse_unit :: proc(s:^C_Scan,handle:rawptr) {
         unit.pointer_bits=int(api.TargetInfo_getPointerWidth(info))
         api.TargetInfo_dispose(info)
     }
+    s.tu=tu
     api.getInclusions(tu,c_inclusion,s)
     failed:=false
     for i in 0..<api.getNumDiagnostics(tu) {
@@ -245,14 +249,16 @@ c_parse_unit :: proc(s:^C_Scan,handle:rawptr) {
     api.visitChildren(api.getTranslationUnitCursor(tu),c_visit,s)
 }
 
-build_c_index :: proc(c:^Catalog,config:=C_Config{}) -> (index:C_Index) {
+build_c_index :: proc(c:^Catalog,config:=C_Config{},job:^Job=nil) -> (index:C_Index) {
     if c.cancelled || c.syntax_stale || c.unreadable_source!="" {
         c_problem(&index,c.root,"Cannot resolve C calls against an incomplete Odin catalog")
         return
     }
-    inputs:=C_Inputs{catalog=c,index=&index}
+    inputs:=C_Inputs{catalog=c,index=&index,job=job}
     c_collect_inputs(&inputs,config)
+    if job!=nil && len(index.units)==0 { return }
     if len(index.units)>0 {
+        index_stage(job,.C_Files,len(index.units))
         api:Clang_API
         if !open_clang(&api) {
             c_problem(&index,c.root,"Cannot load libclang. Set ODVISER_LIBCLANG to its absolute path.")
@@ -265,7 +271,11 @@ build_c_index :: proc(c:^Catalog,config:=C_Config{}) -> (index:C_Index) {
         if handle==nil { c_problem(&index,c.root,"Cannot create Clang index"); return }
         defer api.disposeIndex(handle)
         scan:=C_Scan{ctx=context,inputs=&inputs,api=&api}
-        for _,i in index.units { scan.unit=i; c_parse_unit(&scan,handle) }
+        for _,i in index.units {
+            if job!=nil && is_stopping(job) { return }
+            scan.unit=i; c_parse_unit(&scan,handle)
+            index_advance(job)
+        }
     }
     resolve_c_calls(c,&index,config)
     return

@@ -1,9 +1,11 @@
 package main
 
+import "core:mem"
 import tokenizer "core:odin/tokenizer"
 import "core:slice"
 import "core:strings"
 import ui "../ui"
+import e "../engine"
 
 Source_Highlight_Kind :: enum {
     Text, Keyword, Type, Procedure, String, Number, Constant, Comment, Directive, Operator, Punctuation,
@@ -89,8 +91,6 @@ source_highlight_append_span :: proc(spans:^[dynamic]Source_Highlight_Span,start
 // Tokenize the complete display text so nested comments and multiline strings
 // retain their state across lines. Original source bytes remain in Source_Content.
 source_highlight_lines :: proc(text:string,allocator:=context.allocator) -> (lines:[]string,highlights:[][]Source_Highlight_Span) {
-    lines=strings.split(text,"\n",allocator)
-    highlights=make([][]Source_Highlight_Span,len(lines),allocator)
     tokens:=make([dynamic]Source_Highlight_Token,allocator=context.temp_allocator)
     defer delete(tokens)
     lexer:tokenizer.Tokenizer
@@ -124,6 +124,47 @@ source_highlight_lines :: proc(text:string,allocator:=context.allocator) -> (lin
         next:=source_highlight_next_token(tokens[:],index)
         if next<len(tokens) && tokens[next].token.kind==.Open_Paren { item.kind=.Procedure }
     }
+    return source_token_lines(text,tokens[:],allocator)
+}
+
+c_source_path :: proc(path:string) -> bool {
+    return strings.has_suffix(path,".c") || strings.has_suffix(path,".h")
+}
+
+// Use the same line layout, tab expansion and exact byte offsets as Odin.
+// Stale bytes are displayed as plain text until the next C scan.
+c_highlight_lines :: proc(src:^e.C_Source,text:string,allocator:mem.Allocator) -> ([]string,[][]Source_Highlight_Span) {
+    if src==nil || src.inconsistent || text!=src.text { return source_token_lines(text,nil,allocator) }
+    tokens:=make([]Source_Highlight_Token,len(src.tokens),context.temp_allocator)
+    defer delete(tokens)
+    for raw,i in src.tokens {
+        item:=&tokens[i]
+        item.token.pos.offset=raw.start; item.end=raw.end
+        word:=text[raw.start:raw.end]
+        switch raw.kind {
+        case .Comment: item.kind=.Comment
+        case .Keyword:
+            item.kind=.Keyword
+            switch word {
+            case "int","char","float","double","short","long","signed","unsigned","void","_Bool": item.kind=.Type
+            }
+        case .Identifier:
+            item.token.kind=.Ident
+            if i>0 && text[src.tokens[i-1].start:src.tokens[i-1].end]=="#" { item.kind=.Directive }
+            else if i+1<len(tokens) && text[src.tokens[i+1].start]=='(' { item.kind=.Procedure }
+            else if word=="NULL" || word=="true" || word=="false" { item.kind=.Constant }
+        case .Literal:
+            item.kind=.String if strings.contains_any(word,"\"'") else .Number
+        case .Punctuation:
+            item.kind=.Directive if word=="#" else .Punctuation if strings.contains("()[]{};,.",word) else .Operator
+        }
+    }
+    return source_token_lines(text,tokens,allocator)
+}
+
+source_token_lines :: proc(text:string,tokens:[]Source_Highlight_Token,allocator:mem.Allocator) -> (lines:[]string,highlights:[][]Source_Highlight_Span) {
+    lines=strings.split(text,"\n",allocator)
+    highlights=make([][]Source_Highlight_Span,len(lines),allocator)
     // Grow one scratch list, then keep an exact-size copy of each line. Growing
     // per-line lists in a long-lived arena would keep every outgrown buffer.
     spans:=make([dynamic]Source_Highlight_Span,allocator=context.temp_allocator)

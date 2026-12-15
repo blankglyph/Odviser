@@ -1,6 +1,20 @@
 # Local C navigation and call analysis
 
-Phases 1 and 2 are implemented in the engine and the read-only CLI. Phases 3 through 5 describe future desktop integration. The first two phases leave Odin graph projections and Memory analysis separate from C results.
+Phases 1 through 3 cover the engine, read-only CLI and desktop source navigation. Mixed-language graph queries and automatic C change detection are planned for phases 4 and 5.
+
+## Browse C in the desktop app
+
+Install libclang and its matching resource headers. Set `ODVISER_LIBCLANG` to the absolute path of the shared library or DLL to override library discovery. Open the directory containing the Odin and C files. Odviser scans local `.c` files and their included project headers during indexing. If libclang is unavailable, the Explorer reports the problem and Odin navigation remains available.
+
+The desktop reads the optional `odviser-c.json` file at the project root. The [configuration example](#run-the-headless-indexer) shows how to select standalone headers, include paths, compiler settings and library roots. The CLI takes the same file as its optional second argument. Use **View → Refresh index** after changing C files, headers, the compilation database or this configuration.
+
+Try the [mixed-language fixture](../../tests/fixtures/foreign_c/main.odin) in **Source** with **Definition links** enabled.
+
+1. Click `run(41)` in `main` to see the Odin binding. Click its name or choose **Open C definition** to reach `api_run` in `a/unit.c`. **Open C declaration** opens `api.h` instead. Click the prototype there to reach the implementation.
+2. In `api_run`, click `step` to open the local static helper or `odin_report` to open the Odin procedure `report`. Use **Back** and **Forward** to retrace these jumps. **Ctrl+click** opens a link or sidebar destination in a separate tab.
+3. Search Explorer for `api_run`, open the C function and choose **Show Odin bindings** in Outline or Inspector. Select `demo.alternate` to see its explicit link name. A single matching alias opens directly.
+
+C functions open in read-only Source. Visual Code, Relationships, Call Paths and Memory remain Odin-only. A compatible prototype without an implementation offers a declaration jump. Conflicting or incompatible targets have no automatic jump. Odviser checks displayed source against indexed bytes and verifies the destination before navigating. After a refresh or workspace reopen, Odviser looks for a unique function or binding with the saved name and kind in the file. If the symbol disappeared or became ambiguous, the tab shows the file without highlighting an old location.
 
 ## Run the headless indexer
 
@@ -38,7 +52,14 @@ Choose a Clang target matching the Odin build. Map a foreign library alias to a 
 
 [Engine entry point](../../src/engine/c_index.odin) · [Runtime library loading](../../src/engine/c_libclang.odin) · [Call resolution](../../src/engine/c_resolution.odin) · [Acceptance tests](../../tests/foreign_c.odin)
 
-Run `odin test tests -define:ODVISER_REQUIRE_LIBCLANG=true -out:build/acceptance-tests` to require the live Clang checks. With the default settings, machines without libclang still run the catalog and simulated boundary checks.
+Run the engine and [desktop navigation tests](../../src/app/source_c_test.odin) with live Clang checks required.
+
+```sh
+odin test tests -define:ODVISER_REQUIRE_LIBCLANG=true -out:build/acceptance-tests
+odin test src/app -define:ODVISER_REQUIRE_LIBCLANG=true -out:build/app-tests
+```
+
+The default test commands also work on machines without libclang. The desktop tests then check the diagnostic for a missing library.
 
 ## First acceptance case
 
@@ -46,7 +67,7 @@ Use a small project under `tests/fixtures/foreign_c` with an Odin package, a hea
 
 1. Follow `run(41)` in Odin to its existing foreign declaration. The block has `@(link_prefix="api_")`. Choose **Open C definition** to land on `api_run` in the implementation, or **Open C declaration** for the header.
 2. In C, follow `step` to the file's own static helper. Follow a direct call to `odin_report` back to the Odin procedure `report`, declared with `@(export, link_name="odin_report")` and `proc "c"`.
-3. Ask for callers of `report`. See `api_run` and open its exact C call site. Find a path from `main` to `report` with **two calls**. The binding explains how the first call resolves. It adds no extra call.
+3. In phase 4, ask for callers of `report`. See `api_run` and open its exact C call site. Find a path from `main` to `report` with **two calls**. The binding explains how the first call resolves. It adds no extra call.
 4. Go Back, reopen a tab and refresh after editing a header. Keep the correct selection or report that the target is no longer available.
 
 A temporary Linux example compiled and ran with Odin and Clang. It confirmed that `run(41)` reached C, called the exported Odin procedure with `41` and returned `42`. A separate libclang 21 probe gave both static helpers in `a/unit.c` and `b/unit.c` the same ID, `c:unit.c@F@step`. These checks establish the fixture and an identity pitfall. The regression fixture checks the engine results in both directions.
@@ -74,9 +95,9 @@ Resolve each active binding by its effective link name against external function
 
 ### 3. Make Source and Explorer work across languages
 
-Keep C results in a separate immutable snapshot. Introduce a shared navigation target containing language, symbol identity, source location and display information. Keep Odin AST pointers private to Odin resolution. [Source links](../../src/app/source_definitions.odin) and [click handling](../../src/app/source_view.odin) currently rely on an Odin file pointer.
+The editor index worker publishes an [immutable C snapshot](../../src/engine/c_navigation.odin) alongside the Odin catalog. [Source links](../../src/app/source_definitions.odin) carry language, symbol identity, source location and display information. The Odin resolver keeps syntax pointers private. [Click handling](../../src/app/source_view.odin) verifies the destination before replacing the current document or creating a tab.
 
-Show local C files, headers and functions in [Explorer](../../src/app/catalog_tree.odin) and search. Provide C token spans and a function outline. Add the two C actions to Odin bindings and **Show Odin bindings** on the C side. Reuse existing source history, tab opening and Explorer reveal. Check that displayed bytes match the indexed snapshot before enabling links. Preserve [workspace path checks](../../src/app/workspace_paths.odin) and project-relative bookmarks. Keep Visual Code restricted to supported Odin selections.
+[Explorer](../../src/app/catalog_tree_c.odin) indexes C files and functions separately from Odin declarations. [Source](../../src/app/source_c.odin) uses Clang token spans, function outlines and resolved link targets. Both languages share history, tabs, Explorer reveal, [workspace path checks](../../src/app/workspace_paths.odin) and project-relative bookmarks.
 
 **Acceptance** — The example works in both directions through Source, including Back and opening in a new tab. Stale offsets cannot open an unrelated token.
 
@@ -91,7 +112,7 @@ Create a read-only graph view over Odin calls, C calls and resolved bindings. Us
 
 ### 5. Verify refresh and distribution
 
-Run C indexing as a cancellable background job tied to the project and index generation. Discard superseded results. Track C files, transitive headers, configuration and compiler version separately from Odin's file scan. Start with a full C refresh on changes and add per-unit caching only after measuring representative projects. Test changes to headers, flags, source additions and removals, exclusions, project switches and reopening a moved checkout.
+The current background index job checks for cancellation between C files. Verify cancellation and replacement on project switches and rapid refreshes. Track C files, transitive headers, configuration and compiler version separately from Odin's file scan. Start with a full C refresh on changes and add per-unit caching only after measuring representative projects. Test changes to headers, flags, source additions and removals, exclusions, project switches and reopening a moved checkout.
 
 Verify Linux and Windows builds with and without libclang, including library discovery and actionable setup diagnostics. Run the existing engine and app suites plus the mixed fixture and an interactive Source and Call Paths smoke test.
 

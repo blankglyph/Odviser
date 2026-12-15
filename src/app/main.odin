@@ -377,6 +377,10 @@ open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Ope
         }
         a.status=err; return
     }
+    install_source_file(a,location,buffer,data,new_tab)
+}
+
+install_source_file :: proc(a:^Editor,location:e.Source_Location,buffer:^Source_Buffer,data:[]u8,new_tab:bool) {
     location:=location; location.file=strings.clone(location.file)
     if new_tab { new_editor_tab(a) }
     source_buffer_release(&a.source_text_buffer); a.source_text_buffer=buffer
@@ -513,12 +517,13 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     if err!="" { set_status(a,"%s",err); return }
     cache:=editor_index_cache_path(a)
     a.persistence.index_failed=cache=="" && a.local_root!=""
-    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
+    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker
     // is saving. Retire all readers before start_editor_index joins that job
     // and snapshots the latest settings, even if indexing is still underway.
+    if a.tabs.request.kind==.Definition || a.tabs.request.kind==.Follow { a.tabs.request={} }
     invalidate_tab_catalogs(a,suspend_views=true)
     memory_forget(&a.memory_view)
     if a.viewing { store_view(a); a.viewing=false }

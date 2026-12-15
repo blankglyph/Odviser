@@ -61,6 +61,7 @@ explorer_menu_content_height :: proc(items:[]Explorer_Menu_Item) -> i32 {
 
 explorer_menu_items :: proc(a:^Editor,read_only:bool) -> []Explorer_Menu_Item {
     base:=explorer_directory_menu_items[:] if a.explorer_context_kind==.Directory else explorer_file_menu_items[:]
+    if a.explorer_context_kind==.File && !strings.has_suffix(a.explorer_context_path,".odin") { base=nil }
     items:=make([dynamic]Explorer_Menu_Item,0,len(base)+2,context.temp_allocator)
     target:=a.explorer_context_selection
     if target.kind==.Declaration || target.kind==.Container && target.container_kind==.File {

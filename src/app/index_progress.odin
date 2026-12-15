@@ -28,7 +28,7 @@ index_progress_label :: proc(p:e.Index_Progress) -> string {
         .Idle="", .Load_Cache="Loading index cache", .Discover="Finding source files",
         .Source_Files="Indexing files", .Imported_Files="Indexing imports", .Packages="Indexing packages",
         .Resolve="Preparing references", .References="Resolving references", .Restore="Restoring index",
-        .Save="Saving index", .Syntax="Loading syntax", .Ready="Index complete",
+        .C_Files="Indexing C files", .Save="Saving index", .Syntax="Loading syntax", .Ready="Index complete",
     }
     return "Syntax complete" if p.stage==.Ready && p.full_syntax_pass else labels[p.stage]
 }

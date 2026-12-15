@@ -24,7 +24,7 @@ source_outline_ui :: proc(a:^Editor) {
     }
     row(ctx,22); ui.label(ctx,fit_text(filepath.base(content.file),a.right_width-24,16))
     row(ctx,22); ui.label(ctx,fmt.tprintf("%d symbols / Click to jump",len(outline.symbols)))
-    if outline.error!="" { row(ctx,42); ui.text(ctx,"Some symbols may be missing: source has syntax errors.") }
+    if outline.error!="" { row(ctx,42); ui.text(ctx,outline.error if c_source_path(content.file) else "Some symbols may be missing: source has syntax errors.") }
     can_expand,can_collapse:=false,false
     for symbol in outline.symbols {
         if symbol.child_count==0 { continue }
@@ -113,9 +113,10 @@ source_side_panel_ui :: proc(a:^Editor,w,h:f32) {
     if selected:=bordered_tab_strip(ctx,"Source sidebar tabs",labels[:],active); selected>=0 {
         a.source_side_tab=.Inspector if selected==0 else .Outline
     }
-    if a.source_side_tab==.Outline { source_outline_ui(a); return }
+    if a.source_side_tab==.Outline { source_language_actions(a); source_outline_ui(a); return }
     available:=max(i32(1),ui.get_layout(ctx).body.h-ui.get_layout(ctx).next_row)
     row(ctx,available); ui.begin_panel(ctx,"Source details"); defer ui.end_panel(ctx)
+    if a.source_view_content.whole_file { source_language_actions(a) }
     memory_path_controls(a)
     if overlay:=a.cleanup_review.tracking.overlay; overlay!=nil {
         tracking_site_inspector(a,overlay.by_site[a.source_location][:])
