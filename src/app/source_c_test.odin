@@ -160,7 +160,7 @@ when ODIN_TEST {
         sites:=0
         selection:View_Selection
         for item in rows {
-            if item.c_function==0 { continue }
+            if item.language!=.C { continue }
             testing.expect_value(t,item.label,"api_run")
             sites+=1
             if strings.has_suffix(item.source_file,"unit.c") { selection=catalog_tree_selection(a,item) }
@@ -177,7 +177,7 @@ when ODIN_TEST {
         rows=cached_catalog_tree(a,&a.catalog_filter_expanded,true,active,&a.catalog_filter_expanded)
         revealed:=false
         for item in rows { if catalog_workspace_row(a,item,active) { revealed=true } }
-        testing.expect(t,revealed && a.catalog_tree_cache.c_count==0)
+        testing.expect(t,revealed && a.catalog_tree_cache.foreign_count==0)
         report:=mixed_test_link(t,a,"odin_report(x)")
         stale:=a.source_view_content
         stale.text=e.cat("// moved\n",stale.text)

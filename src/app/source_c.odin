@@ -1,27 +1,8 @@
 package main
 
-import "core:fmt"
 import "core:mem"
 import "core:strings"
 import e "../engine"
-import ui "../ui"
-
-indexed_source_text :: proc(c:^e.Catalog,d:Source_Definition) -> (string,bool) {
-    if d.language==.C {
-        src:=e.c_source(c,d.source.file)
-        if src==nil || src.inconsistent { return "",false }
-        return src.text,true
-    }
-    if file:=c.navigation.files[d.source.file]; file!=nil { return file.src,true }
-    for file in c.files { if same_path(file.fullpath,d.source.file) { return file.src,true } }
-    return "",false
-}
-
-source_c_binding :: proc(c:^e.Catalog,entry:^e.Catalog_Entry) -> ^e.C_Binding {
-    if c==nil || c.c_index==nil || entry==nil || entry.foreign_role!=.Binding { return nil }
-    if i,ok:=c.c_index.navigation.bindings[entry.source]; ok { return &c.c_index.bindings[i] }
-    return nil
-}
 
 c_source_definition :: proc(f:^e.C_Function) -> Source_Definition {
     return {language=.C,key=f.key,name=f.name,kind="C function" if f.definition else "C declaration",
@@ -30,12 +11,6 @@ c_source_definition :: proc(f:^e.C_Function) -> Source_Definition {
 
 c_site_definition :: proc(c:^e.Catalog,site:e.Source_Location) -> (Source_Definition,bool) {
     if i,ok:=c.c_index.navigation.sites[site]; ok { return c_source_definition(&c.c_index.functions[i]),true }
-    return {},false
-}
-
-binding_destination :: proc(c:^e.Catalog,b:^e.C_Binding) -> (Source_Definition,bool) {
-    if b.target.status==.Resolved { return c_site_definition(c,b.target.source) }
-    if b.target.status==.Declaration_Only && len(b.declarations)==1 { return c_site_definition(c,b.declarations[0]) }
     return {},false
 }
 
@@ -94,76 +69,4 @@ c_outline_symbols :: proc(c:^e.Catalog,src:^e.C_Source,text:string,allocator:mem
             source=loc,kind=d.kind,catalog_kind=.Procedure,parent= -1})
     }
     return
-}
-
-source_jump_action :: proc(a:^Editor,label:string,d:Source_Definition) {
-    ctx:=&a.ui
-    row(ctx,26)
-    if button(ctx,label) {
-        a.tabs.request={kind=.Definition if .CTRL in ctx.key_down_bits else .Follow,definition=d}
-    }
-}
-
-source_binding_actions :: proc(a:^Editor,b:^e.C_Binding) {
-    if b==nil { return }
-    ctx:=&a.ui
-    if b.target.status==.Resolved {
-        if d,ok:=binding_destination(a.catalog,b); ok { source_jump_action(a,"Open C definition",d) }
-    } else {
-        row(ctx,42); ui.text(ctx,b.target.reason)
-    }
-    if b.target.status!=.Resolved && b.target.status!=.Declaration_Only { return }
-    for site,i in b.declarations {
-        if d,ok:=c_site_definition(a.catalog,site); ok {
-            label:="Open C declaration"
-            if len(b.declarations)>1 { label=fmt.tprintf("Open C declaration %d",i+1) }
-            source_jump_action(a,label,d)
-        }
-    }
-}
-
-// Offer the same actions in Outline and Inspector. A file opened from a
-// call selects its symbol automatically. File browsing uses the outline row.
-source_language_actions :: proc(a:^Editor) {
-    c,content,outline:=a.catalog,a.source_view_content,&a.source_outline
-    if c==nil || c.c_index==nil || !content.available { return }
-    if !content.whole_file {
-        if b:=source_c_binding(c,selected_catalog_entry(a)); b!=nil {
-            if text,ok:=indexed_source_text(c,{source=b.source}); ok && content.first_offset==b.source.offset &&
-               b.source.end_offset<=len(text) && text[b.source.offset:b.source.end_offset]==content.text {
-                source_binding_actions(a,b)
-            }
-        }
-        return
-    }
-    if outline.selected<=0 || outline.selected>len(outline.symbols) { return }
-    symbol:=&outline.symbols[outline.selected-1]
-    if src:=e.c_source(c,content.file); src!=nil {
-        if src.inconsistent || src.text!=content.text { return }
-        rows:=c.c_index.navigation.by_site[symbol.source]
-        if len(rows)==0 { return }
-        ctx:=&a.ui
-        if len(rows)==1 {
-            b:=&c.c_index.bindings[rows[0]]
-            source_jump_action(a,"Show Odin bindings",source_entry_definition(e.unique_active_catalog_entry(c,b.key),c))
-            return
-        }
-        row(ctx,26)
-        if button(ctx,"Hide Odin bindings" if outline.show_bindings else "Show Odin bindings") {
-            outline.show_bindings=!outline.show_bindings
-        }
-        if outline.show_bindings {
-            for j in rows {
-                b:=&c.c_index.bindings[j]
-                if entry:=e.unique_active_catalog_entry(c,b.key); entry!=nil {
-                    ui.push_id(ctx,entry.key)
-                    source_jump_action(a,fmt.tprintf("%s.%s",entry.package_name,entry.name),source_entry_definition(entry,c))
-                    ui.pop_id(ctx)
-                }
-            }
-        }
-    } else if symbol.catalog_kind==.Foreign {
-        if text,ok:=indexed_source_text(c,{source=symbol.source}); !ok || text!=content.text { return }
-        if i,ok:=c.c_index.navigation.bindings[symbol.source]; ok { source_binding_actions(a,&c.c_index.bindings[i]) }
-    }
 }

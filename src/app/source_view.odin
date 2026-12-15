@@ -41,7 +41,9 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
             document.source_view_content.file=strings.clone(content.file,allocator)
             document.source_view_content.title=strings.clone(content.title,allocator)
             if parent==nil { document.source_view_content.text=strings.clone(content.text,allocator) }
-            if src:=e.c_source(a.catalog,content.file); src!=nil || c_source_path(content.file) {
+            if e.asm_source_path(content.file) {
+                document.source_view_lines,document.source_view_highlights=asm_highlight_lines(e.asm_source(a.catalog,content.file),document.source_view_content.text,allocator)
+            } else if src:=e.c_source(a.catalog,content.file); src!=nil || c_source_path(content.file) {
                 document.source_view_lines,document.source_view_highlights=c_highlight_lines(src,document.source_view_content.text,allocator)
             } else {
                 document.source_view_lines,document.source_view_highlights=source_highlight_lines(document.source_view_content.text,allocator)
@@ -283,7 +285,11 @@ source_follow_definition :: proc(a:^Editor,d:Source_Definition,new_tab:=false) {
     a.source_outline.show_bindings=false
     a.source_outline.selected=0
     for symbol,index in a.source_outline.symbols {
-        if symbol.source.offset==d.source.offset && symbol.name==d.name { a.source_outline.selected=index+1; break }
+        if symbol.source.offset==d.source.offset && symbol.name==d.name {
+            a.source_outline.selected=index+1
+            if symbol.parent>=0 { a.source_outline.symbols[symbol.parent].collapsed=false }
+            break
+        }
     }
 }
 

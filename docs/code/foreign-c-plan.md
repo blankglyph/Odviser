@@ -97,7 +97,7 @@ Resolve each active binding by its effective link name against external function
 
 The editor index worker publishes an [immutable C snapshot](../../src/engine/c_navigation.odin) alongside the Odin catalog. [Source links](../../src/app/source_definitions.odin) carry language, symbol identity, source location and display information. The Odin resolver keeps syntax pointers private. [Click handling](../../src/app/source_view.odin) verifies the destination before replacing the current document or creating a tab.
 
-[Explorer](../../src/app/catalog_tree_c.odin) indexes C files and functions separately from Odin declarations. [Source](../../src/app/source_c.odin) uses Clang token spans, function outlines and resolved link targets. Both languages share history, tabs, Explorer reveal, [workspace path checks](../../src/app/workspace_paths.odin) and project-relative bookmarks.
+[Explorer](../../src/app/catalog_tree_foreign.odin) indexes C files and functions separately from Odin declarations. [Source](../../src/app/source_c.odin) uses Clang token spans, function outlines and resolved link targets. Both languages share history, tabs, Explorer reveal, [workspace path checks](../../src/app/workspace_paths.odin) and project-relative bookmarks.
 
 **Acceptance** — The example works in both directions through Source, including Back and opening in a new tab. Stale offsets cannot open an unrelated token.
 

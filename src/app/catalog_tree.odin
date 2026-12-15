@@ -16,7 +16,8 @@ Catalog_Tree_Row :: struct {
     depth: int,
     kind: Catalog_Tree_Kind,
     entry_index: int,
-    c_function:int, // One-based C function index, zero on ordinary rows.
+    language:Source_Language,
+    foreign_index:int,
     has_children, expanded: bool,
     exclusion:e.Exclusion_Reason,
 }
@@ -26,8 +27,8 @@ Catalog_Tree_Node :: struct {
     sort_label: string,
     // Leaf rows and their UI keys are created only when their parent is expanded.
     declarations: [dynamic]int,
-    c_file:^e.C_Source,
-    c_functions:[dynamic]int,
+    foreign_file:Foreign_Tree_File,
+    foreign_matches:[dynamic]int,
     default_expanded: bool,
     children: [dynamic]int,
     physical, visible, visible_children, revealed, revealed_children: bool,
@@ -165,13 +166,13 @@ catalog_tree_branch_open :: proc(node:^Catalog_Tree_Node,expanded:map[string]boo
 
 catalog_tree_flatten :: proc(nodes:^[dynamic]Catalog_Tree_Node,index,depth:int,expanded:map[string]bool,filtering:bool,rows:^[dynamic]Catalog_Tree_Row,catalog:^e.Catalog,key_allocator:=context.temp_allocator,sort_children:=true) {
     node:=&nodes^[index]; row:=node.row; row.depth=depth
-    row.has_children=len(node.children)>0 || len(node.declarations)>0 || len(node.c_functions)>0
+    row.has_children=len(node.children)>0 || len(node.declarations)>0 || len(node.foreign_matches)>0
     row.expanded=row.has_children && catalog_tree_branch_open(node,expanded,filtering)
     append(rows,row)
     if !row.expanded { return }
     if sort_children { catalog_tree_sort_children(nodes,index,catalog) }
     for child in node.children { catalog_tree_flatten(nodes,child,depth+1,expanded,filtering,rows,catalog,key_allocator,sort_children) }
-    append_c_tree_rows(node,row,catalog,rows)
+    append_foreign_tree_rows(node,row,catalog,rows)
     for entry_index in node.declarations {
         append(rows,catalog_tree_declaration_row(row,catalog,entry_index,key_allocator))
     }
@@ -309,7 +310,7 @@ build_catalog_tree_nodes :: proc(a:^Editor,matches:[]int,filtering:bool,reveal:V
     if reveal_entry>=0 && reveal_node>=0 && a.catalog.entries[reveal_entry].kind==.Package {
         reveal_node=nodes[reveal_node].parent
     }
-    c_tree_nodes(a,&nodes,&indices,&project_index,&dependencies_index,project_root,filtering,complete)
+    foreign_tree_nodes(a,&nodes,&indices,&project_index,&dependencies_index,project_root,filtering,complete)
     if reveal.kind==.Container && reveal.path!="" {
         key:=catalog_tree_path_key(reveal.container_kind,reveal.path)
         target,exists:=indices[key]

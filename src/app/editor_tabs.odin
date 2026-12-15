@@ -457,7 +457,7 @@ service_editor_tab_request :: proc(a:^Editor) {
         open_source(a,request.source,.New_Tab)
     case .Explorer:
         selection:=request.explorer_selection
-        if d,ok:=c_tree_destination(a,selection); ok { source_follow_definition(a,d,new_tab=true); return }
+        if d,ok:=foreign_tree_destination(a,selection); ok { source_follow_definition(a,d,new_tab=true); return }
         entry:=view_selection_entry(a,selection)
         if selection.kind==.Declaration && entry==nil {
             a.status="The selected declaration is no longer available."

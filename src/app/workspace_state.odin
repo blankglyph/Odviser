@@ -444,7 +444,7 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
             a.source_view_reset_scroll=false
             kind,known:=saved.outline_symbol_kind.?
             procedure:=known && (kind==.Procedure || kind==.Foreign) && saved.outline_symbol!=""
-            if saved.source_whole_file && (procedure || c_source_path(file) || e.c_source(a.catalog,file)!=nil) {
+            if saved.source_whole_file && (procedure || e.asm_source_path(file) || c_source_path(file) || e.c_source(a.catalog,file)!=nil) {
                 restore_procedure_position(a,saved)
             } else {
                 a.source_view_target_line=clamp(saved.source_target,0,a.source_view_content.last_line)

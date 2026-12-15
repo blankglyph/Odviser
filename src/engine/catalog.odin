@@ -55,7 +55,9 @@ Relation :: struct {
     nested_procedure:bool `json:"nested_procedure,omitempty"`,
 }
 Catalog :: struct {
-    c_index:^C_Index, // Optional editor snapshot, separate from Odin declarations and analysis.
+    // Optional editor snapshots, separate from Odin declarations and analysis.
+    asm_index:^Asm_Index,
+    c_index:^C_Index,
     excluded:[dynamic]Excluded_Source, // physical rows for restoring analysis scope in Explorer
     entries: [dynamic]Catalog_Entry,
     relations: [dynamic]Relation,
@@ -90,6 +92,7 @@ Catalog_Source :: struct { path:string, size,modified:i64, hash:u64 }
 Import_Binding :: struct { file, alias, path: string }
 Index_State :: struct { catalog: ^Catalog, config: ^Config, bindings: [dynamic]Import_Binding, pending: [dynamic]string, seen,explicit_packages: map[string]bool, symbol_indices,symbol_counts:map[string]int, binding_paths:map[string]string, job:^Job,
     guard:^Source_Guard,
+    asm_files:[dynamic]string,
     // Per-file and per-path facts reused by every declaration and import; maps start empty.
     file_facts:map[^ast.File]Index_File_Facts, path_exists:map[string]bool,
     excluded_packages:map[string]bool, // package directory had only excluded files
@@ -398,20 +401,22 @@ locate_declaration_syntax :: proc(file:^ast.File,entries:[]Catalog_Entry,out:[]E
     return next==len(entries)
 }
 // One package directory of a parse wave. Files keep directory order.
-Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded,read_failed:bool, files:[dynamic]Catalog_Parsed_File }
+Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded,read_failed:bool, files:[dynamic]Catalog_Parsed_File, asm_files:[dynamic]string }
 // A file read for indexing. Files whose content hash matches an index cache record
 // are not parsed: record is set, and file is a placeholder holding path, package
 // name, and source text.
 Catalog_Parsed_File :: struct { fullpath:string, size,modified:i64, hash:u64, file:^ast.File, record:^Index_File_Record, ok,read,syntax_ready,test_tag:bool, syntax:[]Entry_Syntax }
-// Both indexing and the focus scan use this listing. Retain only Odin files and
-// traversable directories. The directory walk already has all the file metadata.
+// Collect assembly paths during recursive discovery, even in directories
+// without an Odin package. Keep them out of Odin parsing and cache records.
 catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]string,name:string,directory:bool,size,modified:i64) {
     if directory {
         if children!=nil && name!="." && name!=".." && !catalog_skip_directory(name) {
             append(children,canonical_path(join_path(pkg.path,name)))
         }
     } else if name=="odin" || name=="odin.exe" { pkg.has_compiler=true }
-    else if strings.has_suffix(name,".odin") {
+    else if children!=nil && asm_source_path(name) {
+        append(&pkg.asm_files,join_path(pkg.path,name))
+    } else if strings.has_suffix(name,".odin") {
         append(&pkg.files,Catalog_Parsed_File{fullpath=join_path(pkg.path,name),size=size,modified=modified})
         pkg.found=true
     }
@@ -440,6 +445,9 @@ discover_catalog_packages :: proc(s:^Index_State) -> (wave:[dynamic]Catalog_Pack
             }
             for child in dirs[first_child:] {
                 if path_is_within(c.root,child) { append(&c.directories,child) }
+            }
+            if s.job!=nil && s.job.index_asm && len(pkg.asm_files)>0 && path_is_within(c.root,path) {
+                append(&s.asm_files,..pkg.asm_files[:])
             }
             if pkg.found { append(&wave,pkg); s.explicit_packages[path]=true }
         }
@@ -759,6 +767,7 @@ catalog_skip_directory :: proc(name:string) -> bool {
 }
 source_test_filename :: proc(path:string) -> bool {
     name:=filepath.base(path)
+    if asm_source_path(name) && strings.has_suffix(filepath.stem(name),"_test") { return true }
     return strings.has_suffix(name,"_test.odin") || strings.contains(name,"_test_")
 }
 
@@ -951,6 +960,10 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
     c.navigation=catalog_navigation(c)
     if job!=nil && job.index_c {
         index_editor_c_sources(c,job)
+        if index_cancelled(&s) { return }
+    }
+    if len(s.asm_files)>0 {
+        index_editor_asm_sources(c,s.asm_files[:],job)
         if index_cancelled(&s) { return }
     }
     if deferred!=nil && job!=nil {

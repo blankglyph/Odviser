@@ -497,6 +497,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
     }
     if a.catalog==nil { return }
     files:=a.catalog.file_count
+    if idx:=a.catalog.asm_index; idx!=nil { files+=len(idx.files) }
     if idx:=a.catalog.c_index; idx!=nil {
         files+=len(idx.navigation.files)
         if !showing_progress && idx.incomplete && len(idx.diagnostics)>0 {
@@ -507,7 +508,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
     catalog_tree_ui(a)
     if !showing_progress {
         cache:=&a.catalog_tree_cache
-        ui.draw_control_text(ctx,fmt.tprintf("%d declarations / %d indexed files",len(cache.matches)+cache.c_count,files),index_row,.SECONDARY_TEXT)
+        ui.draw_control_text(ctx,fmt.tprintf("%d declarations / %d indexed files",len(cache.matches)+cache.foreign_count,files),index_row,.SECONDARY_TEXT)
     }
 }
 catalog_matches :: proc(a:^Editor) -> [dynamic]int {
@@ -641,7 +642,7 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
     if entry.documentation!="" { row(ctx,65); ui.text(ctx,short_text(entry.documentation,350)) }
     if entry.members!="" { row(ctx,65); ui.text(ctx,fmt.tprintf("Members: %s",short_text(entry.members,350))) }
     if a.view_mode==.Source { source_language_actions(a) }
-    else { source_binding_actions(a,source_c_binding(a.catalog,entry)) }
+    else if entry.foreign_role==.Binding { source_binding_actions(a,entry.source) }
     if source_file_button(a,entry.source) { return }
     if entry.restrictions!="" { row(ctx,35); ui.text(ctx,entry.restrictions) }
     if a.view_mode==.VisualCode && (entry.body!=nil || entry.kind==.Procedure && entry.file in a.catalog.pending_syntax) { row(ctx); if button(ctx,"Open procedure body") { open_declaration(a,entry); return } }

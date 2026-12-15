@@ -6,7 +6,7 @@ import ast "core:odin/ast"
 import "core:reflect"
 import e "../engine"
 
-Source_Language :: enum { Odin, C }
+Source_Language :: enum { Odin, C, ASM }
 Source_Definition :: struct {
     language:Source_Language,
     key,name,kind,detail,docs:string,
@@ -219,8 +219,8 @@ source_definition_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         for value in n.values { source_walk_value(v,value,expected) }
         for ident,i in n.names {
             if entry:=r.declarations[{n.pos.offset,e.name_of(ident)}]; entry!=nil {
-                if binding:=source_c_binding(r.catalog,entry); binding!=nil {
-                    if dest,ok:=binding_destination(r.catalog,binding); ok {
+                if entry.foreign_role==.Binding {
+                    if dest,ok:=binding_destination(r.catalog,foreign_sites(r.catalog,entry.source)); ok {
                         r.targets^[ident.pos.offset]=dest
                     }
                     continue
@@ -300,6 +300,12 @@ source_definition_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
 
 build_source_links :: proc(c:^e.Catalog,content:Source_Content,targets:^map[int]Source_Definition,include_inactive:=false) {
     if c==nil || !content.available { return }
+    if e.asm_source_path(content.file) {
+        if src:=e.asm_source(c,content.file); content.whole_file && src!=nil && src.text==content.text {
+            build_asm_source_links(c,src,targets)
+        }
+        return
+    }
     if src:=e.c_source(c,content.file); src!=nil {
         if content.whole_file && !src.inconsistent && src.text==content.text {
             build_c_source_links(c,src,targets)
