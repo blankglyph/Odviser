@@ -41,7 +41,9 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
             document.source_view_content.file=strings.clone(content.file,allocator)
             document.source_view_content.title=strings.clone(content.title,allocator)
             if parent==nil { document.source_view_content.text=strings.clone(content.text,allocator) }
-            if e.asm_source_path(content.file) {
+            if e.ld_source_path(content.file) {
+                document.source_view_lines,document.source_view_highlights=ld_highlight_lines(e.ld_source(a.catalog,content.file),document.source_view_content.text,allocator)
+            } else if e.asm_source_path(content.file) {
                 document.source_view_lines,document.source_view_highlights=asm_highlight_lines(e.asm_source(a.catalog,content.file),document.source_view_content.text,allocator)
             } else if src:=e.c_source(a.catalog,content.file); src!=nil || c_source_path(content.file) {
                 document.source_view_lines,document.source_view_highlights=c_highlight_lines(src,document.source_view_content.text,allocator)

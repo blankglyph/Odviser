@@ -497,6 +497,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
     }
     if a.catalog==nil { return }
     files:=a.catalog.file_count
+    if idx:=a.catalog.ld_index; idx!=nil { files+=len(idx.files) }
     if idx:=a.catalog.asm_index; idx!=nil { files+=len(idx.files) }
     if idx:=a.catalog.c_index; idx!=nil {
         files+=len(idx.navigation.files)
@@ -643,6 +644,7 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
     if entry.members!="" { row(ctx,65); ui.text(ctx,fmt.tprintf("Members: %s",short_text(entry.members,350))) }
     if a.view_mode==.Source { source_language_actions(a) }
     else if entry.foreign_role==.Binding { source_binding_actions(a,entry.source) }
+    else if entry.foreign_role==.Variable { ld_variable_actions(a,entry.source,entry.name) }
     if source_file_button(a,entry.source) { return }
     if entry.restrictions!="" { row(ctx,35); ui.text(ctx,entry.restrictions) }
     if a.view_mode==.VisualCode && (entry.body!=nil || entry.kind==.Procedure && entry.file in a.catalog.pending_syntax) { row(ctx); if button(ctx,"Open procedure body") { open_declaration(a,entry); return } }

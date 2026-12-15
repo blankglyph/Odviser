@@ -13,11 +13,13 @@ Foreign_Tree_File :: struct {
 }
 
 foreign_tree_symbol :: proc(c:^e.Catalog,language:Source_Language,i:int) -> Source_Definition {
+    if language==.LD { return ld_source_definition(&c.ld_index.symbols[i]) }
     if language==.ASM { return asm_source_definition(&c.asm_index.labels[i]) }
     return c_source_definition(&c.c_index.functions[i])
 }
 
 foreign_tree_kind :: proc(c:^e.Catalog,language:Source_Language,i:int) -> e.Catalog_Kind {
+    if language==.LD { return ld_catalog_kind(c.ld_index.symbols[i].kind) }
     if language==.ASM && !c.asm_index.labels[i].code { return .Global }
     return .Procedure
 }
@@ -27,7 +29,7 @@ foreign_tree_matches :: proc(a:^Editor,path:string,src:Foreign_Tree_File,filteri
     if a.favorite_only || a.filter_tag.length!=0 { return false }
     context.allocator=context.temp_allocator
     query:=text_get(&a.query)
-    prefix:="ASM" if src.language==.ASM else "C"
+    prefix:="ASM" if src.language==.ASM else "LD" if src.language==.LD else "C"
     if !e.fuzzy_match(text_get(&a.filter_package),prefix) { return false }
     file_match:=query!="" && e.fuzzy_match(query,filepath.base(path))
     for i in src.symbols {
@@ -54,6 +56,11 @@ foreign_tree_nodes :: proc(a:^Editor,nodes:^[dynamic]Catalog_Tree_Node,indices:^
             add_file(a,nodes,indices,project,dependencies,root,filtering,complete,path,{.C,src.functions[:],src.inconsistent})
         }
     }
+    if idx:=a.catalog.ld_index; idx!=nil {
+        for path,src in idx.files {
+            add_file(a,nodes,indices,project,dependencies,root,filtering,complete,path,{.LD,src.symbols[:],false})
+        }
+    }
     if idx:=a.catalog.asm_index; idx!=nil {
         for path,src in idx.files {
             add_file(a,nodes,indices,project,dependencies,root,filtering,complete,path,{.ASM,src.labels[:],false})
@@ -63,7 +70,7 @@ foreign_tree_nodes :: proc(a:^Editor,nodes:^[dynamic]Catalog_Tree_Node,indices:^
 
 foreign_tree_project :: proc(a:^Editor,cache:^Catalog_Tree_Cache,filtering:bool) {
     cache.foreign_count=0
-    if a.catalog.c_index==nil && a.catalog.asm_index==nil { return }
+    if a.catalog.c_index==nil && a.catalog.asm_index==nil && a.catalog.ld_index==nil { return }
     for &node in cache.nodes {
         if node.foreign_file.language==.Odin { continue }
         clear(&node.foreign_matches)
@@ -83,7 +90,12 @@ append_foreign_tree_rows :: proc(node:^Catalog_Tree_Node,parent:Catalog_Tree_Row
 
 foreign_tree_destination :: proc(a:^Editor,selection:View_Selection) -> (Source_Definition,bool) {
     if selection.kind!=.Container || selection.source.file=="" || selection.name=="" { return {},false }
-    if src:=e.asm_source(a.catalog,selection.path); src!=nil {
+    if src:=e.ld_source(a.catalog,selection.path); src!=nil {
+        for i in src.symbols {
+            s:=&a.catalog.ld_index.symbols[i]
+            if s.source==selection.source && s.name==selection.name { return ld_source_definition(s),true }
+        }
+    } else if src:=e.asm_source(a.catalog,selection.path); src!=nil {
         for i in src.labels {
             label:=&a.catalog.asm_index.labels[i]
             if label.source==selection.source && label.name==selection.name { return asm_source_definition(label),true }

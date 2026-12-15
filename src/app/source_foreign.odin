@@ -5,6 +5,10 @@ import e "../engine"
 import ui "../ui"
 
 indexed_source_text :: proc(c:^e.Catalog,d:Source_Definition) -> (string,bool) {
+    if d.language==.LD {
+        if src:=e.ld_source(c,d.source.file); src!=nil { return src.text,true }
+        return "",false
+    }
     if d.language==.ASM {
         if src:=e.asm_source(c,d.source.file); src!=nil { return src.text,true }
         return "",false
@@ -113,20 +117,25 @@ source_odin_bindings :: proc(a:^Editor,keys:[]string) {
 // fragment and the selected symbol of a whole file.
 source_language_actions :: proc(a:^Editor) {
     c,content,outline:=a.catalog,a.source_view_content,&a.source_outline
-    if c==nil || c.c_index==nil && c.asm_index==nil || !content.available { return }
+    if c==nil || c.c_index==nil && c.asm_index==nil && c.ld_index==nil || !content.available { return }
     if !content.whole_file {
-        if entry:=selected_catalog_entry(a); entry!=nil && entry.foreign_role==.Binding {
+        if entry:=selected_catalog_entry(a); entry!=nil && (entry.foreign_role==.Binding || entry.foreign_role==.Variable) {
             loc:=entry.source
             if text,ok:=indexed_source_text(c,{source=loc}); ok && content.first_offset==loc.offset &&
                loc.end_offset<=len(text) && text[loc.offset:loc.end_offset]==content.text {
-                source_binding_actions(a,loc)
+                if entry.foreign_role==.Variable { ld_variable_actions(a,loc,entry.name) }
+                else { source_binding_actions(a,loc) }
             }
         }
         return
     }
     if outline.selected<=0 || outline.selected>len(outline.symbols) { return }
     symbol:=&outline.symbols[outline.selected-1]
-    if src:=e.asm_source(c,content.file); src!=nil {
+    if src:=e.ld_source(c,content.file); src!=nil {
+        if src.text!=content.text || outline.selected>len(src.symbols) { return }
+        s:=&c.ld_index.symbols[src.symbols[outline.selected-1]]
+        if s.source==symbol.source { ld_symbol_actions(a,s) }
+    } else if src:=e.asm_source(c,content.file); src!=nil {
         if src.text!=content.text || outline.selected>len(src.labels) { return }
         label:=&c.asm_index.labels[src.labels[outline.selected-1]]
         if label.source==symbol.source { source_odin_bindings(a,label.bindings[:]) }
@@ -136,6 +145,9 @@ source_language_actions :: proc(a:^Editor) {
         keys:=make([]string,len(rows),context.temp_allocator)
         for j,i in rows { keys[i]=c.c_index.bindings[j].key }
         source_odin_bindings(a,keys)
+    } else if symbol.catalog_kind==.Global && c.ld_index!=nil {
+        if text,ok:=indexed_source_text(c,{source=symbol.source}); !ok || text!=content.text { return }
+        ld_variable_actions(a,symbol.source,symbol.name)
     } else if symbol.catalog_kind==.Foreign {
         if text,ok:=indexed_source_text(c,{source=symbol.source}); !ok || text!=content.text { return }
         source_binding_actions(a,symbol.source)

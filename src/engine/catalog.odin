@@ -15,7 +15,7 @@ import "core:thread"
 import "core:slice"
 
 Catalog_Kind :: enum { Package, Import, Procedure, Overload, Type, Constant, Global, Foreign }
-Foreign_Role :: enum { None, Library, Binding, Export }
+Foreign_Role :: enum { None, Library, Binding, Export, Variable }
 Catalog_Entry :: struct {
     key, name, package_name, package_path, signature, documentation, members, restrictions, foreign_link_name: string,
     kind: Catalog_Kind,
@@ -57,6 +57,7 @@ Relation :: struct {
 Catalog :: struct {
     // Optional editor snapshots, separate from Odin declarations and analysis.
     asm_index:^Asm_Index,
+    ld_index:^LD_Index,
     c_index:^C_Index,
     excluded:[dynamic]Excluded_Source, // physical rows for restoring analysis scope in Explorer
     entries: [dynamic]Catalog_Entry,
@@ -92,7 +93,7 @@ Catalog_Source :: struct { path:string, size,modified:i64, hash:u64 }
 Import_Binding :: struct { file, alias, path: string }
 Index_State :: struct { catalog: ^Catalog, config: ^Config, bindings: [dynamic]Import_Binding, pending: [dynamic]string, seen,explicit_packages: map[string]bool, symbol_indices,symbol_counts:map[string]int, binding_paths:map[string]string, job:^Job,
     guard:^Source_Guard,
-    asm_files:[dynamic]string,
+    asm_files,ld_files:[dynamic]string,
     // Per-file and per-path facts reused by every declaration and import; maps start empty.
     file_facts:map[^ast.File]Index_File_Facts, path_exists:map[string]bool,
     excluded_packages:map[string]bool, // package directory had only excluded files
@@ -310,7 +311,16 @@ index_declaration :: proc(s:^Index_State,file:^ast.File,stmt:^ast.Stmt,condition
             name:=name_of(name_expr); if name=="" { continue }
             package_path:=facts.package_path
             entry:=Catalog_Entry{key=cat(package_path,"::",name),name=name,package_name=file.pkg_name,package_path=package_path,source=location(n),kind=.Constant,signature=source_slice(file,n),documentation=comments_text(n.docs),file=file,active=facts.active,conditional=conditional,declared_type=n.type}
-            if n.is_mutable { entry.kind=.Global }
+            if n.is_mutable {
+                entry.kind=.Global
+                if foreign_block!=nil {
+                    entry.foreign_role=.Variable
+                    entry.foreign_library=foreign_block.library
+                    inputs:=foreign_link_inputs(n.attributes[:],foreign_block^)
+                    entry.foreign_pending=foreign_pending_inputs(inputs)
+                    entry.foreign_link_name=foreign_symbol(inputs,name)
+                }
+            }
             if conditional { entry.restrictions="conditional declaration" }
             if private { entry.restrictions=cat(entry.restrictions," private; visibility depends on caller") }
             if i<len(n.values) {
@@ -369,7 +379,7 @@ locate_declaration_syntax :: proc(file:^ast.File,entries:[]Catalog_Entry,out:[]E
                 if next^>=len(entries) || entries[next^].name!=name || entries[next^].source.offset!=n.pos.offset { return false }
                 syntax:=Entry_Syntax{declared_type=n.type}
                 entry:=&entries[next^]
-                if entry.foreign_role==.Binding || entry.foreign_role==.Export {
+                if entry.foreign_role==.Binding || entry.foreign_role==.Export || entry.foreign_role==.Variable {
                     attrs:Foreign_Block_Attributes
                     if block!=nil { attrs=foreign_block_attributes(block) }
                     inputs:=foreign_link_inputs(n.attributes[:],attrs)
@@ -400,13 +410,28 @@ locate_declaration_syntax :: proc(file:^ast.File,entries:[]Catalog_Entry,out:[]E
     }
     return next==len(entries)
 }
+// The desktop's assembly and linker-script indexes use the same project
+// boundary and exclusion rules. Return the bytes used for both highlighting
+// and navigation, including for files with no navigable symbols.
+read_editor_index_source :: proc(c:^Catalog,path,description:string) -> (string,bool) {
+    if !path_is_within(c.root,path) || validate_plain_path(path)!="" || !os.is_file(path) { return "",false }
+    why:=source_exclusion(c.analysis_settings.exclusions,c.root,path,false,c.test_scope)
+    if why!=.None { append(&c.excluded,Excluded_Source{path,false,why}); return "",false }
+    data,err:=os.read_entire_file(path,context.allocator)
+    if err!=nil {
+        append(&c.diagnostics,Diagnostic{warning=true,message=cat("Cannot read ",description," ",path)})
+        return "",false
+    }
+    return string(data),true
+}
+
 // One package directory of a parse wave. Files keep directory order.
-Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded,read_failed:bool, files:[dynamic]Catalog_Parsed_File, asm_files:[dynamic]string }
+Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded,read_failed:bool, files:[dynamic]Catalog_Parsed_File, asm_files,ld_files:[dynamic]string }
 // A file read for indexing. Files whose content hash matches an index cache record
 // are not parsed: record is set, and file is a placeholder holding path, package
 // name, and source text.
 Catalog_Parsed_File :: struct { fullpath:string, size,modified:i64, hash:u64, file:^ast.File, record:^Index_File_Record, ok,read,syntax_ready,test_tag:bool, syntax:[]Entry_Syntax }
-// Collect assembly paths during recursive discovery, even in directories
+// Collect assembly and linker scripts during discovery, even in directories
 // without an Odin package. Keep them out of Odin parsing and cache records.
 catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]string,name:string,directory:bool,size,modified:i64) {
     if directory {
@@ -416,6 +441,8 @@ catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]st
     } else if name=="odin" || name=="odin.exe" { pkg.has_compiler=true }
     else if children!=nil && asm_source_path(name) {
         append(&pkg.asm_files,join_path(pkg.path,name))
+    } else if children!=nil && ld_source_path(name) {
+        append(&pkg.ld_files,join_path(pkg.path,name))
     } else if strings.has_suffix(name,".odin") {
         append(&pkg.files,Catalog_Parsed_File{fullpath=join_path(pkg.path,name),size=size,modified=modified})
         pkg.found=true
@@ -446,8 +473,9 @@ discover_catalog_packages :: proc(s:^Index_State) -> (wave:[dynamic]Catalog_Pack
             for child in dirs[first_child:] {
                 if path_is_within(c.root,child) { append(&c.directories,child) }
             }
-            if s.job!=nil && s.job.index_asm && len(pkg.asm_files)>0 && path_is_within(c.root,path) {
-                append(&s.asm_files,..pkg.asm_files[:])
+            if s.job!=nil && len(pkg.asm_files)+len(pkg.ld_files)>0 && path_is_within(c.root,path) {
+                if s.job.index_asm { append(&s.asm_files,..pkg.asm_files[:]) }
+                if s.job.index_ld { append(&s.ld_files,..pkg.ld_files[:]) }
             }
             if pkg.found { append(&wave,pkg); s.explicit_packages[path]=true }
         }
@@ -767,7 +795,7 @@ catalog_skip_directory :: proc(name:string) -> bool {
 }
 source_test_filename :: proc(path:string) -> bool {
     name:=filepath.base(path)
-    if asm_source_path(name) && strings.has_suffix(filepath.stem(name),"_test") { return true }
+    if (asm_source_path(name) || ld_source_path(name)) && strings.has_suffix(filepath.stem(name),"_test") { return true }
     return strings.has_suffix(name,"_test.odin") || strings.contains(name,"_test_")
 }
 
@@ -962,8 +990,18 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
         index_editor_c_sources(c,job)
         if index_cancelled(&s) { return }
     }
+    // Discover script assignments before resolving assembly externs. ENTRY
+    // references in turn need the completed assembly label index.
+    if len(s.ld_files)>0 {
+        index_editor_ld_sources(c,s.ld_files[:],job)
+        if index_cancelled(&s) { return }
+    }
     if len(s.asm_files)>0 {
         index_editor_asm_sources(c,s.asm_files[:],job)
+        if index_cancelled(&s) { return }
+    }
+    if c.ld_index!=nil {
+        resolve_ld_sources(c,job)
         if index_cancelled(&s) { return }
     }
     if deferred!=nil && job!=nil {

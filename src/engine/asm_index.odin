@@ -1,7 +1,6 @@
 package engine
 
 import "core:fmt"
-import "core:os"
 import "core:slice"
 import "core:strings"
 
@@ -26,7 +25,7 @@ Asm_Source :: struct {
     links:map[int]Asm_Target,
     partial:bool,
 }
-Asm_Target :: struct { label:^Asm_Label, odin_key:string }
+Asm_Target :: struct { label:^Asm_Label, odin_key:string, linker_symbol:^LD_Symbol }
 Asm_Token :: struct { start,end:int, kind:Asm_Token_Kind }
 Asm_Token_Kind :: enum { Identifier,Label,Instruction,Directive,Register,Number,String,Comment,Punctuation }
 
@@ -218,22 +217,16 @@ index_editor_asm_sources :: proc(c:^Catalog,paths:[]string,job:^Job) {
         if is_stopping(job) { return }
         defer index_advance(job)
         path:=canonical_path(path)
-        if !path_is_within(c.root,path) || validate_plain_path(path)!="" { continue }
-        why:=source_exclusion(c.analysis_settings.exclusions,c.root,path,false,c.test_scope)
-        if why!=.None { append(&c.excluded,Excluded_Source{path,false,why}); continue }
-        data,err:=os.read_entire_file(path,context.allocator)
-        if err!=nil {
-            append(&c.diagnostics,Diagnostic{warning=true,message=cat("Cannot read assembly source ",path)})
-            continue
-        }
-        src:=new(Asm_Source); src.path=path; src.text=string(data)
+        text,ok:=read_editor_index_source(c,path,"assembly source")
+        if !ok { continue }
+        src:=new(Asm_Source); src.path=path; src.text=text
         index.files[path]=src
         s:=Asm_Scan{src=src,index=index,code=true,parent= -1}
         start,line:=0,1
-        for start<len(data) {
+        for start<len(text) {
             if line%256==0 && is_stopping(job) { return }
             length:=strings.index_byte(src.text[start:],'\n')
-            end:=start+length if length>=0 else len(data)
+            end:=start+length if length>=0 else len(text)
             asm_scan_line(&s,start,end,line)
             start=end+1; line+=1
         }

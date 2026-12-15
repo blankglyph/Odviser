@@ -25,7 +25,7 @@ source_outline_ui :: proc(a:^Editor) {
     }
     row(ctx,22); ui.label(ctx,fit_text(filepath.base(content.file),a.right_width-24,16))
     row(ctx,22); ui.label(ctx,fmt.tprintf("%d symbols / Click to jump",len(outline.symbols)))
-    if outline.error!="" { row(ctx,42); ui.text(ctx,outline.error if c_source_path(content.file) || e.asm_source_path(content.file) else "Some symbols may be missing: source has syntax errors.") }
+    if outline.error!="" { row(ctx,42); ui.text(ctx,outline.error if c_source_path(content.file) || e.asm_source_path(content.file) || e.ld_source_path(content.file) else "Some symbols may be missing: source has syntax errors.") }
     can_expand,can_collapse:=false,false
     for symbol in outline.symbols {
         if symbol.child_count==0 { continue }
@@ -78,10 +78,8 @@ source_outline_ui :: proc(a:^Editor) {
         line:=fmt.tprintf("%d",symbol.source.line)
         line_x:=rect.x+rect.w-ctx.style.padding-ctx.text_width(ctx.style.font,line)
         ui.draw_text(ctx,ctx.style.font,line,{line_x,rect.y+(rect.h-ctx.text_height(ctx.style.font))/2},ctx.style.colors[.SECONDARY_TEXT])
-        label:=symbol.name
-        if symbol.asm_global { label=fmt.tprintf("global %s",symbol.name) }
-        if symbol.parent>=0 && e.asm_source_path(content.file) { label=strings.trim_prefix(label,outline.symbols[symbol.parent].name) }
-        if symbol.parent>=0 && symbol.detail!="" { label=fmt.tprintf("%s: %s",label,symbol.detail) }
+        label:=symbol.display if symbol.display!="" else symbol.name
+        if symbol.display=="" && symbol.parent>=0 && symbol.detail!="" { label=fmt.tprintf("%s: %s",label,symbol.detail) }
         // Inline struct/procedure types can span several source lines. Their
         // compact outline labels must stay within a single clickable row.
         label,_=strings.replace_all(label,"\r"," ",context.temp_allocator)

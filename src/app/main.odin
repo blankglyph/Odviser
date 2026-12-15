@@ -517,7 +517,7 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     if err!="" { set_status(a,"%s",err); return }
     cache:=editor_index_cache_path(a)
     a.persistence.index_failed=cache=="" && a.local_root!=""
-    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,index_asm=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
+    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,index_asm=true,index_ld=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker

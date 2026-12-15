@@ -156,15 +156,23 @@ when ODIN_TEST {
     // The optional integration fixture always copies just the source trees.
     // The editor, workspace writer and cache see only the temporary root.
     when #config(ODVISER_ODINOS_SOURCE,"")!="" {
+        odinos_test_copy :: proc(t:^testing.T,home:string) -> string {
+            root:=e.join_path(home,"project")
+            if !testing.expect(t,os.make_directory_all(root)==nil) { return "" }
+            for dir in ([]string{"arch","kernel","loader","shared","user"}) {
+                src:=e.join_path(#config(ODVISER_ODINOS_SOURCE,""),dir)
+                if !testing.expect(t,os.copy_directory_all(e.join_path(root,dir),src)==nil) { return "" }
+            }
+            return root
+        }
+
         @test
         asm_odinos_navigation :: proc(t:^testing.T) {
             arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
             context.allocator=mem.dynamic_arena_allocator(&arena)
-            home:=test_project_path(t); root:=e.join_path(home,"project")
-            testing.expect(t,os.make_directory_all(root)==nil)
-            for dir in ([]string{"arch","kernel","loader","shared","user"}) {
-                if !testing.expect(t,os.copy_directory_all(e.join_path(root,dir),e.join_path(#config(ODVISER_ODINOS_SOURCE,""),dir))==nil) { return }
-            }
+            home:=test_project_path(t)
+            root:=odinos_test_copy(t,home)
+            if root=="" { return }
             a:=layout_test_open(t,home,root); defer switch_test_close(a)
             if !testing.expect(t,a.catalog!=nil && a.catalog.asm_index!=nil && len(a.catalog.asm_index.files)==3) { return }
             a.definition_links_enabled=true; a.preferred_view_mode=.Source

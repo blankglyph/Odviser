@@ -48,6 +48,13 @@ resolve_asm_sources :: proc(c:^Catalog,scans:[]Asm_Scan,job:^Job) {
             }
             if !s.externs[ref.name] { continue }
             sites:=globals[ref.name]
+            if c.ld_index!=nil && ref.name in c.ld_index.definitions {
+                defs:=c.ld_index.definitions[ref.name]
+                if len(defs)==1 && len(sites)==0 && ref.name not_in exports {
+                    s.src.links[ref.offset]={linker_symbol=&c.ld_index.symbols[defs[0]]}
+                }
+                continue
+            }
             if entry,exists:=exports[ref.name]; exists {
                 if entry!=nil && len(sites)==0 { s.src.links[ref.offset]={odin_key=entry.key} }
             } else if len(sites)==1 { s.src.links[ref.offset]={label=&index.labels[sites[0]]} }

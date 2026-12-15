@@ -12,7 +12,9 @@ asm_source_definition :: proc(label:^e.Asm_Label) -> Source_Definition {
 
 build_asm_source_links :: proc(c:^e.Catalog,src:^e.Asm_Source,targets:^map[int]Source_Definition) {
     for at,target in src.links {
-        if target.label!=nil {
+        if target.linker_symbol!=nil {
+            targets^[at]=ld_source_definition(target.linker_symbol)
+        } else if target.label!=nil {
             targets^[at]=asm_source_definition(target.label)
         } else if entry:=e.unique_active_catalog_entry(c,target.odin_key); entry!=nil {
             targets^[at]=source_entry_definition(entry,c)
@@ -57,9 +59,15 @@ asm_outline_symbols :: proc(c:^e.Catalog,src:^e.Asm_Source,text:string,allocator
         label:=&c.asm_index.labels[i]
         d:=asm_source_definition(label)
         loc:=d.source; loc.file=path
-        append(&symbols,Source_Outline_Symbol{name=strings.clone(d.name),kind=d.kind,source=loc,
-            catalog_kind=.Procedure if label.code else .Global,parent=label.parent,asm_global=label.exported})
-        if label.parent>=0 { symbols[label.parent].child_count+=1 }
+        name:=strings.clone(d.name)
+        display:=name
+        if label.exported { display=e.cat("global ",name) }
+        if label.parent>=0 {
+            symbols[label.parent].child_count+=1
+            display=strings.trim_prefix(name,symbols[label.parent].name)
+        }
+        append(&symbols,Source_Outline_Symbol{name=name,display=display,kind=d.kind,source=loc,
+            catalog_kind=.Procedure if label.code else .Global,parent=label.parent})
     }
     if src.partial { err="Preprocessor directives are not expanded. Some labels may be missing." }
     return
