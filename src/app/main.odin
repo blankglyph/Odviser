@@ -549,7 +549,7 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
     maps:[dynamic]e.Source_Map; for f in a.files { append(&maps,..f.mappings[:]) }
     a.process_job=e.start_job(kind,a.root,a.project.config,maps[:],run,owner=a.persistence.owner); a.process_reported=false; a.status="Compiler running..."; a.source_tab=2
 }
-inspect_project_catalog :: proc(folder:string) -> (catalog:e.Catalog,err:string) {
+inspect_project_catalog :: proc(folder:string,with_syntax:=false) -> (catalog:e.Catalog,err:string) {
     if err=validate_project_open(folder); err!="" { return }
     p,load_err:=load_exploration_workspace(folder)
     if load_err!="" { return {},load_err }
@@ -557,7 +557,8 @@ inspect_project_catalog :: proc(folder:string) -> (catalog:e.Catalog,err:string)
     // Inspection is read-only, including when the cache is missing or stale.
     p.config.exclusions,err=read_analysis_scope(folder,p.config.exclusions)
     if err!="" { return }
-    e.build_catalog_into(&catalog,folder,&p.config,nil,e.index_cache_path(folder),nil,inspect_only=true)
+    if with_syntax { catalog=e.build_catalog(folder,&p.config) }
+    else { e.build_catalog_into(&catalog,folder,&p.config,nil,e.index_cache_path(folder),nil,inspect_only=true) }
     return
 }
 
@@ -565,13 +566,30 @@ cli :: proc(args:[]string) -> bool {
     if len(args)<2 { return false }
     command:=args[1]
     if command=="--help" {
-        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text")
+        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text\n  --index-c DIR [CONFIG.json]  Print local C symbols, bindings and calls as JSON")
         if !PROJECT_AUTHORING_ENABLED { fmt.println(PROJECT_AUTHORING_DISABLED_REASON) }
         return true
     }
-    if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index") { return false }
+    if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index" || command=="--index-c") { return false }
     if len(args)<3 { fmt.eprintln("Project directory required"); os.exit(2) }
     root:=e.absolute_path(args[2])
+    if command=="--index-c" {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        options:e.C_Config
+        if len(args)>3 {
+            data,err:=os.read_entire_file(args[3],context.allocator)
+            if err!=nil || json.unmarshal(data,&options)!=nil { fmt.eprintln("Cannot read C index configuration",args[3]); os.exit(2) }
+        }
+        catalog,err:=inspect_project_catalog(root,with_syntax=true)
+        if err!="" { fmt.eprintln(err); os.exit(1) }
+        index:=e.build_c_index(&catalog,options)
+        data,encode_err:=json.marshal(index,{use_enum_names=true})
+        if encode_err!=nil { fmt.eprintln(encode_err); os.exit(1) }
+        fmt.println(string(data))
+        if index.incomplete { os.exit(1) }
+        return true
+    }
     if command=="--index" {
         catalog,err:=inspect_project_catalog(root)
         if err!="" { fmt.eprintln(err); os.exit(1) }

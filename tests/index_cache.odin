@@ -5,6 +5,7 @@ import "core:os"
 import "core:fmt"
 import "core:mem"
 import "core:strings"
+import "core:slice"
 import "core:time"
 import e "../src/engine"
 
@@ -21,6 +22,7 @@ expect_same_catalog :: proc(t:^testing.T,actual,expected:^e.Catalog,label:string
         if a.key!=b.key || a.name!=b.name || a.package_name!=b.package_name || a.package_path!=b.package_path || a.signature!=b.signature ||
             a.documentation!=b.documentation || a.members!=b.members || a.restrictions!=b.restrictions || a.kind!=b.kind || a.source!=b.source ||
             a.callable!=b.callable || a.active!=b.active || a.conditional!=b.conditional || a.project_source!=b.project_source || a.test_file!=b.test_file || a.nested_literal!=b.nested_literal || a.foreign_link_name!=b.foreign_link_name || a.foreign_c_abi!=b.foreign_c_abi ||
+            a.foreign_role!=b.foreign_role || a.foreign_library!=b.foreign_library || !slice.equal(a.foreign_paths,b.foreign_paths) ||
             !params_same || (a.body==nil)!=(b.body==nil) || (a.value==nil)!=(b.value==nil) || (a.declared_type==nil)!=(b.declared_type==nil) ||
             (a.file==nil)!=(b.file==nil) || a.file!=nil && (a.file.fullpath!=b.file.fullpath || len(a.file.decls)!=len(b.file.decls) || a.file.src!=b.file.src) {
             fail(t,label,fmt.tprintf("entry %s",a.key),i,loc); same=false; break

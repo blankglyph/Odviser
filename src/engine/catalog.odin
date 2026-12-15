@@ -15,6 +15,7 @@ import "core:thread"
 import "core:slice"
 
 Catalog_Kind :: enum { Package, Import, Procedure, Overload, Type, Constant, Global, Foreign }
+Foreign_Role :: enum { None, Library, Binding, Export }
 Catalog_Entry :: struct {
     key, name, package_name, package_path, signature, documentation, members, restrictions, foreign_link_name: string,
     kind: Catalog_Kind,
@@ -25,6 +26,9 @@ Catalog_Entry :: struct {
     file: ^ast.File,
     callable, active, conditional, project_source, test_file, nested_literal: bool,
     foreign_c_abi:bool,
+    foreign_role:Foreign_Role,
+    foreign_library:string,
+    foreign_paths:[]string,
     foreign_pending:^Foreign_Link_Inputs,
 }
 Relation_Kind :: enum { Import, Call, Type, Data }
@@ -209,7 +213,7 @@ import_destination :: proc(config:^Config,package_path,path:string) -> string {
     }; return canonical_path(join_path(package_path,path))
 }
 Foreign_Attribute :: struct { value:string, present:bool, expr:^ast.Expr }
-Foreign_Block_Attributes :: struct { prefix,suffix,convention:Foreign_Attribute }
+Foreign_Block_Attributes :: struct { prefix,suffix,convention:Foreign_Attribute, library:string }
 Foreign_Link_Inputs :: struct { link,prefix,suffix:Foreign_Attribute, block:Foreign_Block_Attributes }
 
 foreign_string_attribute :: proc(attrs:[]^ast.Attribute,name:string) -> Foreign_Attribute {
@@ -240,7 +244,15 @@ foreign_pending_inputs :: proc(inputs:Foreign_Link_Inputs) -> ^Foreign_Link_Inpu
 
 foreign_block_attributes :: proc(n:^ast.Foreign_Block_Decl) -> Foreign_Block_Attributes {
     return {foreign_string_attribute(n.attributes[:],"link_prefix"),foreign_string_attribute(n.attributes[:],"link_suffix"),
-            foreign_string_attribute(n.attributes[:],"default_calling_convention")}
+            foreign_string_attribute(n.attributes[:],"default_calling_convention"),name_of(n.foreign_library)}
+}
+
+foreign_exported :: proc(attrs:[]^ast.Attribute) -> bool {
+    for attr in attrs { for elem in attr.elems {
+        if name_of(elem)=="export" { return true }
+        if f,ok:=elem.derived.(^ast.Field_Value); ok && name_of(f.field)=="export" && name_of(f.value)=="true" { return true }
+    } }
+    return false
 }
 
 foreign_symbol :: proc(inputs:Foreign_Link_Inputs,name:string) -> string {
@@ -278,7 +290,16 @@ index_declaration :: proc(s:^Index_State,file:^ast.File,stmt:^ast.Stmt,condition
         index_declaration(s,file,n.body,conditional,&block)
     case ^ast.Foreign_Import_Decl:
         facts:=index_file_facts(s,file)
-        name:=name_of(n.name); append(&s.catalog.entries,Catalog_Entry{key=cat(facts.canonical_file,"::foreign:",name),name=name,kind=.Foreign,package_name=file.pkg_name,package_path=facts.package_path,signature=source_slice(file,n),source=location(n),active=facts.active,file=file})
+        name:=name_of(n.name)
+        paths:=make([]string,len(n.fullpaths))
+        for path,i in n.fullpaths {
+            text:=source_slice(file,path)
+            value,ok:=strconv_unquote(text)
+            paths[i]=value if ok else text
+        }
+        append(&s.catalog.entries,Catalog_Entry{key=cat(facts.canonical_file,"::foreign:",name),name=name,kind=.Foreign,
+            foreign_role=.Library,foreign_library=name,foreign_paths=paths,conditional=conditional,
+            package_name=file.pkg_name,package_path=facts.package_path,signature=source_slice(file,n),source=location(n),active=facts.active,file=file})
     case ^ast.Value_Decl:
         facts:=index_file_facts(s,file); private:=facts.private || strings.contains(source_slice(file,n),"@(private")
         for name_expr,i in n.names {
@@ -294,12 +315,19 @@ index_declaration :: proc(s:^Index_State,file:^ast.File,stmt:^ast.Stmt,condition
                 #partial switch v in value.derived {
                 case ^ast.Proc_Lit:
                     entry.kind=.Procedure
-                    if foreign_block!=nil {
-                        entry.kind=.Foreign
-                        inputs:=foreign_link_inputs(n.attributes[:],foreign_block^)
+                    if foreign_block!=nil || foreign_exported(n.attributes[:]) {
+                        block:Foreign_Block_Attributes
+                        if foreign_block!=nil {
+                            block=foreign_block^
+                            entry.kind=.Foreign; entry.foreign_role=.Binding; entry.foreign_library=block.library
+                        } else {
+                            entry.foreign_role=.Export
+                        }
+                        inputs:=foreign_link_inputs(n.attributes[:],block)
                         entry.foreign_pending=foreign_pending_inputs(inputs)
                         entry.foreign_link_name=foreign_symbol(inputs,name)
-                        entry.foreign_c_abi=foreign_c_convention(v.type.calling_convention,foreign_block.convention)
+                        entry.foreign_c_abi=(foreign_block!=nil || v.type.calling_convention!=nil) &&
+                            foreign_c_convention(v.type.calling_convention,block.convention)
                     }
                     entry.params=signature_params(file,v.type.params); entry.results=signature_params(file,v.type.results)
                     entry.signature=cat(name," :: ",source_slice(file,v.type)); entry.body=v.body
@@ -337,8 +365,10 @@ locate_declaration_syntax :: proc(file:^ast.File,entries:[]Catalog_Entry,out:[]E
                 if next^>=len(entries) || entries[next^].name!=name || entries[next^].source.offset!=n.pos.offset { return false }
                 syntax:=Entry_Syntax{declared_type=n.type}
                 entry:=&entries[next^]
-                if block!=nil && entry.kind==.Foreign && (entry.foreign_link_name=="" || !entry.foreign_c_abi) {
-                    inputs:=foreign_link_inputs(n.attributes[:],foreign_block_attributes(block))
+                if entry.foreign_role==.Binding || entry.foreign_role==.Export {
+                    attrs:Foreign_Block_Attributes
+                    if block!=nil { attrs=foreign_block_attributes(block) }
+                    inputs:=foreign_link_inputs(n.attributes[:],attrs)
                     syntax.foreign_pending=foreign_pending_inputs(inputs)
                 }
                 if i<len(n.values) {

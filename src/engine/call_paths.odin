@@ -17,7 +17,7 @@ Call_Path_Map :: struct {
 }
 
 call_path_procedure :: proc(entry:^Catalog_Entry) -> bool {
-    return entry!=nil && (entry.kind==.Procedure || entry.kind==.Foreign && entry.value!=nil)
+    return entry!=nil && (entry.kind==.Procedure || entry.foreign_role==.Binding)
 }
 
 Call_Path_Edge :: struct { caller,callee,relation:int }

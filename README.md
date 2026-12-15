@@ -271,7 +271,9 @@ Source maps associate compiler JSON diagnostics with graph/node IDs; clicking a 
 
 Settings accept a compiler executable, entry package, working directory, build target, Odin root, library folders, named collections, defines, and run arguments. Relative paths are relative to the project. Lists use `;`; collections use `name=path`, and defines use `NAME=value`. Run arguments are separate entries, so an argument containing spaces remains one argument. `ODVISER_COMPILER` sets the compiler default for newly created projects and acceptance fixtures. Cross-target builds require a suitable compiler/toolchain; running a binary requires a compatible host.
 
-The CLI supports `--index`, `--explore`, and `--help`. The authoring commands below are suspended.
+The CLI supports `--index`, `--index-c`, `--explore`, and `--help`. The authoring commands below are suspended.
+
+For a mixed Odin and C project, run `./build/Odviser --index-c tests/fixtures/foreign_c` to try the read-only JSON report. It follows direct calls through foreign bindings and back to exported Odin procedures. This command loads libclang on demand. The desktop Explorer and graphs still use the Odin catalog. [C index configuration and report fields](docs/code/foreign-c-plan.md#run-the-headless-indexer)
 
 ```text
 Odviser --demo DIRECTORY       create a fresh sample without replacing an existing project
@@ -280,6 +282,7 @@ Odviser --generate DIRECTORY   validate and generate
 Odviser --check DIRECTORY      generate and check
 Odviser --run DIRECTORY        generate, build, run
 Odviser --index DIRECTORY      print a tab-separated source catalog
+Odviser --index-c DIRECTORY [CONFIG.json]   print C symbols, bindings and calls as JSON
 Odviser --explore SOURCE                              explore using SOURCE/.odviser
 
 Odviser --help
