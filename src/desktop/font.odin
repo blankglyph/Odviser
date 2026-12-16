@@ -23,10 +23,10 @@ open_font :: proc(path:string)->Font {
     face:=ttf.OpenFont(strings.clone_to_cstring(path,context.temp_allocator),16)
     return register_font(face)
 }
-emphasis_font :: proc(regular:Font)->Font {
+styled_font :: proc(regular:Font,style:ttf.FontStyleFlags)->Font {
     face:=ttf.CopyFont(regular.base)
     if face==nil { return regular }
-    ttf.SetFontStyle(face,{.BOLD})
+    ttf.SetFontStyle(face,style)
     return register_font(face)
 }
 fallback_font :: proc()->Font {

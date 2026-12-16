@@ -7,7 +7,8 @@ import "core:unicode/utf8"
 // inserts a newline or divides a grapheme, including inside a long word.
 Text_Line :: struct { start,end:int }
 
-text_lines :: proc(c:^Context,value:string,width:i32) -> []Text_Line {
+text_lines :: proc(c:^Context,value:string,width:i32,font:Maybe(Font)=nil,first_width:i32= -1) -> []Text_Line {
+    face:=font.? or_else c.style.font
     lines:=make([dynamic]Text_Line,allocator=context.temp_allocator)
     boundaries:=make([dynamic]int,allocator=context.temp_allocator)
     start:=0
@@ -18,21 +19,26 @@ text_lines :: proc(c:^Context,value:string,width:i32) -> []Text_Line {
         append(&boundaries,len(paragraph))
         first,last:=0,len(boundaries)-1
         for {
+            // A styled run can start partway through a row of Markdown.
+            partial:=len(lines)==0 && first_width>=0 && first_width<width
+            available:=first_width if partial else width
             lo,hi:=first,min(last,first+64)
-            for hi<last && c.text_width(c.style.font,paragraph[boundaries[first]:boundaries[hi]])<=width {
+            for hi<last && c.text_width(face,paragraph[boundaries[first]:boundaries[hi]])<=available {
                 lo=hi; hi=min(last,first+2*(hi-first))
             }
-            if c.text_width(c.style.font,paragraph[boundaries[first]:boundaries[hi]])<=width { lo=hi }
+            if c.text_width(face,paragraph[boundaries[first]:boundaries[hi]])<=available { lo=hi }
             for hi-lo>1 {
                 mid:=(lo+hi)/2
-                if c.text_width(c.style.font,paragraph[boundaries[first]:boundaries[mid]])<=width { lo=mid }
+                if c.text_width(face,paragraph[boundaries[first]:boundaries[mid]])<=available { lo=mid }
                 else { hi=mid }
             }
             if lo<last {
-                lo=max(lo,first+1)
+                if !partial { lo=max(lo,first+1) }
+                cut:=first if partial else lo
                 for i:=lo; i>first; i-=1 {
-                    if paragraph[boundaries[i]-1]==' ' { lo=i; break }
+                    if paragraph[boundaries[i]-1]==' ' { cut=i; break }
                 }
+                lo=cut
             }
             append(&lines,Text_Line{start+boundaries[first],start+boundaries[lo]})
             if lo==last { break }

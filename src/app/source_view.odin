@@ -14,11 +14,20 @@ SOURCE_VIEW_LINE_HEIGHT :: i32(22)
 SOURCE_VIEW_FONT_TAG :: uintptr(1000)
 HEADING_FONT_TAG :: uintptr(1001)
 EMPHASIS_FONT_TAG :: uintptr(1002)
+ITALIC_FONT_TAG :: uintptr(1003)
+BOLD_ITALIC_FONT_TAG :: uintptr(1004)
+TITLE_FONT_TAG :: uintptr(1005)
+SUBTITLE_FONT_TAG :: uintptr(1006)
 source_font:gfx.Font
+italic_font,bold_italic_font:gfx.Font
 
 ui_font_face :: proc(font:ui.Font) -> gfx.Font {
-    if uintptr(font)==SOURCE_VIEW_FONT_TAG { return source_font }
-    if uintptr(font)==HEADING_FONT_TAG || uintptr(font)==EMPHASIS_FONT_TAG { return heading_font }
+    switch uintptr(font) {
+    case SOURCE_VIEW_FONT_TAG: return source_font
+    case HEADING_FONT_TAG,EMPHASIS_FONT_TAG,TITLE_FONT_TAG,SUBTITLE_FONT_TAG: return heading_font
+    case ITALIC_FONT_TAG: return italic_font
+    case BOLD_ITALIC_FONT_TAG: return bold_italic_font
+    }
     return ui_font
 }
 

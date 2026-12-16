@@ -8,8 +8,12 @@ import ui "../ui"
 
 // Zero selects the default size. Source text uses the monospace face.
 ui_font_size :: proc(font:ui.Font) -> i32 {
-    if uintptr(font)==SOURCE_VIEW_FONT_TAG || uintptr(font)==EMPHASIS_FONT_TAG { return 16 }
-    if uintptr(font)==HEADING_FONT_TAG { return 18 }
+    switch uintptr(font) {
+    case SOURCE_VIEW_FONT_TAG,EMPHASIS_FONT_TAG,ITALIC_FONT_TAG,BOLD_ITALIC_FONT_TAG: return 16
+    case HEADING_FONT_TAG: return 18
+    case TITLE_FONT_TAG: return 24
+    case SUBTITLE_FONT_TAG: return 20
+    }
     size:=i32(uintptr(font)); if size==0 { return 16 }; return clamp(size,9,30)
 }
 

@@ -9,6 +9,7 @@ import ui "../ui"
 
 DOCUMENTATION_TAB :: 3
 DOCUMENTATION_FIELD :: "Symbol documentation"
+DOCUMENTATION_READER :: "Rendered documentation"
 
 // Keep the documentation pane following navigation. Other preview requests
 // still switch away from transient compiler output and diagnostics.
@@ -118,9 +119,12 @@ show_documentation :: proc(a:^Editor) {
 
 documentation_panel :: proc(a:^Editor) {
     ctx:=&a.ui
-    defer a.documentation_focus=false
+    focus:=a.documentation_focus
+    a.documentation_focus=false
     target:=selected_documentation_target(a)
     if target.key=="" {
+        a.documentation_editing=false
+        a.documentation_id=0
         row(ctx,-1)
         ui.text(ctx,"Select a declaration or a symbol in the file outline to see its documentation.")
         return
@@ -128,27 +132,46 @@ documentation_panel :: proc(a:^Editor) {
     id:=ui.get_id(ctx,target.key)
     if a.documentation_id!=id {
         ui.get_container(ctx,DOCUMENTATION_FIELD).scroll={}
+        ui.get_container(ctx,DOCUMENTATION_READER).scroll={}
         a.documentation_id=id
+        a.documentation_editing=false
     }
+    if focus { a.documentation_editing=true }
+    if a.protected_project { a.documentation_editing=false }
     label:=fmt.tprintf("%s  ·  %s",target.name,filepath.base(target.file))
     width:=ui.get_layout(ctx).body.w
-    save_width:=ctx.text_width(ctx.style.font,"Save")+26
-    ui.layout_row(ctx,{max(1,width-save_width-ctx.style.spacing),save_width},24)
-    ui.heading(ctx,fit_text(label,f32(width-save_width-ctx.style.spacing-2*ctx.style.padding),ui_font_size(ctx.style.heading_font)))
+    button_width:=max(ctx.text_width(ctx.style.font,"Read"),ctx.text_width(ctx.style.font,"Edit"),ctx.text_width(ctx.style.font,"Save"))+24
+    label_width:=max(1,width-2*(button_width+ctx.style.spacing))
+    ui.layout_row(ctx,{label_width,button_width,button_width},24)
+    ui.heading(ctx,fit_text(label,f32(max(0,label_width-2*ctx.style.padding)),ui_font_size(ctx.style.heading_font),heading_font))
+    if ui.action_button(ctx,"Read" if a.documentation_editing else "Edit",!a.protected_project) {
+        a.documentation_editing=!a.documentation_editing
+        // Focus next frame so the button click or Enter doesn't edit the text.
+        ui.set_focus(ctx,0)
+        a.documentation_focus=a.documentation_editing
+    }
     save:=ui.action_button(ctx,"Save",!a.protected_project)
     row(ctx,-1)
     value:=documentation_text(a,target.key)
-    if a.protected_project {
-        ui.begin_panel(ctx,DOCUMENTATION_FIELD)
-        row(ctx); ui.text(ctx,value if value!="" else "No documentation. Project metadata is unavailable.")
+    if a.documentation_editing {
+        if focus && a.popup==.None { ui.set_focus(ctx,id) }
+        previous:=ctx.style.font
+        ctx.style.font=ui.Font(SOURCE_VIEW_FONT_TAG)
+        edited,result:=ui.multiline_textbox(ctx,DOCUMENTATION_FIELD,id,value,"Describe how this symbol works in Markdown…")
+        ctx.style.font=previous
+        if .CHANGE in result { set_documentation(a,target.key,edited) }
+    } else {
+        ui.begin_panel(ctx,DOCUMENTATION_READER)
+        if value=="" {
+            ui.text(ctx,"No documentation. Project metadata is unavailable." if a.protected_project else "Choose Edit to document this symbol in Markdown.")
+        } else {
+            ui.markdown(ctx,value,{
+                title=ui.Font(TITLE_FONT_TAG),subtitle=ui.Font(SUBTITLE_FONT_TAG),code=ui.Font(SOURCE_VIEW_FONT_TAG),
+                italic=ui.Font(ITALIC_FONT_TAG),bold_italic=ui.Font(BOLD_ITALIC_FONT_TAG),
+            })
+        }
         ui.end_panel(ctx)
-        return
     }
-    if a.documentation_focus && a.popup==.None {
-        ui.set_focus(ctx,id)
-    }
-    edited,result:=ui.multiline_textbox(ctx,DOCUMENTATION_FIELD,id,value,"Describe how this symbol works…")
-    if .CHANGE in result { set_documentation(a,target.key,edited) }
     if save || ctx.focus_id==id && gfx.key_pressed(.S) && gfx.key_press_modifiers(.S).ctrl {
         a.status=save_editor(a,include_workspace=false)
         if a.status=="" { a.status="Documentation saved in .odviser" }

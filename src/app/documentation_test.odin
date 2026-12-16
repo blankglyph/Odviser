@@ -157,4 +157,70 @@ run :: proc() { local := limit; log.println(local) }
         testing.expect_value(t,documentation_action(a,first),"Add documentation")
         testing.expect_value(t,report_test_text(t,file),source)
     }
+
+    @test
+    documentation_markdown_toggle_preserves_unsaved_and_saved_text :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t); root:=e.join_path(home,"fixture")
+        testing.expect(t,os.make_directory_all(root)==nil)
+        file:=e.join_path(root,"main.odin")
+        source:="package sample\nfirst :: proc() {}\nsecond :: proc() {}\n"
+        testing.expect(t,os.write_entire_file(file,source)==nil)
+        a:=workspace_source_open(t,home,root); defer switch_test_close(a)
+        select_catalog_container(a,.File,file)
+        source_outline_jump(a,0)
+        a.source_tab=DOCUMENTATION_TAB
+        a.bottom_height=270
+        frame :: proc(a:^Editor) {
+            ui.begin(&a.ui)
+            bottom_panel(a,1200,720)
+            ui.end(&a.ui)
+        }
+        click :: proc(t:^testing.T,a:^Editor,label:string) {
+            for cmd in a.ui.commands {
+                text,ok:=cmd.variant.(ui.Command_Text)
+                if !ok || text.str!=label { continue }
+                p:=text.pos+ui.Vec2{3,4}
+                ui.input_mouse_move(&a.ui,p.x,p.y)
+                ui.input_mouse_down(&a.ui,p.x,p.y,.LEFT)
+                frame(a)
+                ui.input_mouse_up(&a.ui,p.x,p.y,.LEFT)
+                frame(a)
+                return
+            }
+            testing.expect(t,false,label)
+        }
+        frame(a)
+        testing.expect(t,!a.documentation_editing && source_link_smoke_text(a,"Edit"))
+        click(t,a,"Edit")
+        testing.expect(t,a.documentation_editing && a.ui.focus_id==a.documentation_id)
+        markdown :: "## Result\n**Returns** a `bool`\n\n```odin\nfirst()\n```"
+        ui.input_text(&a.ui,markdown); frame(a)
+        key:=selected_documentation_target(a).key
+        testing.expect_value(t,documentation_text(a,key),markdown)
+        click(t,a,"Read")
+        testing.expect(t,a.dirty && !a.documentation_editing && a.ui.focus_id!=a.documentation_id)
+        testing.expect(t,source_link_smoke_text(a,"Result") && source_link_smoke_text(a,"Returns") &&
+                         source_link_smoke_text(a,"bool") && !source_link_smoke_text(a,"## Result"))
+        ui.input_text(&a.ui,"unwanted"); frame(a)
+        click(t,a,"Edit")
+        testing.expect(t,source_link_smoke_text(a,"## Result") && source_link_smoke_text(a,"**Returns** a `bool`"))
+        testing.expect_value(t,documentation_text(a,key),markdown)
+        source_outline_jump(a,1); frame(a)
+        testing.expect(t,!a.documentation_editing && !source_link_smoke_text(a,"Result"))
+        source_outline_jump(a,0); frame(a)
+        testing.expect(t,source_link_smoke_text(a,"Result"))
+        click(t,a,"Save")
+        testing.expect(t,!a.dirty)
+        testing.expect_value(t,save_editor_workspace(a),"")
+        b:=workspace_source_open(t,home,root); defer switch_test_close(b)
+        frame(b)
+        testing.expect_value(t,documentation_text(b,selected_documentation_target(b).key),markdown)
+        testing.expect(t,!b.documentation_editing && source_link_smoke_text(b,"Result"))
+        b.protected_project=true
+        frame(b); click(t,b,"Edit")
+        testing.expect(t,!b.documentation_editing && source_link_smoke_text(b,"Returns"))
+        testing.expect_value(t,report_test_text(t,file),source)
+    }
 }

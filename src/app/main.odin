@@ -101,7 +101,7 @@ Editor_Workspace :: struct {
     node_menu_source:e.Source_Location,
     documentation_menu:Pointer_Action_Menu,
     documentation_link:int, // One-based source token offset, valid only while its links are current.
-    documentation_focus:bool,
+    documentation_focus,documentation_editing:bool,
     documentation_id:ui.Id,
     catalog_click_key:string,
     catalog_browse_key,catalog_browse_directory:string,
@@ -782,9 +782,11 @@ main :: proc() {
     }
     if ui_font==nil { ui_font=gfx.fallback_font() }
     if ui_font==nil { fmt.eprintln("Could not load a UI font"); os.exit(1) }
-    heading_font=gfx.emphasis_font(ui_font)
+    heading_font=gfx.styled_font(ui_font,{.BOLD})
+    italic_font=gfx.styled_font(ui_font,{.ITALIC})
+    bold_italic_font=gfx.styled_font(ui_font,{.BOLD,.ITALIC})
     source_font=ui_font
-    for path in ([]string{"C:/Windows/Fonts/consola.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf","/System/Library/Fonts/Menlo.ttc"}) {
+    for path in ([]string{"C:/Windows/Fonts/consola.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf","/usr/share/fonts/TTF/DejaVuSansMono.ttf","/System/Library/Fonts/Menlo.ttc"}) {
         if os.exists(path) { if face:=gfx.open_font(path); face!=nil { source_font=face; break } }
     }
     ui.init(&a.ui,gfx.clipboard_set,gfx.clipboard_get)

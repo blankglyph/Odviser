@@ -196,9 +196,11 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
     case 73: smoke_button(.LEFT,false)
     case 75:
         smoke_expect(a.source_tab==DOCUMENTATION_TAB && a.ui.focus_id==a.documentation_id,"Documentation opens with keyboard focus")
-        smoke_text(a,"Describe the inputs.")
+        smoke_text(a,"## Usage")
     case 76: smoke_key(.RETURN,true)
-    case 77: smoke_key(.RETURN,false); smoke_text(a,"Explain the result.")
+    case 77:
+        smoke_key(.RETURN,false)
+        smoke_text(a,fmt.tprintf("Call `%s` after initialization.\n- **Inputs** must be valid for the duration of the call.\n- **Result** may be *empty*.",catalog_explorer_smoke_name))
     case 78: smoke_key(.LCTRL,true); smoke_key(.S,true)
     case 79:
         smoke_key(.S,false); smoke_key(.LCTRL,false)
@@ -207,17 +209,26 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         show_entire_source_file(a)
     case 80:
         smoke_expect(a.source_view_content.whole_file && a.source_outline.selected>0 && a.source_tab==DOCUMENTATION_TAB &&
-                     source_link_smoke_text(a,"Describe the inputs.") && source_link_smoke_text(a,"Explain the result."),
-                     "The complete file shows the same documentation for its selected symbol")
-        exploration_capture(a,"symbol-documentation.png")
+                     source_link_smoke_text(a,"## Usage") && source_link_smoke_text(a,"- **Result** may be *empty*."),
+                     "The complete file shows the same Markdown for its selected symbol")
+        exploration_capture(a,"symbol-documentation-edit.png")
     case 81:
+        source_link_smoke_hover(a,"Read",false)
+        smoke_button(.LEFT,true)
+    case 82: smoke_button(.LEFT,false); smoke_mouse({0,0})
+    case 83:
+        smoke_expect(!a.documentation_editing && !a.dirty && source_link_smoke_text(a,"Usage") &&
+                     source_link_smoke_text(a,"Inputs") && source_link_smoke_text(a,"empty") && !source_link_smoke_text(a,"## Usage"),
+                     "Read renders headings and inline emphasis without editing the source Markdown")
+        exploration_capture(a,"symbol-documentation.png")
+    case 84:
         source_outline_smoke_hover_symbol(a,catalog_explorer_smoke_name)
         smoke_button(.RIGHT,true)
-    case 82: smoke_button(.RIGHT,false)
-    case 83:
+    case 85: smoke_button(.RIGHT,false)
+    case 86:
         smoke_expect(a.popup==.DocumentationMenu && source_link_smoke_text(a,"Edit documentation"),"The file outline offers to edit existing documentation")
         smoke_key(.ESCAPE,true)
-    case 84:
+    case 87:
         smoke_key(.ESCAPE,false)
         entry:=&a.catalog.entries[catalog_explorer_smoke_entry_index]
         set_documentation(a,entry_documentation_target(a,entry).key,"")
