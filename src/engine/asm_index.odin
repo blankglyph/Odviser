@@ -142,24 +142,29 @@ asm_scan_line :: proc(s:^Asm_Scan,start,end,line:int) {
         first=text[tokens[0].start:tokens[0].end]
     }
     if len(tokens)>1 && tokens[0].kind==.Identifier && text[tokens[1].start]==':' {
-        if s.depth>0 {
-            name:=cat(s.scope,first) if first[0]=='.' else first
-            s.uncertain[name]=true
-            return
+        if s.index==nil {
+            // A fragment may start with a local label outside its enclosing scope.
+            tokens[0].kind=.Label
+        } else {
+            if s.depth>0 {
+                name:=cat(s.scope,first) if first[0]=='.' else first
+                s.uncertain[name]=true
+                return
+            }
+            id:=&tokens[0]; id.kind=.Label
+            parent:= -1
+            name:=first
+            if first[0]=='.' {
+                if s.parent<0 { src.partial=true; return }
+                parent=s.parent; name=cat(s.scope,first)
+            } else { s.scope=first; s.parent=len(src.labels) }
+            loc:=Source_Location{src.path,line,id.start-start+1,id.start,id.end}
+            i:=len(s.index.labels)
+            key:=fmt.aprintf("asm:%s:%s:%d",src.path,name,id.start)
+            append(&s.index.labels,Asm_Label{key=key,name=name,source=loc,code=s.code,parent=parent})
+            append(&src.labels,i)
+            s.sites[name]= -1 if name in s.sites else i+1
         }
-        id:=&tokens[0]; id.kind=.Label
-        parent:= -1
-        name:=first
-        if first[0]=='.' {
-            if s.parent<0 { src.partial=true; return }
-            parent=s.parent; name=cat(s.scope,first)
-        } else { s.scope=first; s.parent=len(src.labels) }
-        loc:=Source_Location{src.path,line,id.start-start+1,id.start,id.end}
-        i:=len(s.index.labels)
-        key:=fmt.aprintf("asm:%s:%s:%d",src.path,name,id.start)
-        append(&s.index.labels,Asm_Label{key=key,name=name,source=loc,code=s.code,parent=parent})
-        append(&src.labels,i)
-        s.sites[name]= -1 if name in s.sites else i+1
         at=2
     }
     if at>=len(tokens) || tokens[at].kind!=.Identifier { return }
@@ -174,7 +179,7 @@ asm_scan_line :: proc(s:^Asm_Scan,start,end,line:int) {
         }
         return
     case "global","extern":
-        if s.depth>0 { return }
+        if s.index==nil || s.depth>0 { return }
         for i:=at+1; i<len(tokens); i+=1 {
             t:=tokens[i]
             if t.kind!=.Identifier { continue }
@@ -186,7 +191,7 @@ asm_scan_line :: proc(s:^Asm_Scan,start,end,line:int) {
         return
     case "bits","default","align","alignb","org","cpu": return
     case "db","dw","dd","dq","dt","resb","resw","resd","resq","equ":
-        if at==2 { s.index.labels[len(s.index.labels)-1].code=false }
+        if s.index!=nil && at==2 { s.index.labels[len(s.index.labels)-1].code=false }
     case: tokens[at].kind=.Instruction
     }
     for &t in tokens[at+1:] {
@@ -198,6 +203,7 @@ asm_scan_line :: proc(s:^Asm_Scan,start,end,line:int) {
         case "near","far","short","rel","abs","byte","word","dword","qword","oword","strict":
             t.kind=.Directive; continue
         }
+        if s.index==nil { continue }
         // Literal references such as "jmp trap_entry" inside %rep are
         // navigable even though generated labels and their scope are unknown.
         if name[0]=='.' {
@@ -206,6 +212,20 @@ asm_scan_line :: proc(s:^Asm_Scan,start,end,line:int) {
         }
         append(&s.refs,Asm_Reference{t.start,name})
     }
+}
+
+// An absent index requests token classification only, without navigation data.
+asm_scan :: proc(s:^Asm_Scan,job:^Job=nil) -> bool {
+    text:=s.src.text
+    start,line:=0,1
+    for start<len(text) {
+        if job!=nil && line%256==0 && is_stopping(job) { return false }
+        length:=strings.index_byte(text[start:],'\n')
+        end:=start+length if length>=0 else len(text)
+        asm_scan_line(s,start,end,line)
+        start=end+1; line+=1
+    }
+    return true
 }
 
 index_editor_asm_sources :: proc(c:^Catalog,paths:[]string,job:^Job) {
@@ -222,14 +242,7 @@ index_editor_asm_sources :: proc(c:^Catalog,paths:[]string,job:^Job) {
         src:=new(Asm_Source); src.path=path; src.text=text
         index.files[path]=src
         s:=Asm_Scan{src=src,index=index,code=true,parent= -1}
-        start,line:=0,1
-        for start<len(text) {
-            if line%256==0 && is_stopping(job) { return }
-            length:=strings.index_byte(src.text[start:],'\n')
-            end:=start+length if length>=0 else len(text)
-            asm_scan_line(&s,start,end,line)
-            start=end+1; line+=1
-        }
+        if !asm_scan(&s,job) { return }
         append(&scans,s)
     }
     if len(scans)==0 { return }

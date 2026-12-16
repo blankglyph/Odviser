@@ -195,7 +195,7 @@ run :: proc() { local := limit; log.println(local) }
         testing.expect(t,!a.documentation_editing && source_link_smoke_text(a,"Edit"))
         click(t,a,"Edit")
         testing.expect(t,a.documentation_editing && a.ui.focus_id==a.documentation_id)
-        markdown :: "## Result\n**Returns** a `bool`\n\n```odin\nfirst()\n```"
+        markdown :: "## Result\n**Returns** a `bool`\n\n```Odin  example\n\tfirst(42)  // λ  \n```"
         ui.input_text(&a.ui,markdown); frame(a)
         key:=selected_documentation_target(a).key
         testing.expect_value(t,documentation_text(a,key),markdown)
@@ -203,9 +203,20 @@ run :: proc() { local := limit; log.println(local) }
         testing.expect(t,a.dirty && !a.documentation_editing && a.ui.focus_id!=a.documentation_id)
         testing.expect(t,source_link_smoke_text(a,"Result") && source_link_smoke_text(a,"Returns") &&
                          source_link_smoke_text(a,"bool") && !source_link_smoke_text(a,"## Result"))
+        highlighted :: proc(a:^Editor) -> bool {
+            for command in a.ui.commands {
+                if text,ok:=command.variant.(ui.Command_Text); ok && text.str=="first" &&
+                   text.font==ui.Font(SOURCE_VIEW_FONT_TAG) && text.color==source_highlight_color(.Procedure) { return true }
+            }
+            return false
+        }
+        testing.expect(t,highlighted(a))
+        a.document_compact_due=true; compact_document_if_due(a); frame(a)
+        testing.expect(t,highlighted(a))
         ui.input_text(&a.ui,"unwanted"); frame(a)
         click(t,a,"Edit")
-        testing.expect(t,source_link_smoke_text(a,"## Result") && source_link_smoke_text(a,"**Returns** a `bool`"))
+        testing.expect(t,source_link_smoke_text(a,"## Result") && source_link_smoke_text(a,"**Returns** a `bool`") &&
+                         source_link_smoke_text(a,"```Odin  example") && source_link_smoke_text(a,"\tfirst(42)  // λ  "))
         testing.expect_value(t,documentation_text(a,key),markdown)
         source_outline_jump(a,1); frame(a)
         testing.expect(t,!a.documentation_editing && !source_link_smoke_text(a,"Result"))
@@ -217,7 +228,7 @@ run :: proc() { local := limit; log.println(local) }
         b:=workspace_source_open(t,home,root); defer switch_test_close(b)
         frame(b)
         testing.expect_value(t,documentation_text(b,selected_documentation_target(b).key),markdown)
-        testing.expect(t,!b.documentation_editing && source_link_smoke_text(b,"Result"))
+        testing.expect(t,!b.documentation_editing && source_link_smoke_text(b,"Result") && highlighted(b))
         b.protected_project=true
         frame(b); click(t,b,"Edit")
         testing.expect(t,!b.documentation_editing && source_link_smoke_text(b,"Returns"))

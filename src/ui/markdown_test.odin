@@ -87,3 +87,73 @@ markdown_tables_wrapping_and_scroll :: proc(t:^testing.T) {
     for cmd in c.commands { if text,ok:=cmd.variant.(Command_Text); ok && text.str=="**raw**" && text.font==5 { found=true } }
     testing.expect(t,found,"An unclosed code fence stays literal through the end of a scrolled document")
 }
+
+@test
+markdown_fences_retain_language_and_literal_content :: proc(t:^testing.T) {
+    source:="  ````  Py\tlinenums\r\n\t**λ**  \r\n```\r\n~~~~\r\n ````` \r\n~~~\n~~~\n```custom-tag more\n\n# heading"
+    doc:=markdown_parse(source)
+    if !testing.expect_value(t,len(doc.fences),3) { return }
+    for expected,i in ([]struct { start,end:int, language:string }{{1,4,"Py"},{6,6,""},{8,10,"custom-tag"}}) {
+        fence:=doc.fences[i]
+        testing.expect_value(t,fence.language,expected.language)
+        testing.expect_value(t,fence.start,expected.start)
+        testing.expect_value(t,fence.end,expected.end)
+        testing.expect_value(t,len(fence.colors),0)
+    }
+    testing.expect_value(t,doc.lines[1],"    **λ**  ")
+    testing.expect_value(t,doc.lines[2],"```")
+    testing.expect_value(t,doc.lines[3],"~~~~")
+    testing.expect_value(t,doc.lines[9],"# heading")
+}
+
+@test
+markdown_code_wraps_before_coloring_and_scrolls_through_a_span :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    doc:=markdown_parse("~~~test\r\n\tfoo  \"λ猫0123456789abcdef0123456789abcdef0123456789abcdef\"  \r\n\r\nend\r\n~~~")
+    line:=doc.lines[1]
+    first,second:=Color{1,2,3,255},Color{4,5,6,255}
+    colors:=[][]Markdown_Code_Span{{{4,first},{7,second},{9,first},{len(line),second}},nil,{{3,first}}}
+    frame :: proc(c:^Context,doc:Markdown_Document,w,h:i32) {
+        begin(c)
+        _=begin_window(c,"Test",{0,0,w,h},{.NO_TITLE})
+        markdown(c,doc,{code=5})
+        finish_controls(c)
+    }
+    for width in ([]i32{145,265}) {
+        doc.fences[0].colors=nil
+        frame(&c,doc,width,380)
+        plain:=make([dynamic]Command_Text,allocator=context.temp_allocator)
+        for cmd in c.commands { if text,ok:=cmd.variant.(Command_Text); ok && text.font==5 {
+            text.str=strings.clone(text.str,context.temp_allocator)
+            append(&plain,text)
+        } }
+        height:=get_container(&c,"Test").content_size.y
+        doc.fences[0].colors=colors
+        frame(&c,doc,width,380)
+        testing.expect_value(t,get_container(&c,"Test").content_size.y,height)
+        row,offset,total:=0,0,0
+        for cmd in c.commands { if text,ok:=cmd.variant.(Command_Text); ok && text.font==5 {
+            if !testing.expect(t,row<len(plain)) { return }
+            original:=plain[row]
+            testing.expect(t,utf8.valid_string(text.str) && strings.has_prefix(original.str[offset:],text.str))
+            testing.expect_value(t,text.pos,original.pos+Vec2{test_width(5,original.str[:offset]),0})
+            testing.expect_value(t,text.color,second if total>=4 && total<7 || total>=9 && total<len(line) else first)
+            offset+=len(text.str); total+=len(text.str)
+            if offset==len(original.str) { row+=1; offset=0 }
+        } }
+        testing.expect_value(t,row,len(plain))
+        testing.expect_value(t,total,len(line)+3)
+    }
+    frame(&c,doc,145,90)
+    frame(&c,doc,145,90)
+    cnt:=get_container(&c,"Test")
+    cnt.scroll.y=cnt.content_size.y-cnt.body.h+2*c.style.padding
+    frame(&c,doc,145,90)
+    tail,last:=false,false
+    for cmd in c.commands { if text,ok:=cmd.variant.(Command_Text); ok && text.font==5 {
+        if text.str=="end" && text.color==first { last=true }
+        if text.color==second { tail=true }
+    } }
+    testing.expect(t,tail && last && cnt.scroll.y>0)
+}

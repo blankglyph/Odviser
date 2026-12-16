@@ -15,6 +15,7 @@ catalog_explorer_smoke_entry,catalog_explorer_smoke_name,catalog_explorer_smoke_
 catalog_explorer_smoke_entry_index:int
 catalog_explorer_smoke_initial_rows:int
 catalog_explorer_smoke_scroll:i32
+catalog_explorer_smoke_bottom:f32
 
 catalog_explorer_smoke_rows :: proc(a:^Editor) -> [dynamic]Catalog_Tree_Row {
     matches:=catalog_matches(a)
@@ -196,11 +197,14 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
     case 73: smoke_button(.LEFT,false)
     case 75:
         smoke_expect(a.source_tab==DOCUMENTATION_TAB && a.ui.focus_id==a.documentation_id,"Documentation opens with keyboard focus")
+        catalog_explorer_smoke_bottom=a.bottom_height
+        a.bottom_height=370
         smoke_text(a,"## Usage")
     case 76: smoke_key(.RETURN,true)
     case 77:
         smoke_key(.RETURN,false)
         smoke_text(a,fmt.tprintf("Call `%s` after initialization.\n- **Inputs** must be valid for the duration of the call.\n- **Result** may be *empty*.",catalog_explorer_smoke_name))
+        smoke_text(a,"\n\n```odin\nvalid_count :: proc(n: int) -> bool {\n    return n > 0 // Check before calling\n}\n```")
     case 78: smoke_key(.LCTRL,true); smoke_key(.S,true)
     case 79:
         smoke_key(.S,false); smoke_key(.LCTRL,false)
@@ -211,6 +215,7 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         smoke_expect(a.source_view_content.whole_file && a.source_outline.selected>0 && a.source_tab==DOCUMENTATION_TAB &&
                      source_link_smoke_text(a,"## Usage") && source_link_smoke_text(a,"- **Result** may be *empty*."),
                      "The complete file shows the same Markdown for its selected symbol")
+        smoke_expect(source_link_smoke_text(a,"```odin"),"Edit shows the original opening fence")
         exploration_capture(a,"symbol-documentation-edit.png")
     case 81:
         source_link_smoke_hover(a,"Read",false)
@@ -220,6 +225,8 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         smoke_expect(!a.documentation_editing && !a.dirty && source_link_smoke_text(a,"Usage") &&
                      source_link_smoke_text(a,"Inputs") && source_link_smoke_text(a,"empty") && !source_link_smoke_text(a,"## Usage"),
                      "Read renders headings and inline emphasis without editing the source Markdown")
+        source_view_smoke_highlight(a,"valid_count",.Procedure)
+        source_view_smoke_highlight(a,"// Check before calling",.Comment)
         exploration_capture(a,"symbol-documentation.png")
     case 84:
         source_outline_smoke_hover_symbol(a,catalog_explorer_smoke_name)
@@ -230,6 +237,7 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         smoke_key(.ESCAPE,true)
     case 87:
         smoke_key(.ESCAPE,false)
+        a.bottom_height=catalog_explorer_smoke_bottom
         entry:=&a.catalog.entries[catalog_explorer_smoke_entry_index]
         set_documentation(a,entry_documentation_target(a,entry).key,"")
         smoke_expect(save_editor(a,include_workspace=false)=="","Remove the temporary description after the smoke test")

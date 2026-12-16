@@ -1,12 +1,21 @@
 package ui
 
+import "core:mem"
+import "core:slice"
 import "core:strings"
 
-// The reader borrows the source for one frame. Formatting is only applied to
-// draw commands, leaving the original Markdown available for edits and export.
+// Formatting only affects display lines and draw commands.
 Markdown_Fonts :: struct { title,subtitle,code,italic,bold_italic:Font }
 Markdown_Style :: bit_set[enum { Strong,Italic,Strike,Code,Link,Address }]
 Markdown_Span :: struct { text:string, style:Markdown_Style }
+Markdown_Document :: struct { lines:[]string, fences:[]Markdown_Fence }
+Markdown_Fence :: struct {
+    start,end:int, // Content line range, excluding both markers.
+    language:string,
+    colors:[][]Markdown_Code_Span, // Optional, supplied by the caller.
+}
+// Contiguous runs end at byte offsets in the tab-expanded display line.
+Markdown_Code_Span :: struct { end:int, color:Color }
 
 markdown_run :: proc(s:string,ch:u8) -> int {
     n:=0
@@ -169,16 +178,57 @@ markdown_rule :: proc(line:string) -> bool {
     return count>=3
 }
 
-markdown_code :: proc(c:^Context,fonts:Markdown_Fonts,lines:[]string,x,y,width:i32) -> i32 {
+// Lines and language identifiers borrow value. Keep the spelling of the first
+// info-string field and leave any remaining attributes out of the identifier.
+markdown_parse :: proc(value:string,allocator:=context.temp_allocator) -> Markdown_Document {
+    lines:=strings.split(value,"\n",allocator)
+    fences:=make([dynamic]Markdown_Fence,allocator=context.temp_allocator)
+    defer delete(fences)
+    for i:=0; i<len(lines); i+=1 {
+        line:=strings.trim_space(lines[i])
+        if len(line)<3 || line[0]!='`' && line[0]!='~' { continue }
+        count:=markdown_run(line,line[0])
+        if count<3 { continue }
+        info:=line[count:]
+        language,_:=strings.fields_iterator(&info)
+        start:=i+1
+        for i+=1; i<len(lines); i+=1 {
+            closing:=strings.trim_space(lines[i])
+            if len(closing)>=count && markdown_run(closing,line[0])==len(closing) { break }
+            text:=strings.trim_suffix(lines[i],"\r")
+            if strings.contains(text,"\t") { text=expand_display_tabs(text,allocator) }
+            lines[i]=text
+        }
+        append(&fences,Markdown_Fence{start=start,end=i,language=language})
+    }
+    return {lines,slice.clone(fences[:],allocator)}
+}
+
+markdown_code :: proc(c:^Context,fonts:Markdown_Fonts,lines:[]string,colors:[][]Markdown_Code_Span,x,y,width:i32) -> i32 {
     pad:=i32(8)
     pitch:=c.text_height(fonts.code)+c.style.spacing
     top:=y+pad
     draw_rect(c,{x,y,width,pad},c.style.colors[.BASE])
-    for line in lines {
-        text:=expand_display_tabs(strings.trim_suffix(line,"\r"))
+    bounds:=clip(c)
+    for text,index in lines {
+        spans:[]Markdown_Code_Span
+        if index<len(colors) { spans=colors[index] }
+        next:=0
+        // Wrap the complete line, then intersect its color runs with each row.
         for row in text_lines(c,text,max(1,width-2*pad),fonts.code) {
             draw_rect(c,{x,top,width,pitch},c.style.colors[.BASE])
-            draw_text(c,fonts.code,text[row.start:row.end],{x+pad,top},c.style.colors[.TEXT])
+            if top+pitch>bounds.y && top<bounds.y+bounds.h {
+                start:=row.start
+                for start<row.end {
+                    for next<len(spans) && spans[next].end<=start { next+=1 }
+                    end,color:=row.end,c.style.colors[.TEXT]
+                    if next<len(spans) { end=min(end,spans[next].end); color=spans[next].color }
+                    // Measuring from the row origin avoids cumulative rounding at fractional scale.
+                    left:=x+pad+c.text_width(fonts.code,text[row.start:start])
+                    draw_text(c,fonts.code,text[start:end],{left,top},color)
+                    start=end
+                }
+            }
             top+=pitch
         }
     }
@@ -241,34 +291,36 @@ markdown_table :: proc(c:^Context,fonts:Markdown_Fonts,lines:[]string,x,y,width:
 
 // Draw a scrollable Markdown document inside the caller's current panel.
 // Keep single line breaks visible for existing plain-text descriptions.
-markdown :: proc(c:^Context,value:string,fonts:Markdown_Fonts) {
+markdown :: proc{markdown_text,markdown_document}
+
+markdown_text :: proc(c:^Context,value:string,fonts:Markdown_Fonts) {
+    markdown_document(c,markdown_parse(value),fonts)
+}
+
+markdown_document :: proc(c:^Context,document:Markdown_Document,fonts:Markdown_Fonts) {
     layout:=get_layout(c)
     body:=layout.body
     left,y:=body.x+4,body.y+3
     right:=body.x+body.w-4
-    lines:=strings.split(value,"\n",context.temp_allocator)
+    lines,fences:=document.lines,document.fences
     for i:=0; i<len(lines); i+=1 {
+        if len(fences)>0 && i+1==fences[0].start {
+            fence:=fences[0]
+            y+=markdown_code(c,fonts,lines[fence.start:fence.end],fence.colors,left,y,max(1,right-left))
+            fences=fences[1:]
+            i=fence.end
+            continue
+        }
         raw:=expand_display_tabs(strings.trim_suffix(lines[i],"\r"))
         line:=strings.trim_space(raw)
         if line=="" { y+=9; continue }
-        if line[0]=='`' || line[0]=='~' {
-            count:=markdown_run(line,line[0])
-            if count>=3 {
-                start:=i+1
-                for i+=1; i<len(lines); i+=1 {
-                    closing:=strings.trim_space(lines[i])
-                    if len(closing)>=count && markdown_run(closing,line[0])==len(closing) { break }
-                }
-                y+=markdown_code(c,fonts,lines[start:i],left,y,max(1,right-left))
-                continue
-            }
-        }
         if markdown_rule(line) {
             draw_rect(c,{left,y+6,max(1,right-left),1},c.style.colors[.BORDER])
             y+=14; continue
         }
         if strings.contains(line,"|") {
-            used,height:=markdown_table(c,fonts,lines[i:],left,y,right-left)
+            end:=fences[0].start-1 if len(fences)>0 else len(lines)
+            used,height:=markdown_table(c,fonts,lines[i:end],left,y,right-left)
             if used>0 { y+=height; i+=used-1; continue }
         }
         x:=left

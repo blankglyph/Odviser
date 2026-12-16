@@ -165,7 +165,7 @@ documentation_panel :: proc(a:^Editor) {
         if value=="" {
             ui.text(ctx,"No documentation. Project metadata is unavailable." if a.protected_project else "Choose Edit to document this symbol in Markdown.")
         } else {
-            ui.markdown(ctx,value,{
+            ui.markdown(ctx,documentation_markdown(&a.documentation_preview,value),{
                 title=ui.Font(TITLE_FONT_TAG),subtitle=ui.Font(SUBTITLE_FONT_TAG),code=ui.Font(SOURCE_VIEW_FONT_TAG),
                 italic=ui.Font(ITALIC_FONT_TAG),bold_italic=ui.Font(BOLD_ITALIC_FONT_TAG),
             })

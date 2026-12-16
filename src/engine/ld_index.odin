@@ -68,7 +68,7 @@ ld_tokenize :: proc(src:^LD_Source,job:^Job) {
         start:=i; ch:=text[i]; i+=1
         if ch=='\n' {
             line+=1; base=i
-            if line%256==0 && is_stopping(job) { return }
+            if job!=nil && line%256==0 && is_stopping(job) { return }
             continue
         }
         if ch==' ' || ch=='\r' || ch=='\t' { continue }
@@ -134,7 +134,8 @@ ld_section_header :: proc(tokens:[]^LD_Token,start:int) -> bool {
     return false
 }
 
-ld_scan :: proc(index:^LD_Index,src:^LD_Source,job:^Job) {
+// A nil index classifies standalone text without recording symbols or references.
+ld_scan :: proc(index:^LD_Index,src:^LD_Source,job:^Job=nil) {
     ld_tokenize(src,job)
     tokens:=make([dynamic]^LD_Token,0,len(src.tokens),context.temp_allocator)
     for &t in src.tokens { if t.kind!=.Comment { append(&tokens,&t) } }
@@ -150,7 +151,7 @@ ld_scan :: proc(index:^LD_Index,src:^LD_Source,job:^Job) {
     assignment:=false
     expression_depth:=0
     for t,i in tokens {
-        if i%1024==0 && is_stopping(job) { return }
+        if job!=nil && i%1024==0 && is_stopping(job) { return }
         w:=t.text
         prev,next:=word(tokens[:],i-1),word(tokens[:],i+1)
         switch w {
@@ -210,6 +211,7 @@ ld_scan :: proc(index:^LD_Index,src:^LD_Source,job:^Job) {
             kind=.Section; t.kind=.Section
             section=len(src.symbols)
         } else {
+            if index==nil { continue }
             // Keep wildcard selectors such as *(.text .text.*) inert.
             if prev==":" && block=="SECTIONS" && depth==1 && section<0 && !expression { kind=.Header }
             else if prev==">" && block=="SECTIONS" && depth==1 && !expression { kind=.Region }
@@ -219,6 +221,7 @@ ld_scan :: proc(index:^LD_Index,src:^LD_Source,job:^Job) {
             append(&refs,LD_Reference{{kind,w},t.start})
             continue
         }
+        if index==nil { continue }
         loc:=Source_Location{src.path,t.line,t.column,t.start,t.start+len(w)}
         key:=fmt.aprintf("ld:%s:%v:%s:%d",src.path,kind,w,t.start)
         // Bound previews even when many definitions share one source line.

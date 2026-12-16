@@ -103,6 +103,7 @@ Editor_Workspace :: struct {
     documentation_link:int, // One-based source token offset, valid only while its links are current.
     documentation_focus,documentation_editing:bool,
     documentation_id:ui.Id,
+    documentation_preview:Documentation_Preview,
     catalog_click_key:string,
     catalog_browse_key,catalog_browse_directory:string,
     catalog_expanded:Catalog_Tree_Expansion,

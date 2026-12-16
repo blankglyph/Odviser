@@ -131,6 +131,8 @@ Catalogs and ASTs are derived. Catalog symbol keys identify a package path plus 
 
 The Documentation tab stores the original Markdown in `Project.documentation`. Read mode uses `ui.markdown` to draw the current text directly in a scrolling panel. Switching modes never rewrites the stored string or saves the project. Existing plain text keeps its line breaks. The text editor owns its own undo history while focused. Graph undo preserves the current documentation.
 
+`ui.markdown_parse` records fence boundaries, language identifiers and tab-expanded display lines. The application keeps a single Read preview in a `Source_Buffer` keyed by the exact Markdown text. `documentation_highlighting.odin` scans whole snippets without a project index and converts the Source view's spans into UI colors. The UI wraps complete lines before drawing the intersecting color spans, so resizing and scrolling reuse the same tokens.
+
 Declaration excerpts and file outlines share file-qualified keys so identical import aliases and platform-specific declarations in different files stay independent. Project-local file paths become relative on disk. Members use their parent symbol's key. Repeated names within one file or procedure use their occurrence in source order, so renaming a symbol, moving it to another file, or reordering same-name definitions can change its association.
 
 External source trees open in exploration mode. Layouts, annotations, exported catalogs, analysis caches, and memory reviews belong in the source project’s `.odviser` directory. Metadata writes check for linked path components. The editor disables compiler and authoring actions during exploration.
