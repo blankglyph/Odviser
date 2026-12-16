@@ -6,7 +6,7 @@ import e "../engine"
 import ui "../ui"
 import gfx "../desktop"
 
-Explorer_Menu_Action :: enum { Create, Analysis, OpenTab }
+Explorer_Menu_Action :: enum { Create, Analysis, OpenTab, Documentation }
 Explorer_Menu_Item :: struct {
     kind:e.Source_Item,
     label:string,
@@ -62,11 +62,20 @@ explorer_menu_content_height :: proc(items:[]Explorer_Menu_Item) -> i32 {
 explorer_menu_items :: proc(a:^Editor,read_only:bool) -> []Explorer_Menu_Item {
     base:=explorer_directory_menu_items[:] if a.explorer_context_kind==.Directory else explorer_file_menu_items[:]
     if a.explorer_context_kind==.File && !strings.has_suffix(a.explorer_context_path,".odin") { base=nil }
-    items:=make([dynamic]Explorer_Menu_Item,0,len(base)+2,context.temp_allocator)
+    items:=make([dynamic]Explorer_Menu_Item,0,len(base)+3,context.temp_allocator)
     target:=a.explorer_context_selection
     if target.kind==.Declaration || target.kind==.Container && target.container_kind==.File {
         append(&items,{label=EXPLORER_OPEN_TAB_LABEL,action=.OpenTab,shortcut=EXPLORER_OPEN_TAB_SHORTCUT,
             enabled=target.kind!=.Declaration || view_selection_entry(a,target)!=nil})
+    }
+    if !cleanup_tab_active(a) {
+        if target.kind==.Declaration {
+            symbol:=entry_documentation_target(a,view_selection_entry(a,target))
+            append(&items,{label=documentation_action(a,symbol),action=.Documentation,enabled=symbol.key!="" && !a.protected_project})
+        } else if target.source.file!="" && target.name!="" {
+            _,found:=foreign_tree_destination(a,target)
+            append(&items,{label="Document symbol",action=.Documentation,enabled=found && !a.protected_project})
+        }
     }
     why:=explorer_context_exclusion(a)
     label:="Exclude from analysis"
@@ -269,6 +278,16 @@ explorer_context_menu_ui :: proc(a:^Editor,w,h:f32) {
     }
     if chosen<0 { return }
     switch items[chosen].action {
+    case .Documentation:
+        close_popup(a)
+        target:=a.explorer_context_selection
+        if entry:=view_selection_entry(a,target); entry!=nil {
+            _=apply_declaration_selection_mode(a,entry,source_only=true)
+        } else if d,ok:=foreign_tree_destination(a,target); ok {
+            source_follow_definition(a,d)
+            if a.source_location!=d.source { return }
+        } else { return }
+        show_documentation(a)
     case .OpenTab:
         close_popup(a)
         request_explorer_tab(a,a.explorer_context_selection)

@@ -89,6 +89,18 @@ source_view_measure :: proc(a:^Editor) {
     a.source_view_measured=true
 }
 
+ensure_source_links :: proc(a:^Editor) {
+    links:=&a.source_links
+    if a.catalog!=nil && (!a.catalog.syntax_pending || a.catalog.syntax_store!=nil) && (!links.ready || links.catalog!=a.catalog || links.include_inactive!=a.show_inactive) {
+        if links.targets==nil { links.targets=make(map[int]Source_Definition,runtime.default_context().allocator) }
+        clear(&links.targets)
+        started:=profile_navigation_work_start(a)
+        build_source_links(a.catalog,a.source_view_content,&links.targets,a.show_inactive)
+        profile_navigation_work_end(a,.Source_Links,started)
+        links.catalog=a.catalog; links.include_inactive=a.show_inactive; links.ready=true
+    }
+}
+
 source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     a.source_links.hovered=false
     if a.view_mode!=.Source { return }
@@ -169,14 +181,10 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     ctrl_click:=.CTRL in ctx.key_down_bits || .LEFT in ctx.mouse_pressed_bits && gfx.mouse_press_modifiers(.LEFT).ctrl
     memory_input:=interactive && memory_active && !ctrl_click
     links:=&a.source_links
-    if definitions && a.catalog!=nil && (!a.catalog.syntax_pending || a.catalog.syntax_store!=nil) && (!links.ready || links.catalog!=a.catalog || links.include_inactive!=a.show_inactive) {
-        if links.targets==nil { links.targets=make(map[int]Source_Definition,runtime.default_context().allocator) }
-        clear(&links.targets)
-        started:=profile_navigation_work_start(a)
-        build_source_links(a.catalog,content,&links.targets,a.show_inactive)
-        profile_navigation_work_end(a,.Source_Links,started)
-        links.catalog=a.catalog; links.include_inactive=a.show_inactive; links.ready=true
-    }
+    context_click:=interactive && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,body)
+    select_click:=interactive && !memory_active && content.whole_file && ui.released_over(ctx,body) && ui.contains(body,ctx.press_point)
+    symbol_offset,symbol_line,symbol_word:= -1,0,""
+    if definitions || context_click { ensure_source_links(a) }
     marks:[]Source_Memory_Mark
     if memory_active && a.source_memory.verified && first<last {
         start,end:=len(content.text),0
@@ -195,6 +203,10 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
         if content.first_line+index==a.source_view_target_line {
             ui.draw_rect(ctx,{body.x,y-2,body.w,SOURCE_VIEW_LINE_HEIGHT},ctx.style.colors[.SELECTION_BG])
         }
+        if context_click || select_click {
+            point:=ctx.mouse_pos if context_click else ctx.release_point
+            if point.y>=y-2 && point.y<y-2+SOURCE_VIEW_LINE_HEIGHT { symbol_line=content.first_line+index }
+        }
         number:=fmt.tprintf("%d",content.first_line+index)
         ui.draw_text(ctx,font,number,{body.x+gutter-10-ctx.text_width(font,number),y},ctx.style.colors[.SECONDARY_TEXT])
         ui.push_clip_rect(ctx,code_clip)
@@ -206,6 +218,10 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
             check_input:=memory_input || definitions && span.token_offset>0
             hot,pressed,released:=check_input && ui.hot(ctx,rect),check_input && ui.pressed_over(ctx,rect),check_input && ui.released_over(ctx,rect)
             offset:=content.first_offset+span.offset
+            if context_click && ui.hot(ctx,rect) || select_click && ui.released_over(ctx,rect) {
+                symbol_offset=offset
+                if span.token_offset>0 { symbol_word=line[span.start:span.end] }
+            }
             link_id:=ui.Id(0)
             if definitions && span.token_offset>0 && (hot || pressed || released) { link_id=ui.get_id(ctx,uintptr(offset+1)) }
             memory_handled:=false
@@ -248,13 +264,15 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
         }
         ui.pop_clip_rect(ctx)
     }
-    if memory_focus>=0 {
+    if context_click { source_symbol_pointer(a,symbol_line,symbol_offset,symbol_word,true) }
+    else if memory_focus>=0 {
         if memory_clicked.step>=0 { memory_jump(a,memory_clicked.step,memory_clicked.track,reveal_source=false) }
         else { source_memory_focus(a,memory_focus,select_step=true) }
         a.source_side_tab=.Inspector
     } else if clicked.source.file!="" {
         if links.open_in_tab { a.tabs.request={kind=.Definition,definition=clicked} } else { source_follow_definition(a,clicked) }
     }
+    else if select_click { source_symbol_pointer(a,symbol_line,symbol_offset,symbol_word,false) }
     else if hovered.source.file!="" { links.hovered=true; source_definition_tooltip(a,body,hovered) }
 }
 
@@ -301,7 +319,7 @@ source_reveal_location :: proc(a:^Editor,source:e.Source_Location,exact:=true) {
     a.source_view_reveal_offset=source.offset+1 if exact else 0
     a.source_view_start_line=max(0,line-3); a.source_view_reset_scroll=true
     a.source_location=source; a.source_location.file=a.source_view_content.file
-    a.source_scroll=a.source_view_start_line; a.source_tab=0
+    source_preview(a,a.source_view_start_line)
     if exact { source_memory_focus(a,source.offset) }
     else { a.source_location.offset= -1; a.source_location.end_offset=0; a.source_memory={} }
 }

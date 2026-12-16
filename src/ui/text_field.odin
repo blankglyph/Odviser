@@ -45,15 +45,21 @@ textbox_capacity :: proc(c:^Context,id:Id,length:int) -> int {
     return size
 }
 
-textbox_pointer :: proc(c:^Context,id:Id,r:Rect,value:string) {
+textbox_pointer :: proc(c:^Context,id:Id,r:Rect,value:string,lines:[]Text_Line=nil,pitch:i32=0) {
     if c.active!=id { return }
     state:=&c.editor
-    start:=c.press_point.x-r.x-c.text_offset
+    position :: proc(c:^Context,r:Rect,value:string,lines:[]Text_Line,pitch:i32,p:Vec2,character:=false) -> int {
+        if len(lines)==0 { return caret_at(c,value,p.x-r.x-c.text_offset,character) }
+        line:=lines[clamp(int((p.y-r.y)/pitch),0,len(lines)-1)]
+        offset:=line.start+caret_at(c,value[line.start:line.end],p.x-r.x,character)
+        c.caret_at_wrap_end=offset==line.end && !character
+        return offset
+    }
     if .LEFT in c.mouse_pressed_bits {
-        head:=caret_at(c,value,start)
+        head:=position(c,r,value,lines,pitch,c.press_point)
         c.text_drag_words=c.left_clicks==2
         if c.text_drag_words {
-            span:=text_word_span(value,caret_at(c,value,start,true))
+            span:=text_word_span(value,position(c,r,value,lines,pitch,c.press_point,true))
             if .SHIFT in c.key_down_bits { state.selection[0]=span.start if head<state.selection[1] else span.end }
             else { state.selection={span.end,span.start} }
             c.text_drag_span={min(state.selection[0],state.selection[1]),max(state.selection[0],state.selection[1])}
@@ -67,14 +73,13 @@ textbox_pointer :: proc(c:^Context,id:Id,r:Rect,value:string) {
     pointer:=c.release_point if .LEFT in c.mouse_released_bits else c.mouse_pos
     if .LEFT not_in c.mouse_down_bits && .LEFT not_in c.mouse_released_bits { return }
     if pointer==c.press_point && .LEFT in c.mouse_pressed_bits { return }
-    offset:=pointer.x-r.x-c.text_offset
     if c.text_drag_words {
-        span:=text_word_span(value,caret_at(c,value,offset,true))
+        span:=text_word_span(value,position(c,r,value,lines,pitch,pointer,true))
         lo,hi:=c.text_drag_span[0],c.text_drag_span[1]
         if span.start<lo { state.selection={span.start,hi} }
         else if span.end>hi { state.selection={span.end,lo} }
         else { state.selection={hi,lo} }
-    } else { state.selection[0]=caret_at(c,value,offset) }
+    } else { state.selection[0]=position(c,r,value,lines,pitch,pointer) }
 }
 
 // Single-line settings and name fields present a pasted line break as a space.
@@ -92,7 +97,7 @@ single_line_input :: proc(value:string) -> string {
     return strings.to_string(b)
 }
 
-textbox_keys :: proc(c:^Context,capacity:int,raw_input:bool) -> (result:Result) {
+textbox_keys :: proc(c:^Context,capacity:int,raw_input:bool,multiline:=false) -> (result:Result) {
     state:=&c.editor
     if text_shortcut(c,.A) { state.selection={len(state.builder.buf),0}; state.last_edit_time={} }
     if text_shortcut(c,.C) && edit.has_selection(state) { _=edit.copy(state) }
@@ -112,6 +117,10 @@ textbox_keys :: proc(c:^Context,capacity:int,raw_input:bool) -> (result:Result) 
     }
     inserted:=textbox_input(c)
     if !raw_input { inserted=single_line_input(inserted) }
+    if multiline && strings.contains(inserted,"\r") {
+        inserted,_=strings.replace_all(inserted,"\r\n","\n",context.temp_allocator)
+        inserted,_=strings.replace_all(inserted,"\r","\n",context.temp_allocator)
+    }
     if inserted!="" {
         room:=capacity-len(state.builder.buf)+abs(state.selection[0]-state.selection[1])
         n:=min(len(inserted),room)
@@ -120,12 +129,17 @@ textbox_keys :: proc(c:^Context,capacity:int,raw_input:bool) -> (result:Result) 
         if n>0 && edit.input_text(state,inserted[:n])>0 { result+={.CHANGE} }
         if text_shortcut(c,.V) { state.last_edit_time={} }
     }
+    if multiline && .RETURN in c.key_pressed_bits {
+        text_edit_group(c,.Atomic)
+        if edit.input_text(state,"\n")>0 { result+={.CHANGE} }
+    }
     for key in c.key_pressed_bits {
         #partial switch key {
         case .LEFT,.RIGHT,.BACKSPACE,.DELETE,.HOME,.END,.W:
         case: continue
         }
         word:=text_shortcut(c,key)
+        if multiline && !word && (key==.HOME || key==.END) { continue }
         if key==.W && !word { continue }
         value:=strings.to_string(state.builder^)
         forward:=key==.RIGHT || key==.DELETE
@@ -161,6 +175,28 @@ textbox_keys :: proc(c:^Context,capacity:int,raw_input:bool) -> (result:Result) 
     return
 }
 
+// The context keeps selection and undo history, but borrows bytes only during this call.
+begin_text_edit :: proc(c:^Context,id:Id,bytes:[]u8,length:int) {
+    buffer:=&c.text_edit_builder
+    buffer^=strings.builder_from_bytes(bytes)
+    non_zero_resize(&buffer.buf,length)
+    state:=&c.editor
+    if state.id!=u64(id) {
+        edit.begin(state,u64(id),buffer)
+        state.translate_by_grapheme=true
+        state.last_edit_time={}
+        c.caret_blink_start=c.frame_time
+    }
+    state.builder=buffer
+    edit.update_time(state)
+    for &pos in state.selection { pos=clamp(pos,0,length); for pos>0 && pos<length && bytes[pos]&0xc0==0x80 { pos-=1 } }
+}
+
+end_text_edit :: proc(c:^Context) {
+    c.editor.builder=nil
+    c.text_edit_builder={}
+}
+
 textbox_raw :: proc(c:^Context,bytes:[]u8,length:^int,id:Id,bounds:Rect,placeholder:="",raw_input:=false,leading_icon:Icon=.NONE) -> (result:Result) {
     r:=bounds
     if hot(c,r) { c.text_hovered=true }
@@ -180,30 +216,15 @@ textbox_raw :: proc(c:^Context,bytes:[]u8,length:^int,id:Id,bounds:Rect,placehol
         else { draw_control_text(c,string(bytes[:length^]),r,.TEXT) }
         return
     }
-    buffer:=&c.text_edit_builder
-    buffer^=strings.builder_from_bytes(bytes)
-    non_zero_resize(&buffer.buf,length^)
+    begin_text_edit(c,id,bytes,length^)
+    defer end_text_edit(c)
     state:=&c.editor
-    // The builder belongs to the context and borrows the caller's bytes for this call.
-    defer {
-        state.builder=nil
-        buffer^={}
-    }
-    if state.id!=u64(id) {
-        edit.begin(state,u64(id),buffer)
-        state.translate_by_grapheme=true
-        state.last_edit_time={}
-        c.caret_blink_start=c.frame_time
-    }
-    state.builder=buffer
-    edit.update_time(state)
-    for &pos in state.selection { pos=clamp(pos,0,length^); for pos>0 && pos<length^ && bytes[pos]&0xc0==0x80 { pos-=1 } }
     before:=state.selection
     textbox_pointer(c,id,r,string(bytes[:length^]))
     result=textbox_keys(c,len(bytes),raw_input)
     if before!=state.selection || .CHANGE in result { c.caret_blink_start=c.frame_time }
 
-    length^=len(buffer.buf)
+    length^=len(c.text_edit_builder.buf)
     value:=string(bytes[:length^])
     font:=c.style.font
     head:=c.text_width(font,value[:state.selection[0]])

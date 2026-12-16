@@ -65,7 +65,7 @@ open_type_root :: proc(a:^Editor,entry:^e.Catalog_Entry,keep_navigation:=false) 
     a.view=e.type_definition_projection(entry,&a.type_view.description)
     context.allocator=old
     a.viewing=true; a.scope=a.view.root_scope; a.selected=0; a.inspect_id=0; clear(&a.selection)
-    a.source_location={}; a.source_scroll=0; a.source_tab=0
+    a.source_location={}; source_preview(a)
     if len(a.view.nodes)>0 { a.selected=a.view.nodes[0].id; a.selection[a.selected]=true }
     if !restore_projected_layout(a) { frame_graph(a,false); a.view.zoom=min(1,a.view.zoom) }
     if explorer_write_error(a,entry.source.file)=="" { set_status(a,"%s definition: edit its name and members, then Apply.",a.type_view.description.kind) }

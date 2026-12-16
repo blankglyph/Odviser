@@ -363,10 +363,12 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
 
 new_editor_tab :: proc(a:^Editor) {
     preferred,links_enabled,side,depth:=a.preferred_view_mode,a.definition_links_enabled,a.source_side_tab,a.relation_depth
+    documentation:=a.source_tab==DOCUMENTATION_TAB
     group_by_file,compact_packages:=a.group_by_file,a.compact_packages
     park_editor_tab(a)
     tab:=new(Editor_Tab,runtime.heap_allocator())
     tab.content.view_mode=.Source; tab.content.preferred_view_mode=preferred
+    if documentation { tab.content.source_tab=DOCUMENTATION_TAB }
     tab.content.group_by_file=group_by_file; tab.content.compact_packages=compact_packages
     tab.content.definition_links_enabled=links_enabled
     tab.content.source_side_tab=side; tab.content.relation_depth=max(1,depth)

@@ -197,7 +197,7 @@ restore_navigation :: proc(a:^Editor,previous:Nav_Location) -> bool {
         a.visual_code_root_key=previous.visual_code_root_key; a.visual_code_root_source=previous.visual_code_root_source
     }
     a.catalog_selected_index=previous.catalog_selected_index
-    a.source_location={}; a.inspect_id=0; a.source_scroll=0; a.source_tab=0
+    a.source_location={}; a.inspect_id=0; source_preview(a)
     a.status="Returned to the caller; its selection and view are restored."
     return true
 }

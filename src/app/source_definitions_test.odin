@@ -58,6 +58,12 @@ source_links_keep_lexical_bindings_and_original_token_offsets :: proc(t:^testing
     fragment:=source_content_for_entry(entry)
     targets:=make(map[int]Source_Definition)
     build_source_links(&catalog,fragment,&targets)
+    testing.expect_value(t,targets[strings.index(text,"Ready")].kind,"Enum member")
+    testing.expect_value(t,targets[strings.index(text,"mode: Mode")].kind,"Field")
+    inner:=targets[strings.index(text,"mode //")].source
+    outer:=targets[strings.index(text,"mode\r\n\t_ = missing")].source
+    testing.expect_value(t,targets[outer.offset].binding_number,1)
+    testing.expect_value(t,targets[inner.offset].binding_number,2)
     testing.expect(t,targets[strings.index(text,".Ready")+1].source.line==2)
     testing.expect(t,targets[strings.index(text,".Busy")+1].name=="Busy")
     testing.expect(t,targets[strings.index(text,"].mode")+2].kind=="Field")

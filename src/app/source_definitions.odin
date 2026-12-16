@@ -11,6 +11,7 @@ Source_Definition :: struct {
     language:Source_Language,
     key,name,kind,detail,docs:string,
     source:e.Source_Location,
+    binding_number:int, // One-based occurrence of a local name in its declaration.
 }
 
 // Only the Odin resolver needs syntax and type information. Source links,
@@ -48,6 +49,7 @@ Source_Resolver :: struct {
     include_inactive:bool,
     declarations:map[Source_Decl_Name]^e.Catalog_Entry,
     locals:[dynamic]Odin_Symbol,
+    binding_counts:map[string]int,
     scope_node:^ast.Node,
     targets:^map[int]Source_Definition,
 }
@@ -188,7 +190,13 @@ source_record :: proc(r:^Source_Resolver,expr:^ast.Expr,s:Odin_Symbol) {
 source_bind :: proc(r:^Source_Resolver,ident:^ast.Expr,kind,detail:string,t:^ast.Expr=nil,object:^e.Catalog_Entry=nil) {
     name:=e.name_of(ident); if name=="" || name=="_" { return }
     s:=Odin_Symbol{name=name,kind=kind,detail=detail,file=r.file,source=e.location(ident),type_expr=t,object_type=object}
-    append(&r.locals,s); source_record(r,ident,s)
+    append(&r.locals,s)
+    // Identical names in nested scopes need distinct documentation. Number
+    // the defining tokens only, so adding a use or a comment cannot move it.
+    r.binding_counts[name]+=1
+    d:=source_definition(s)
+    d.binding_number=r.binding_counts[name]
+    r.targets^[ident.pos.offset]=d
 }
 
 source_bind_parameters :: proc(v:^ast.Visitor,p:^ast.Proc_Type) {
@@ -268,11 +276,19 @@ source_definition_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         for arg in n.args { ast.walk(v,arg) }; ast.walk(v,n.expr)
         for ident in ([]^ast.Expr{n.val0,n.val1}) { source_bind(r,ident,"Loop variable",e.name_of(ident)) }
         ast.walk(v,n.body); return nil
-    case ^ast.Field: ast.walk(v,n.type); ast.walk(v,n.default_value); return nil
+    case ^ast.Field:
+        for ident in n.names {
+            source_record(r,ident,{name=e.name_of(ident),kind="Field",detail=e.source_slice(r.file,n),source=e.location(ident),file=r.file})
+        }
+        ast.walk(v,n.type); ast.walk(v,n.default_value); return nil
     case ^ast.Field_Value: ast.walk(v,n.value); return nil
     case ^ast.Enum_Type:
         ast.walk(v,n.base_type)
-        for field in n.fields { if pair,ok:=field.derived.(^ast.Field_Value); ok { ast.walk(v,pair.value) } }
+        for field in n.fields {
+            ident:=field
+            if pair,ok:=field.derived.(^ast.Field_Value); ok { ident=pair.field; ast.walk(v,pair.value) }
+            source_record(r,ident,{name=e.name_of(ident),kind="Enum member",detail=e.source_slice(r.file,field),source=e.location(ident),file=r.file})
+        }
         return nil
     case ^ast.Comp_Lit:
         ast.walk(v,n.type)
@@ -354,5 +370,8 @@ build_source_links :: proc(c:^e.Catalog,content:Source_Content,targets:^map[int]
         }
     }
     v:=ast.Visitor{visit=source_definition_visit,data=&r}
-    for declaration in file.decls { ast.walk(&v,declaration) }
+    for declaration in file.decls {
+        if len(r.binding_counts)>0 { clear(&r.binding_counts) }
+        ast.walk(&v,declaration)
+    }
 }

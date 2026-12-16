@@ -115,13 +115,27 @@ source_outline_visible :: proc(outline:^Source_Outline) -> [dynamic]int {
     return rows
 }
 
-source_outline_jump :: proc(a:^Editor,index:int) {
+show_entire_source_file :: proc(a:^Editor) {
+    content:=a.source_view_content
+    name:=strings.clone(content.title,context.temp_allocator)
+    open_source(a,{file=content.file,line=content.first_line})
+    if !a.source_view_content.whole_file { return }
+    index:=source_outline_find(a.source_outline.symbols[:],name,content.first_line)
+    if index>=0 { source_outline_jump(a,index,reveal=false) }
+}
+
+source_outline_jump :: proc(a:^Editor,index:int,reveal:=true) {
     if a.view_mode!=.Source || !a.source_view_content.whole_file || index<0 || index>=len(a.source_outline.symbols) { return }
     symbol:=&a.source_outline.symbols[index]
     // Retain the full file and its selection identity. This is navigation
     // within Source, so selecting a symbol must not open a declaration fragment.
     a.source_outline.show_bindings=false
     a.source_outline.selected=index+1
+    if !reveal {
+        a.source_view_target_line=symbol.source.line
+        if symbol.parent>=0 { a.source_outline.symbols[symbol.parent].collapsed=false }
+        return
+    }
     if e.ld_source_path(symbol.source.file) || e.asm_source_path(symbol.source.file) || e.c_source(a.catalog,symbol.source.file)!=nil {
         source_reveal_location(a,symbol.source)
     } else {

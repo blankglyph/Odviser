@@ -41,7 +41,7 @@ when ODIN_TEST {
         path:=e.join_path(e.metadata_dir(root),"exploration-workspace.json")
         doc:=`{"version":2,"active_tab":-9,"tag_filter":"keep","tabs":[
             {"mode":2,"source_file":"./main.odin","source_whole_file":true,"source_pane":2},
-            {"mode":-1},{"preferred_mode":9},{"map_kind":"Close"},{"source_side":99},{"source_pane":3},
+            {"mode":-1},{"preferred_mode":9},{"map_kind":"Close"},{"source_side":99},{"source_pane":4},
             {"selection":{"kind":100}},{"selection":{"container_kind":-5}},{"outline_symbol_kind":88},
             {"source_line":9223372036854775807},{"source_location":{"offset":-1}},
             {"source_pane":-1},{"relation_depth":99},{"source_scroll":[-1,0]},

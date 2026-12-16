@@ -847,7 +847,7 @@ canvas_input :: proc(a:^Editor) {
         if socket!=0 && !g.read_only { a.wire_node=node; a.wire_socket=socket; a.wire_output=output; return }
         if hit!=0 && !a.box_armed {
             a.memory_view.socket=0
-            if !shift && !a.selection[hit] { clear(&a.selection) }; a.selection[hit]=true; a.selected=hit; a.source_location={}; a.source_scroll=0; a.source_tab=0; a.inspect_id=0
+            if !shift && !a.selection[hit] { clear(&a.selection) }; a.selection[hit]=true; a.selected=hit; a.source_location={}; source_preview(a); a.inspect_id=0
             n:=e.node_by_id(g,hit)
             if n!=nil && a.catalog!=nil && n.callee!="" {
                 entry:^e.Catalog_Entry

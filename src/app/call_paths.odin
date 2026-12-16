@@ -42,7 +42,7 @@ open_call_query :: proc(a:^Editor,query:Call_Query) -> bool {
     a.view_key=fmt.aprintf("relationships:path:v1:%v:%s:%s:%d:%s:%s:%d:%v:%v:%v",query.mode,
         origin.key,origin.source.file,origin.source.offset,query.target.entry_key,query.target.entry_source.file,query.target.entry_source.offset,
         a.include_dependencies,a.include_tests,a.show_inactive)
-    clear(&a.selection); a.inspect_id=0; a.source_location={}; a.source_scroll=0; a.source_tab=0
+    clear(&a.selection); a.inspect_id=0; a.source_location={}; source_preview(a)
     canvas_cache_invalidate(a)
     mem.dynamic_arena_free_all(&a.view_arena)
     {
@@ -105,7 +105,7 @@ select_call_site :: proc(a:^Editor,id:e.Id) {
         context.allocator=mem.dynamic_arena_allocator(&a.view_arena)
         a.allocator_overlay.choices[a.call_map.sites[id].caller]=id
     }
-    a.call_site=id; a.source_location={}; a.source_tab=0; a.source_scroll=0
+    a.call_site=id; a.source_location={}; source_preview(a)
     clear(&a.selection); a.selected=0; a.click_node=0; a.pending_click_node=0
     forget_view_selection(a)
     if site,caller:=selected_call_site(a); site!=nil {

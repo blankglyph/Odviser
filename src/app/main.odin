@@ -17,7 +17,7 @@ import gfx "../desktop"
 import ui "../ui"
 
 Text_Buffer :: struct { bytes:[2048]u8, length:int }
-Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu, MemoryScope }
+Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu, MemoryScope, DocumentationMenu }
 Node_Input_Edit :: struct { graph,node,socket:e.Id, text:Text_Buffer, checkpointed:bool, error:string }
 Node_Name_Edit :: struct { graph,node:e.Id, checkpointed:bool }
 Connection :: struct { a,ao,b,bi:e.Id }
@@ -99,6 +99,10 @@ Editor_Workspace :: struct {
     pinned_imports:Package_Target,
     node_menu:Pointer_Action_Menu,
     node_menu_source:e.Source_Location,
+    documentation_menu:Pointer_Action_Menu,
+    documentation_link:int, // One-based source token offset, valid only while its links are current.
+    documentation_focus:bool,
+    documentation_id:ui.Id,
     catalog_click_key:string,
     catalog_browse_key,catalog_browse_directory:string,
     catalog_expanded:Catalog_Tree_Expansion,
@@ -276,6 +280,11 @@ install_project_data :: proc(a:^Editor,data:[]u8,keep_generated:=false) -> bool 
         records:=make([dynamic]e.Generated_Record,0,len(a.project.generated),allocator)
         for record in a.project.generated { append(&records,e.Generated_Record{strings.clone(record.path,allocator),record.content_hash}) }
         project.generated=records
+        // Graph undo must not overwrite documentation edited since the checkpoint.
+        project.documentation=make([dynamic]e.Symbol_Documentation,0,len(a.project.documentation),allocator)
+        for item in a.project.documentation {
+            append(&project.documentation,e.Symbol_Documentation{strings.clone(item.key,allocator),strings.clone(item.text,allocator)})
+        }
     }
     adopt_document(a,project,next)
     return true
@@ -384,7 +393,7 @@ install_source_file :: proc(a:^Editor,location:e.Source_Location,buffer:^Source_
     location:=location; location.file=strings.clone(location.file)
     if new_tab { new_editor_tab(a) }
     source_buffer_release(&a.source_text_buffer); a.source_text_buffer=buffer
-    a.source_text=string(data); a.source_location=location; a.source_scroll=max(0,location.line-1); a.source_tab=0
+    a.source_text=string(data); a.source_location=location; source_preview(a,max(0,location.line-1))
     if a.view_mode!=.Source { return }
     select_source_file_identity(a,location.file)
     set_source_view_content(a,source_content_for_location(location.file,a.source_text,location,true))
@@ -402,6 +411,13 @@ install_source_file :: proc(a:^Editor,location:e.Source_Location,buffer:^Source_
         }
         source_reveal_location(a,location,exact)
         a.source_outline.selected=0
+        if exact {
+            for s,i in a.source_outline.symbols {
+                if s.source!=location { continue }
+                if a.source_outline.selected!=0 { a.source_outline.selected=0; break }
+                a.source_outline.selected=i+1
+            }
+        }
         set_status(a,"Showing %s:%d",a.source_view_content.title,a.source_view_target_line)
     }
 }

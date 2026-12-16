@@ -20,7 +20,7 @@ source_outline_ui :: proc(a:^Editor) {
     if outline.excluded { row(ctx,26); ui.text(ctx,outline.error); return }
     if !content.whole_file {
         row(ctx,60); ui.text(ctx,"The outline lists symbols in a complete file.")
-        row(ctx,26); if button(ctx,"Show entire file") { open_source(a,{file=content.file,line=content.first_line}) }
+        row(ctx,26); if button(ctx,"Show entire file") { show_entire_source_file(a) }
         return
     }
     row(ctx,22); ui.label(ctx,fit_text(filepath.base(content.file),a.right_width-24,16))
@@ -65,6 +65,10 @@ source_outline_ui :: proc(a:^Editor) {
             target.w=max(0,rect.x+rect.w-target.x)
         }
         if ui.button_pressed(ctx,jump_id,target) { source_outline_jump(a,index) }
+        if a.popup==.None && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,target) {
+            source_outline_jump(a,index)
+            request_documentation_menu(a)
+        }
 
         ui.list_row_background(ctx,rect,outline.selected==index+1,ctx.focus_id==jump_id)
         draw_tree_guides(ctx,layout.x,disclosure)

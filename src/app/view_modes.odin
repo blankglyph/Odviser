@@ -96,7 +96,7 @@ open_procedure_root :: proc(a:^Editor,entry:^e.Catalog_Entry=nil,keep_navigation
     if entry==nil { a.view.name="Choose a procedure" }
     context.allocator=old
     a.viewing=true; a.scope=a.view.root_scope; a.selected=0; a.inspect_id=0
-    clear(&a.selection); a.source_location={}; a.source_scroll=0; a.source_tab=0
+    clear(&a.selection); a.source_location={}; source_preview(a)
     if len(a.view.nodes)>0 { a.selected=a.view.nodes[0].id; a.selection[a.selected]=true }
     if !restore_projected_layout(a) { frame_procedure_flow(a) }
     a.status="Double-click the procedure to open its implementation."
@@ -179,15 +179,15 @@ begin_catalog_selection :: proc(a:^Editor,mode:View_Mode,entry:^e.Catalog_Entry,
     set_catalog_selected_entry(a,entry)
     a.visual_code_selection_unavailable=!visual_code_declaration_available(entry)
     if clear_nodes {
-        a.selected=0; clear(&a.selection); a.inspect_id=0; a.source_location={}; a.source_tab=0; a.source_scroll=0
+        a.selected=0; clear(&a.selection); a.inspect_id=0; a.source_location={}; source_preview(a)
     }
     return changed
 }
 
 // Only explicit source selection uses this path. Internal navigation can set
 // catalog identities without applying the preference a second time.
-apply_declaration_selection_mode :: proc(a:^Editor,entry:^e.Catalog_Entry,clear_nodes:=true) -> bool {
-    mode:=selection_view_mode(a,entry)
+apply_declaration_selection_mode :: proc(a:^Editor,entry:^e.Catalog_Entry,clear_nodes:=true,source_only:=false) -> bool {
+    mode:=View_Mode.Source if source_only else selection_view_mode(a,entry)
     changed:=begin_catalog_selection(a,mode,entry,clear_nodes)
     if mode==.Source {
         content:Source_Content
