@@ -354,6 +354,30 @@ workspace_tab_entry :: proc(a:^Editor,selection:View_Selection) -> ^e.Catalog_En
     return nil
 }
 
+// Refresh and workspace reopen can follow edits. Only a unique symbol in
+// the new outline can supply a token offset. Keep the file otherwise.
+restore_procedure_position :: proc(a:^Editor,saved:^Workspace_Tab_State) {
+    a.source_location={file=a.source_view_content.file}
+    a.source_view_target_line=0
+    a.source_outline.selected=0
+    if saved.outline_symbol=="" { return }
+    kind,known:=saved.outline_symbol_kind.?
+    found:= -1
+    for symbol,i in a.source_outline.symbols {
+        if symbol.name!=saved.outline_symbol || known && symbol.catalog_kind!=kind { continue }
+        if found>=0 { found= -1; break }
+        found=i
+    }
+    if found<0 {
+        a.status="Symbol missing or ambiguous. Showing its file."
+        return
+    }
+    symbol:=&a.source_outline.symbols[found]
+    a.source_outline.selected=found+1
+    source_reveal_location(a,symbol.source)
+    a.source_view_reset_scroll=symbol.source.line!=saved.source_target
+}
+
 restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
     pane:=a.source_tab
     selection:=saved.selection
@@ -417,11 +441,17 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
                 open_source(a,location)
             }
             if !a.source_view_content.available { a.persistence.workspace_source_skipped=true }
-            a.source_view_target_line=clamp(saved.source_target,0,a.source_view_content.last_line)
-            if saved.outline_symbol!="" && a.source_view_target_line>0 {
-                a.source_outline.selected=source_outline_find(a.source_outline.symbols[:],saved.outline_symbol,a.source_view_target_line)+1
-            }
             a.source_view_reset_scroll=false
+            kind,known:=saved.outline_symbol_kind.?
+            procedure:=known && (kind==.Procedure || kind==.Foreign) && saved.outline_symbol!=""
+            if saved.source_whole_file && (procedure || e.ld_source_path(file) || e.asm_source_path(file) || c_source_path(file) || e.c_source(a.catalog,file)!=nil) {
+                restore_procedure_position(a,saved)
+            } else {
+                a.source_view_target_line=clamp(saved.source_target,0,a.source_view_content.last_line)
+                if saved.outline_symbol!="" && a.source_view_target_line>0 {
+                    a.source_outline.selected=source_outline_find(a.source_outline.symbols[:],saved.outline_symbol,a.source_view_target_line)+1
+                }
+            }
             a.source_outline.reset_scroll=false
         }
         a.source_view_selection=selection

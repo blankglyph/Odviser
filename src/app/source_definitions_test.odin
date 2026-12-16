@@ -34,11 +34,11 @@ source_links_prefer_active_definitions_and_only_follow_unique_inactive_names :: 
         build_source_links(&catalog,content,&targets,enabled)
         at :: proc(content:Source_Content,name:string)->int { return content.first_offset+strings.index(content.text,name) }
         linux:=targets[at(content,"linux_init")]
-        testing.expect(t,(linux.file!=nil)==enabled)
+        testing.expect(t,(linux.source.file!="")==enabled)
         if enabled { testing.expect(t,linux.source.file=="capture_linux.odin") }
         testing.expect(t,targets[at(content,"shared")].source.file=="capture_windows.odin")
-        testing.expect(t,targets[at(content,"other_os")].file==nil)
-        testing.expect(t,targets[at(content,"conflict")].file==nil)
+        testing.expect(t,targets[at(content,"other_os")].source.file=="")
+        testing.expect(t,targets[at(content,"conflict")].source.file=="")
     }
 }
 
@@ -58,12 +58,18 @@ source_links_keep_lexical_bindings_and_original_token_offsets :: proc(t:^testing
     fragment:=source_content_for_entry(entry)
     targets:=make(map[int]Source_Definition)
     build_source_links(&catalog,fragment,&targets)
+    testing.expect_value(t,targets[strings.index(text,"Ready")].kind,"Enum member")
+    testing.expect_value(t,targets[strings.index(text,"mode: Mode")].kind,"Field")
+    inner:=targets[strings.index(text,"mode //")].source
+    outer:=targets[strings.index(text,"mode\r\n\t_ = missing")].source
+    testing.expect_value(t,targets[outer.offset].binding_number,1)
+    testing.expect_value(t,targets[inner.offset].binding_number,2)
     testing.expect(t,targets[strings.index(text,".Ready")+1].source.line==2)
     testing.expect(t,targets[strings.index(text,".Busy")+1].name=="Busy")
     testing.expect(t,targets[strings.index(text,"].mode")+2].kind=="Field")
     testing.expect(t,targets[strings.index(text,"mode //")].source.line==7)
     testing.expect(t,targets[strings.index(text,"mode\r\n\t_ = missing")].source.line==4)
-    testing.expect(t,targets[strings.index(text,"missing.mode")+8].file==nil)
+    testing.expect(t,targets[strings.index(text,"missing.mode")+8].source.file=="")
     lines,spans:=source_highlight_lines(fragment.text)
     for line,i in lines { for span in spans[i] {
         if span.token_offset==0 { continue }
@@ -123,7 +129,7 @@ when ODIN_TEST {
         content:=a.source_view_content
         build_source_links(a.catalog,content,&targets)
         link:=targets[content.first_offset+strings.index(content.text,"run()")]
-        if !testing.expect(t,link.file!=nil && same_path(link.source.file,destination)) { return }
+        if !testing.expect(t,link.source.file!="" && same_path(link.source.file,destination)) { return }
         source_follow_definition(a,link)
         source_history_record(a,{})
         expect_highlight(t,a,"run.odin")

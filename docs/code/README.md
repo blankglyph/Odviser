@@ -25,6 +25,8 @@ Start with the bundled demo below. It follows one value from a wire on the canva
 | Who owns an allocation, what can retire it, and where the evidence ends | [Using the Memory overview](../guides/procedure-graphs.md#see-where-a-projects-memory-lives) · [Verified cases and current limits](testing/memory-verification.md) · [How the overview is generated](memory-overview-internals.md) |
 | Which Memory workloads were verified and where analysis remains limited | [Tested scope and known limits](testing/memory-verification.md#tested-scope-and-known-limits) |
 | How Odviser finds callers, resolves names, and connects a card to its source | [Following a name from source to the canvas](../tutorials/exploring-source.md) |
+| How to follow a foreign procedure to its implementation | [NASM assembly](foreign-asm-plan.md) · [Local C sources](foreign-c-plan.md) |
+| How to find a program entry point, section or linker symbol | [Browse linker scripts](linker-scripts.md) |
 | What Save, Generate, Check, and Run do to a project | [Project files, source edits, and compiler jobs](../guides/project-files.md) |
 | Where to change a gesture, a widget, or an operator, and how to test it | [Following an editor change through the code](editor-and-tests.md) |
 

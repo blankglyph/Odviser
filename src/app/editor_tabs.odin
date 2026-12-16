@@ -62,12 +62,13 @@ Editor_Tab_Content :: struct {
     source_find:Source_Find,
 }
 
-Tab_Action :: enum { None, New, Select, Close, RevealInExplorer, Explorer, Definition, Packages, Overview, MemoryOverview, MemorySite, SourceFile }
+Tab_Action :: enum { None, New, Select, Close, RevealInExplorer, Explorer, Definition, Packages, Overview, MemoryOverview, MemorySite, SourceFile, Follow }
 Tab_Request :: struct {
     kind:Tab_Action,
     index:int,
     explorer_selection:View_Selection,
     definition:Source_Definition,
+    memory_entry:^e.Catalog_Entry,
     source:e.Source_Location,
     path:Memory_Graph_Path,
     memory_destination:Maybe(Memory_Investigation_View),
@@ -362,10 +363,12 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
 
 new_editor_tab :: proc(a:^Editor) {
     preferred,links_enabled,side,depth:=a.preferred_view_mode,a.definition_links_enabled,a.source_side_tab,a.relation_depth
+    documentation:=a.source_tab==DOCUMENTATION_TAB
     group_by_file,compact_packages:=a.group_by_file,a.compact_packages
     park_editor_tab(a)
     tab:=new(Editor_Tab,runtime.heap_allocator())
     tab.content.view_mode=.Source; tab.content.preferred_view_mode=preferred
+    if documentation { tab.content.source_tab=DOCUMENTATION_TAB }
     tab.content.group_by_file=group_by_file; tab.content.compact_packages=compact_packages
     tab.content.definition_links_enabled=links_enabled
     tab.content.source_side_tab=side; tab.content.relation_depth=max(1,depth)
@@ -450,13 +453,13 @@ service_editor_tab_request :: proc(a:^Editor) {
         if request.index<0 || request.index>=len(a.tabs.items) { return }
         switch_editor_tab(a,request.index)
         a.catalog_reveal_workspace=true
-    case .Definition:
-        new_editor_tab(a)
-        source_follow_definition(a,request.definition)
+    case .Definition,.Follow:
+        source_follow_definition(a,request.definition,new_tab=request.kind==.Definition)
     case .SourceFile:
         open_source(a,request.source,.New_Tab)
     case .Explorer:
         selection:=request.explorer_selection
+        if d,ok:=foreign_tree_destination(a,selection); ok { source_follow_definition(a,d,new_tab=true); return }
         entry:=view_selection_entry(a,selection)
         if selection.kind==.Declaration && entry==nil {
             a.status="The selected declaration is no longer available."

@@ -413,7 +413,7 @@ memory_inspector :: proc(a:^Editor,g:^e.Graph) {
             row(ctx)
             if button(ctx,label) {
                 entry:=visual_code_entry_identity(a,a.body_entry_key,a.body_source)
-                a.tabs.request={kind=.MemorySite,definition={entry=entry,source=s.source}}
+                a.tabs.request={kind=.MemorySite,definition={source=s.source},memory_entry=entry}
             }
         }
     }

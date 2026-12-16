@@ -94,7 +94,7 @@ valid_workspace_tab :: proc(tab:^Workspace_Tab_State) -> bool {
        !reflect.enum_value_has_name(tab.source_side) || !valid_workspace_selection(tab.selection) ||
        !valid_workspace_filters(tab.relationship_filters) ||
        tab.relation_depth<0 || tab.relation_depth>e.MAX_RELATION_DEPTH ||
-       tab.source_pane<0 || tab.source_pane>=3 || !valid_workspace_source(tab.source_location) ||
+       tab.source_pane<0 || tab.source_pane>DOCUMENTATION_TAB || !valid_workspace_source(tab.source_location) ||
        tab.source_line< -1 || tab.source_line>1<<24 || tab.source_target<0 || tab.source_target>1<<24 ||
        !valid_workspace_scroll(tab.source_scroll) || !valid_workspace_scroll(tab.outline_scroll) { return false }
     if tab.map_kind!=.None && tab.map_kind!=.Overview && tab.map_kind!=.Packages && tab.map_kind!=.MemoryOverview { return false }

@@ -6,12 +6,31 @@ import ast "core:odin/ast"
 import "core:reflect"
 import e "../engine"
 
+Source_Language :: enum { Odin, C, ASM, LD }
 Source_Definition :: struct {
+    language:Source_Language,
+    key,name,kind,detail,docs:string,
+    source:e.Source_Location,
+    binding_number:int, // One-based occurrence of a local name in its declaration.
+}
+
+// Only the Odin resolver needs syntax and type information. Source links,
+// tooltips and tab requests retain a language-independent destination.
+Odin_Symbol :: struct {
     name,kind,detail,docs:string,
     source:e.Source_Location,
     file:^ast.File,
     entry,object_type:^e.Catalog_Entry,
     type_expr:^ast.Expr,
+}
+
+source_definition :: proc(s:Odin_Symbol) -> Source_Definition {
+    key:=s.entry.key if s.entry!=nil else ""
+    return {language=.Odin,key=key,name=s.name,kind=s.kind,detail=s.detail,docs=s.docs,source=s.source}
+}
+
+source_entry_definition :: proc(entry:^e.Catalog_Entry,catalog:^e.Catalog=nil) -> Source_Definition {
+    return source_definition(source_entry_symbol(entry,catalog))
 }
 
 Source_Links :: struct {
@@ -29,7 +48,8 @@ Source_Resolver :: struct {
     navigation:^e.Catalog_Navigation,
     include_inactive:bool,
     declarations:map[Source_Decl_Name]^e.Catalog_Entry,
-    locals:[dynamic]Source_Definition,
+    locals:[dynamic]Odin_Symbol,
+    binding_counts:map[string]int,
     scope_node:^ast.Node,
     targets:^map[int]Source_Definition,
 }
@@ -47,7 +67,7 @@ source_lookup_import :: proc(r:^Source_Resolver,file:^ast.File,alias:string) -> 
     return (targets.all if r.include_inactive else targets.active),found
 }
 
-source_entry_definition :: proc(entry:^e.Catalog_Entry,catalog:^e.Catalog=nil) -> Source_Definition {
+source_entry_symbol :: proc(entry:^e.Catalog_Entry,catalog:^e.Catalog=nil) -> Odin_Symbol {
     if entry==nil { return {} }
     if entry.kind!=.Package && !e.ensure_entry_syntax(catalog,entry) { return {} }
     return {name=entry.name,kind=reflect.enum_string(entry.kind),detail=entry.signature,docs=entry.documentation,
@@ -69,7 +89,7 @@ source_named_type :: proc(r:^Source_Resolver,file:^ast.File,expr:^ast.Expr) -> ^
     return nil
 }
 
-source_object_type :: proc(r:^Source_Resolver,s:Source_Definition) -> ^e.Catalog_Entry {
+source_object_type :: proc(r:^Source_Resolver,s:Odin_Symbol) -> ^e.Catalog_Entry {
     if s.object_type!=nil { return s.object_type }
     if s.entry!=nil && s.entry.kind==.Type { return s.entry }
     if s.type_expr!=nil { return source_named_type(r,s.file,s.type_expr) }
@@ -79,7 +99,7 @@ source_object_type :: proc(r:^Source_Resolver,s:Source_Definition) -> ^e.Catalog
     return nil
 }
 
-source_field_definition :: proc(file:^ast.File,fields:^ast.Field_List,name,kind:string) -> Source_Definition {
+source_field_definition :: proc(file:^ast.File,fields:^ast.Field_List,name,kind:string) -> Odin_Symbol {
     if fields!=nil { for f in fields.list { for ident in f.names {
         if e.name_of(ident)==name {
             return {name=name,kind=kind,detail=e.source_slice(file,f),source=e.location(ident),file=file,type_expr=f.type}
@@ -88,7 +108,7 @@ source_field_definition :: proc(file:^ast.File,fields:^ast.Field_List,name,kind:
     return {}
 }
 
-source_member :: proc(r:^Source_Resolver,owner:^e.Catalog_Entry,name:string) -> Source_Definition {
+source_member :: proc(r:^Source_Resolver,owner:^e.Catalog_Entry,name:string) -> Odin_Symbol {
     owner:=owner
     // Follow type aliases, with a bound for incomplete or cyclic source.
     for hop:=0; owner!=nil && owner.value!=nil && hop<24; hop+=1 {
@@ -107,19 +127,19 @@ source_member :: proc(r:^Source_Resolver,owner:^e.Catalog_Entry,name:string) -> 
     return {}
 }
 
-source_expression_symbol :: proc(r:^Source_Resolver,expr:^ast.Expr) -> Source_Definition {
+source_expression_symbol :: proc(r:^Source_Resolver,expr:^ast.Expr) -> Odin_Symbol {
     if expr==nil { return {} }
     #partial switch n in expr.derived {
     case ^ast.Ident:
         if n.name=="_" { return {} }
         for i:=len(r.locals)-1;i>=0;i-=1 { if r.locals[i].name==n.name { return r.locals[i] } }
-        if pkg,ok:=source_lookup_import(r,r.file,n.name); ok { return source_entry_definition(pkg) }
-        return source_entry_definition(source_lookup_name(r,r.navigation.packages[r.file],n.name),r.catalog)
+        if pkg,ok:=source_lookup_import(r,r.file,n.name); ok { return source_entry_symbol(pkg) }
+        return source_entry_symbol(source_lookup_name(r,r.navigation.packages[r.file],n.name),r.catalog)
     case ^ast.Selector_Expr:
         if n.field==nil { return {} }
         base:=source_expression_symbol(r,n.expr)
         if base.entry!=nil && base.entry.kind==.Package {
-            return source_entry_definition(source_lookup_name(r,base.entry.package_path,n.field.name),r.catalog)
+            return source_entry_symbol(source_lookup_name(r,base.entry.package_path,n.field.name),r.catalog)
         }
         return source_member(r,source_object_type(r,base),n.field.name)
     case ^ast.Comp_Lit: return {object_type=source_named_type(r,r.file,n.type)}
@@ -163,14 +183,20 @@ source_walk_value :: proc(v:^ast.Visitor,expr:^ast.Expr,expected:^e.Catalog_Entr
     ast.walk(v,expr)
 }
 
-source_record :: proc(r:^Source_Resolver,expr:^ast.Expr,s:Source_Definition) {
-    if expr!=nil && s.file!=nil && s.source.line>0 { r.targets^[expr.pos.offset]=s }
+source_record :: proc(r:^Source_Resolver,expr:^ast.Expr,s:Odin_Symbol) {
+    if expr!=nil && s.file!=nil && s.source.line>0 { r.targets^[expr.pos.offset]=source_definition(s) }
 }
 
 source_bind :: proc(r:^Source_Resolver,ident:^ast.Expr,kind,detail:string,t:^ast.Expr=nil,object:^e.Catalog_Entry=nil) {
     name:=e.name_of(ident); if name=="" || name=="_" { return }
-    s:=Source_Definition{name=name,kind=kind,detail=detail,file=r.file,source=e.location(ident),type_expr=t,object_type=object}
-    append(&r.locals,s); source_record(r,ident,s)
+    s:=Odin_Symbol{name=name,kind=kind,detail=detail,file=r.file,source=e.location(ident),type_expr=t,object_type=object}
+    append(&r.locals,s)
+    // Identical names in nested scopes need distinct documentation. Number
+    // the defining tokens only, so adding a use or a comment cannot move it.
+    r.binding_counts[name]+=1
+    d:=source_definition(s)
+    d.binding_number=r.binding_counts[name]
+    r.targets^[ident.pos.offset]=d
 }
 
 source_bind_parameters :: proc(v:^ast.Visitor,p:^ast.Proc_Type) {
@@ -201,7 +227,18 @@ source_definition_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         for value in n.values { source_walk_value(v,value,expected) }
         for ident,i in n.names {
             if entry:=r.declarations[{n.pos.offset,e.name_of(ident)}]; entry!=nil {
-                source_record(r,ident,source_entry_definition(entry)); continue
+                if entry.foreign_role==.Variable && r.catalog.ld_index!=nil {
+                    defs:=r.catalog.ld_index.bindings[{entry.source,entry.name}]
+                    if len(defs)==1 { r.targets^[ident.pos.offset]=ld_source_definition(&r.catalog.ld_index.symbols[defs[0]]) }
+                    continue
+                }
+                if entry.foreign_role==.Binding {
+                    if dest,ok:=binding_destination(r.catalog,foreign_sites(r.catalog,entry.source)); ok {
+                        r.targets^[ident.pos.offset]=dest
+                    }
+                    continue
+                }
+                source_record(r,ident,source_entry_symbol(entry)); continue
             }
             object:^e.Catalog_Entry
             if n.type==nil && i<len(n.values) { object=source_object_type(r,source_expression_symbol(r,n.values[i])) }
@@ -239,11 +276,19 @@ source_definition_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         for arg in n.args { ast.walk(v,arg) }; ast.walk(v,n.expr)
         for ident in ([]^ast.Expr{n.val0,n.val1}) { source_bind(r,ident,"Loop variable",e.name_of(ident)) }
         ast.walk(v,n.body); return nil
-    case ^ast.Field: ast.walk(v,n.type); ast.walk(v,n.default_value); return nil
+    case ^ast.Field:
+        for ident in n.names {
+            source_record(r,ident,{name=e.name_of(ident),kind="Field",detail=e.source_slice(r.file,n),source=e.location(ident),file=r.file})
+        }
+        ast.walk(v,n.type); ast.walk(v,n.default_value); return nil
     case ^ast.Field_Value: ast.walk(v,n.value); return nil
     case ^ast.Enum_Type:
         ast.walk(v,n.base_type)
-        for field in n.fields { if pair,ok:=field.derived.(^ast.Field_Value); ok { ast.walk(v,pair.value) } }
+        for field in n.fields {
+            ident:=field
+            if pair,ok:=field.derived.(^ast.Field_Value); ok { ident=pair.field; ast.walk(v,pair.value) }
+            source_record(r,ident,{name=e.name_of(ident),kind="Enum member",detail=e.source_slice(r.file,field),source=e.location(ident),file=r.file})
+        }
         return nil
     case ^ast.Comp_Lit:
         ast.walk(v,n.type)
@@ -276,6 +321,24 @@ source_definition_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
 
 build_source_links :: proc(c:^e.Catalog,content:Source_Content,targets:^map[int]Source_Definition,include_inactive:=false) {
     if c==nil || !content.available { return }
+    if e.ld_source_path(content.file) {
+        if src:=e.ld_source(c,content.file); content.whole_file && src!=nil && src.text==content.text {
+            build_ld_source_links(c,src,targets)
+        }
+        return
+    }
+    if e.asm_source_path(content.file) {
+        if src:=e.asm_source(c,content.file); content.whole_file && src!=nil && src.text==content.text {
+            build_asm_source_links(c,src,targets)
+        }
+        return
+    }
+    if src:=e.c_source(c,content.file); src!=nil {
+        if content.whole_file && !src.inconsistent && src.text==content.text {
+            build_c_source_links(c,src,targets)
+        }
+        return
+    }
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena,block_allocator=runtime.default_context().allocator,array_allocator=runtime.default_context().allocator)
     defer mem.dynamic_arena_destroy(&arena)
@@ -307,5 +370,8 @@ build_source_links :: proc(c:^e.Catalog,content:Source_Content,targets:^map[int]
         }
     }
     v:=ast.Visitor{visit=source_definition_visit,data=&r}
-    for declaration in file.decls { ast.walk(&v,declaration) }
+    for declaration in file.decls {
+        if len(r.binding_counts)>0 { clear(&r.binding_counts) }
+        ast.walk(&v,declaration)
+    }
 }

@@ -36,7 +36,7 @@ import ast "core:odin/ast"
 //
 // Bump INDEX_CACHE_VERSION whenever catalog.odin changes what it records for a
 // file, or how relations are derived from the symbol table.
-INDEX_CACHE_VERSION :: 8
+INDEX_CACHE_VERSION :: 10
 index_writer_mutex:sync.Mutex
 INDEX_CACHE_MAGIC :: u64(0x31305844_4956444f) // "ODVIDX01"
 
@@ -223,6 +223,13 @@ decode_index_record :: proc(data:[]u8) -> ^Index_File_Record {
     for &entry,i in record.entries {
         entry.key=cr_str(&r); entry.name=cr_str(&r); entry.package_name=cr_str(&r); entry.package_path=cr_str(&r)
         entry.signature=cr_str(&r); entry.documentation=cr_str(&r); entry.members=cr_str(&r); entry.restrictions=cr_str(&r); entry.foreign_link_name=cr_str(&r)
+        role:=cr_u8(&r); if role>u8(max(Foreign_Role)) { return nil }
+        entry.foreign_role=Foreign_Role(role)
+        if entry.foreign_role!=.None {
+            entry.foreign_library=cr_str(&r)
+            entry.foreign_paths=make([]string,cr_count(&r))
+            for &path in entry.foreign_paths { path=cr_str(&r) }
+        }
         kind:=cr_u8(&r); if kind>u8(max(Catalog_Kind)) { return nil }; entry.kind=Catalog_Kind(kind)
         entry.source=cr_location(&r)
         entry.params=cr_parameters(&r); entry.results=cr_parameters(&r)
@@ -278,6 +285,11 @@ encode_index_record :: proc(s:^Index_State,build:^Index_File_Build,relations:[]R
         kind,members:=info.base_kind,info.base_members
         cw_str(&w,entry.key); cw_str(&w,entry.name); cw_str(&w,entry.package_name); cw_str(&w,entry.package_path)
         cw_str(&w,entry.signature); cw_str(&w,entry.documentation); cw_str(&w,members); cw_str(&w,entry.restrictions); cw_str(&w,entry.foreign_link_name)
+        cw_u8(&w,u8(entry.foreign_role))
+        if entry.foreign_role!=.None {
+            cw_str(&w,entry.foreign_library); cw_u32(&w,len(entry.foreign_paths))
+            for path in entry.foreign_paths { cw_str(&w,path) }
+        }
         cw_u8(&w,u8(kind)); cw_location(&w,entry.source)
         cw_parameters(&w,entry.params[:]); cw_parameters(&w,entry.results[:])
         cw_flags(&w,entry.callable,entry.active,entry.conditional,info.alias_candidate,info.alias_indirect,kind==.Constant && entry.kind==.Type,entry.nested_literal,entry.foreign_c_abi)

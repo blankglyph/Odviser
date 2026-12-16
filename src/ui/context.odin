@@ -16,7 +16,7 @@ Role :: enum { TEXT, TITLE_TEXT, WINDOW_BG, TITLE_BG, PANEL_BG, BORDER, BUTTON, 
 Options :: bit_set[enum { ALIGN_CENTER, NO_FRAME, NO_TITLE, NO_CLOSE, NO_RESIZE, NO_SCROLL, NO_INTERACT, SELECTED, FLAT, PRIMARY }]
 Result :: bit_set[enum { CHANGE, SUBMIT }]
 Mouse :: enum { LEFT, RIGHT, MIDDLE }
-Key :: enum { SHIFT, CTRL, ALT, BACKSPACE, DELETE, RETURN, LEFT, RIGHT, HOME, END, A, X, C, V, SPACE, ESCAPE, W, Z, Y }
+Key :: enum { SHIFT, CTRL, ALT, BACKSPACE, DELETE, RETURN, LEFT, RIGHT, HOME, END, A, X, C, V, SPACE, ESCAPE, W, Z, Y, UP, DOWN }
 Key_Modifiers :: struct { ctrl,shift,alt:bool }
 Style :: struct {
     colors: [Role]Color,
@@ -81,6 +81,7 @@ Context :: struct {
     text_offset: i32,
     text_edit_kind: Text_Edit_Kind,
     text_hovered, text_drag_words: bool,
+    caret_at_wrap_end: bool,
     text_drag_span: [2]int,
     caret_blink_start: f64,
     left_clicks: u8,
@@ -253,6 +254,7 @@ set_focus :: proc(c: ^Context, id: Id) {
         c.text_offset=c.style.padding
         c.caret_blink_start=c.frame_time
         c.text_drag_words=false
+        c.caret_at_wrap_end=false
         if c.editor.id!=0 { edit.end(&c.editor) }
     }
     c.focus_id=id

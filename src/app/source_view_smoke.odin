@@ -635,7 +635,7 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(get(content,targets,"lib.lookup").kind=="Package" && get(content,targets,"lib.Item",4).name=="Item","File-local import alias and qualified type resolve independently")
         smoke_expect(get(content,targets,"item = item").kind=="Parameter" && get(content,targets,"item = item",7).source.line==4,"Named argument labels and local arguments have distinct definitions")
         smoke_expect(get(content,targets,"lib.value").kind=="Variable" && get(content,targets,"lib.value",4).kind=="Field","A shadowing local resolves its field on the object's declared type")
-        smoke_expect(get(content,targets,"// lib.lookup",7).file==nil,"Comments stay inert")
+        smoke_expect(get(content,targets,"// lib.lookup",7).source.file=="","Comments stay inert")
         sidebar_smoke_capture(a,"source-definition-hover.png")
     case 431,435:
         content:=a.source_view_content

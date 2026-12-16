@@ -31,7 +31,7 @@ Job :: struct {
     // The file cache is optional. preview_ready publishes the catalog; an editor
     // with a syntax store can subsequently request individual files or a full pass.
     cache_path,cache_error: string,
-    preview_ready,ignore_index_cache,read_only_cache: bool,
+    preview_ready,ignore_index_cache,read_only_cache,index_c,index_asm,index_ld: bool,
     syntax: Catalog_Syntax,
     syntax_store:^Syntax_Store, full_syntax_requested:bool, syntax_inputs:[dynamic]Pending_Syntax,
     source_guard,scope_guard:Source_Guard,
@@ -40,11 +40,11 @@ Job :: struct {
     imported_directories: []string,
     changed_sources: int,
 }
-start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil,owner:=Project_Root{}) -> ^Job {
+start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil,owner:=Project_Root{},index_c:=false,index_asm:=false,index_ld:=false) -> ^Job {
     context.allocator=runtime.default_context().allocator
     j:=new(Job); mem.dynamic_arena_init(&j.arena)
     previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&j.arena)
-    j.owner=owner; j.kind=kind; j.root=strings.clone(root); j.launch_after_build=run_after_build
+    j.index_c=index_c; j.index_asm=index_asm; j.index_ld=index_ld; j.owner=owner; j.kind=kind; j.root=strings.clone(root); j.launch_after_build=run_after_build
     if kind==.Index { j.index_progress.stage=.Discover }
     j.config=resolved_config(j.root,config)
     if kind==.Index { begin_source_guard(&j.source_guard,j.root,&j.config,&j.scope_guard) }

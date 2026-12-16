@@ -60,7 +60,7 @@ memory_site_buttons :: proc(a:^Editor,site:e.Cleanup_Site,source_label,visual_la
 
 request_memory_site :: proc(a:^Editor,site:e.Cleanup_Site,destination:Memory_Investigation_View,follow_path:=true) {
     entry:=&a.catalog.entries[site.entry]
-    a.tabs.request={kind=.MemorySite,definition={source=site.source,file=entry.file,entry=entry},memory_destination=destination}
+    a.tabs.request={kind=.MemorySite,definition={source=site.source},memory_entry=entry,memory_destination=destination}
     v:=&a.cleanup_review
     if follow_path && entry.body!=nil && v.page!=.Resets && v.path_choice.valid {
         a.tabs.request.path=memory_graph_bookmark(v)
@@ -74,16 +74,14 @@ request_memory_path_step :: proc(a:^Editor,link:Memory_Graph_Path) {
     a.tabs.request={kind=.MemorySite,path=link,memory_destination=destination}
 }
 
-open_memory_source :: proc(a:^Editor,target:Source_Definition) -> bool {
+open_memory_source :: proc(a:^Editor,target:Source_Definition,entry:^e.Catalog_Entry) -> bool {
     loc:=target.source
     content:=a.source_view_content
     if a.view_mode!=.Source || !content.whole_file || a.source_view_selection.kind!=.Container || !same_path(content.file,loc.file) {
         select_catalog_container(a,.File,loc.file)
     }
     if !a.source_view_content.available { return false }
-    indexed:=target.file
-    if indexed==nil && target.entry!=nil { indexed=target.entry.file }
-    exact:=indexed==nil || a.source_view_content.text==indexed.src
+    exact:=entry==nil || entry.file==nil || a.source_view_content.text==entry.file.src
     source_reveal_location(a,loc,exact)
     a.source_outline.selected=0
     a.source_side_tab=.Inspector

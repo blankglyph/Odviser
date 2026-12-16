@@ -9,7 +9,7 @@ import e "../engine"
 
 Source_Side_Tab :: enum { Outline, Inspector }
 Source_Outline_Symbol :: struct {
-    name, detail, kind:string,
+    name, detail, kind, display:string,
     catalog_kind:e.Catalog_Kind,
     source:e.Source_Location,
     parent, child_count:int,
@@ -21,7 +21,7 @@ Source_Outline :: struct {
     symbols:[dynamic]Source_Outline_Symbol,
     error:string,
     selected:int, // One-based row identity; zero means no jump yet.
-    reset_scroll,excluded:bool,
+    reset_scroll,excluded,show_bindings:bool,
 }
 
 // Parse the displayed file, independently of Explorer filters and the catalog's
@@ -74,7 +74,7 @@ destroy_source_outline :: proc(outline:^Source_Outline) {
 source_outline_rebuild :: proc(a:^Editor) {
     outline:=&a.source_outline
     if outline.initialized { mem.dynamic_arena_free_all(&outline.arena) }
-    outline.symbols=nil; outline.error=""; outline.selected=0; outline.reset_scroll=true
+    outline.show_bindings=false; outline.symbols=nil; outline.error=""; outline.selected=0; outline.reset_scroll=true
     outline.excluded=editor_source_exclusion(a,a.source_view_content.file)!=.None
     if outline.excluded { outline.error="This file is excluded from analysis."; return }
     if !a.source_view_content.available || !a.source_view_content.whole_file { return }
@@ -83,6 +83,19 @@ source_outline_rebuild :: proc(a:^Editor) {
     if !outline.initialized {
         allocator:=runtime.default_context().allocator
         mem.dynamic_arena_init(&outline.arena,block_allocator=allocator,array_allocator=allocator); outline.initialized=true
+    }
+    content:=a.source_view_content
+    if e.ld_source_path(content.file) {
+        outline.symbols,outline.error=ld_outline_symbols(a.catalog,e.ld_source(a.catalog,content.file),content.text,mem.dynamic_arena_allocator(&outline.arena))
+        return
+    }
+    if e.asm_source_path(content.file) {
+        outline.symbols,outline.error=asm_outline_symbols(a.catalog,e.asm_source(a.catalog,content.file),content.text,mem.dynamic_arena_allocator(&outline.arena))
+        return
+    }
+    if src:=e.c_source(a.catalog,content.file); src!=nil || c_source_path(content.file) {
+        outline.symbols,outline.error=c_outline_symbols(a.catalog,src,content.text,mem.dynamic_arena_allocator(&outline.arena))
+        return
     }
     outline.symbols,outline.error=source_outline_symbols(a.source_view_content,mem.dynamic_arena_allocator(&outline.arena))
 }
@@ -102,16 +115,35 @@ source_outline_visible :: proc(outline:^Source_Outline) -> [dynamic]int {
     return rows
 }
 
-source_outline_jump :: proc(a:^Editor,index:int) {
+show_entire_source_file :: proc(a:^Editor) {
+    content:=a.source_view_content
+    name:=strings.clone(content.title,context.temp_allocator)
+    open_source(a,{file=content.file,line=content.first_line})
+    if !a.source_view_content.whole_file { return }
+    index:=source_outline_find(a.source_outline.symbols[:],name,content.first_line)
+    if index>=0 { source_outline_jump(a,index,reveal=false) }
+}
+
+source_outline_jump :: proc(a:^Editor,index:int,reveal:=true) {
     if a.view_mode!=.Source || !a.source_view_content.whole_file || index<0 || index>=len(a.source_outline.symbols) { return }
     symbol:=&a.source_outline.symbols[index]
     // Retain the full file and its selection identity. This is navigation
     // within Source, so selecting a symbol must not open a declaration fragment.
+    a.source_outline.show_bindings=false
     a.source_outline.selected=index+1
-    source_memory_focus(a,symbol.source.offset)
-    a.source_view_target_line=source_line_at_offset(a.source_view_content.text,symbol.source.offset)
-    a.source_view_start_line=max(0,a.source_view_target_line-a.source_view_content.first_line-3)
-    a.source_view_reset_scroll=true
+    if !reveal {
+        a.source_view_target_line=symbol.source.line
+        if symbol.parent>=0 { a.source_outline.symbols[symbol.parent].collapsed=false }
+        return
+    }
+    if e.ld_source_path(symbol.source.file) || e.asm_source_path(symbol.source.file) || e.c_source(a.catalog,symbol.source.file)!=nil {
+        source_reveal_location(a,symbol.source)
+    } else {
+        source_memory_focus(a,symbol.source.offset)
+        a.source_view_target_line=source_line_at_offset(a.source_view_content.text,symbol.source.offset)
+        a.source_view_start_line=max(0,a.source_view_target_line-a.source_view_content.first_line-3)
+        a.source_view_reset_scroll=true
+    }
     set_status(a,"Source: %s / line %d",symbol.name,a.source_view_target_line)
 }
 

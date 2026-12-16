@@ -197,13 +197,13 @@ If Odviser cannot write to `.odviser`, the status bar shows **Session only**. So
 
 
 
-The **Source Explorer** shows folders, Odin files, and declarations in a collapsible tree. Under a file, two connected nodes mark a procedure, a plus on that icon marks an overload group, and a cube marks a type. An inward arrow marks an import, an outward arrow marks a foreign declaration, a hash marks a constant, and braces mark a global. Click a disclosure arrow to expand or collapse its row. Click a filename to preview its source or a declaration to inspect its signature and location.
+The **Source Explorer** shows folders, Odin files, declarations, indexed C sources and headers, assembly files, and linker scripts in a collapsible tree. Under a file, two connected nodes mark a procedure, a plus on that icon marks an overload group, and a cube marks a type. An inward arrow marks an import, an outward arrow marks a foreign declaration, a hash marks a constant, and braces mark a global. Click a disclosure arrow to expand or collapse its row. Click a filename to preview its source or a declaration to inspect its signature and location.
 
 With the pointer over the tree or the tree focused via Tab, use **Up/Down** to select a row. **Right** expands a row or selects its first child. **Left** collapses a row or selects its parent. **Enter** opens the selected declaration. The mouse wheel and vertical scrollbar let you browse long trees.
 
 A progress bar below **Source Explorer** appears whenever Odviser indexes a project, including cached opens and changes to analysis exclusions. The count shows completed work for the current stage, such as files read or declarations checked for references. While discovering files or accessing the cache, the bar animates until a count is available. You can browse as soon as the tree appears. After completion, the row briefly shows a full bar, then returns to the declaration and file counts.
 
-The catalog uses Odin's tooling parser/AST. It indexes packages, imports, procedures, overload groups, types, constants, globals, and foreign declarations. Check the declaration kinds you want to see. **All kinds** selects or clears the whole group. The checked kinds combine with case-insensitive fuzzy search and the package, tag, favorite, and inactive filters. The tree reveals the ancestors of matching declarations. Clearing the filters restores your normal folder expansion choices. **Dependencies** adds a separate branch for imported libraries. The explorer shows indexed Odin source, rather than every asset or configuration file in the project. Favorites, tags, and notes live in the saved layout under `.odviser`.
+The catalog uses Odin's tooling parser/AST. It indexes packages, imports, procedures, overload groups, types, constants, globals, and foreign declarations. Check the declaration kinds you want to see. **All kinds** selects or clears the whole group. The checked kinds combine with case-insensitive fuzzy search and the package, tag, favorite, and inactive filters. The tree reveals the ancestors of matching declarations. Clearing the filters restores your normal folder expansion choices. **Dependencies** adds a separate branch for imported libraries. For local C sources, search for a filename or function name. The package filter `C` and the procedure checkbox apply to C functions. Favorites, tags, and notes live in the saved layout under `.odviser`.
 
 Drag a concrete callable procedure from the catalog into an authored graph, or select it in node search. Relative imports and configured named collections are generated as needed. Polymorphic, variadic, and complex signatures remain visible; make a handwritten concrete wrapper to call them visually. An overload group remains a catalog item; select its concrete implementation for authoring.
 
@@ -215,7 +215,21 @@ In **Visual Code**, check **Compact** beside **Reset layout** to narrow cards an
 
 **Source** shows the current selection as read-only, monospaced text. Select a filename in the Explorer to read the entire file; use its left arrow to expand or collapse the declaration list. Select a declaration to read only its complete definition, including a procedure's signature and body. Opening Source from a selected graph element shows that element's original code, including after visiting Relationships. The gutter always uses the original file's line numbers, and vertical and horizontal scrollbars reveal long source text. Returning to a graph restores its layout and camera when the selection is unchanged. Selecting another declaration in Source opens that declaration's graph instead of restoring a previously selected node.
 
+To describe how a symbol works, right-click its declaration in **Source**, the **Source Explorer**, or the file's **Outline** and choose **Add documentation**. The **Documentation** tab opens in the bottom panel with the Markdown editor focused. Click **Read** to preview your draft, then **Edit** to return to the original Markdown. Use **Save** or **Ctrl+S** to save. Clear the text and save to remove it.
+
+Read mode renders headings, bold and italic text, strikethrough, inline and fenced code, lists, checklists, block quotes, horizontal rules and pipe tables. For example, use `## Parameters` above a table and `## Example` above a fenced code block. Links and images show their labels and destinations as text. The reader leaves HTML as text and never fetches external content.
+
+For syntax highlighting, put a language identifier after the opening backticks or tildes, as in `~~~odin`. Read mode recognizes Odin (`odin`), NASM (`asm`, `nasm`), C (`c`, `h`), linker scripts (`ld`), Python (`python`, `py`), JSON (`json`), and shell (`bash`, `sh`). Identifiers are case-insensitive. Missing or unknown identifiers leave the code in plain monospace.
+
+Leave **Documentation** open to read each symbol's description as you navigate. A procedure, type, constant, global, or import has the same description in its excerpt and in the full file. Select a field or enum member in **Outline** to give it its own description. Documentation stays in the project's local `.odviser` folder, separate from Inspector notes and source comments. It works in read-only exploration and never changes the source file.
+
 In Source, **Definition links** is checked by default. Hover over a linked symbol to see its declaration, source location, and available documentation. Click it to open the original file at its definition. Uncheck **Definition links** to read the code without hover tooltips or click-through navigation. Enable **Inactive** in the Source Explorer to also follow symbols defined only for other build targets. When several variants share a name, the active definition takes priority. **Back** and **Forward** return to the file or excerpt you were reading and restore both scroll positions. Following a different link after going back starts a new forward history. The checkbox applies to whole files and declaration excerpts. Each tab remembers its setting as you browse.
+
+For [NASM assembly](docs/code/foreign-asm-plan.md), open the project root containing both the Odin and `.asm` files. Follow a call to its Odin foreign declaration, then click the declaration name or choose **Open ASM definition**. In assembly, click a jump target, named operand, or call to an exported Odin procedure. **Show Odin bindings** lists aliases for an exported label. Search Explorer by filename or label, or use the package filter `ASM`. Use **View → Refresh index** after changing assembly files. No assembler or libclang installation is required.
+
+Open a [linker script](docs/code/linker-scripts.md) in Source to browse entry points, output sections, memory regions, program headers and named assignments. Click a name inside `ENTRY(...)` to open its definition in assembly or Odin. If several programs share the same entry name, choose a file in the sidebar. The package filter `LD` narrows Explorer to linker scripts. Use **View → Refresh index** after changing `.ld` files.
+
+With [libclang installed](docs/code/foreign-c-plan.md#browse-c-in-the-desktop-app), open a local C function in Explorer to see its complete file, syntax highlighting and function outline. Follow an Odin call to its foreign declaration, then choose **Open C definition** or **Open C declaration** in the sidebar. In C, click a direct call to follow it to a C function or an exported Odin procedure. Select a C function in Outline and choose **Show Odin bindings** to find its Odin aliases. **Ctrl+click** opens a destination in another tab. Use **View → Refresh index** after changing C sources, headers or compiler settings. Visual Code, Relationships, Call Paths and Memory still analyze Odin only.
 
 Middle-click and release in any scrollable panel, including the Explorer file tree, Source, Outline, Inspector, and Output. Move the pointer away from the marker to scroll faster, or back to it to pause. Scrolling stays in the panel where you clicked and follows either direction when the panel has both scrollbars. Click again or press **Esc** to stop.
 
@@ -271,7 +285,9 @@ Source maps associate compiler JSON diagnostics with graph/node IDs; clicking a 
 
 Settings accept a compiler executable, entry package, working directory, build target, Odin root, library folders, named collections, defines, and run arguments. Relative paths are relative to the project. Lists use `;`; collections use `name=path`, and defines use `NAME=value`. Run arguments are separate entries, so an argument containing spaces remains one argument. `ODVISER_COMPILER` sets the compiler default for newly created projects and acceptance fixtures. Cross-target builds require a suitable compiler/toolchain; running a binary requires a compatible host.
 
-The CLI supports `--index`, `--explore`, and `--help`. The authoring commands below are suspended.
+The CLI supports `--index`, `--index-c`, `--explore`, and `--help`. The authoring commands below are suspended.
+
+For a mixed Odin and C project, run `./build/Odviser --index-c tests/fixtures/foreign_c` to try the read-only JSON report. It follows direct calls through foreign bindings and back to exported Odin procedures. The CLI and desktop both load libclang on demand. [C index configuration and report fields](docs/code/foreign-c-plan.md#run-the-headless-indexer)
 
 ```text
 Odviser --demo DIRECTORY       create a fresh sample without replacing an existing project
@@ -280,6 +296,7 @@ Odviser --generate DIRECTORY   validate and generate
 Odviser --check DIRECTORY      generate and check
 Odviser --run DIRECTORY        generate, build, run
 Odviser --index DIRECTORY      print a tab-separated source catalog
+Odviser --index-c DIRECTORY [CONFIG.json]   print C symbols, bindings and calls as JSON
 Odviser --explore SOURCE                              explore using SOURCE/.odviser
 
 Odviser --help

@@ -17,7 +17,7 @@ import gfx "../desktop"
 import ui "../ui"
 
 Text_Buffer :: struct { bytes:[2048]u8, length:int }
-Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu, MemoryScope }
+Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu, MemoryScope, DocumentationMenu }
 Node_Input_Edit :: struct { graph,node,socket:e.Id, text:Text_Buffer, checkpointed:bool, error:string }
 Node_Name_Edit :: struct { graph,node:e.Id, checkpointed:bool }
 Connection :: struct { a,ao,b,bi:e.Id }
@@ -99,6 +99,11 @@ Editor_Workspace :: struct {
     pinned_imports:Package_Target,
     node_menu:Pointer_Action_Menu,
     node_menu_source:e.Source_Location,
+    documentation_menu:Pointer_Action_Menu,
+    documentation_link:int, // One-based source token offset, valid only while its links are current.
+    documentation_focus,documentation_editing:bool,
+    documentation_id:ui.Id,
+    documentation_preview:Documentation_Preview,
     catalog_click_key:string,
     catalog_browse_key,catalog_browse_directory:string,
     catalog_expanded:Catalog_Tree_Expansion,
@@ -276,6 +281,11 @@ install_project_data :: proc(a:^Editor,data:[]u8,keep_generated:=false) -> bool 
         records:=make([dynamic]e.Generated_Record,0,len(a.project.generated),allocator)
         for record in a.project.generated { append(&records,e.Generated_Record{strings.clone(record.path,allocator),record.content_hash}) }
         project.generated=records
+        // Graph undo must not overwrite documentation edited since the checkpoint.
+        project.documentation=make([dynamic]e.Symbol_Documentation,0,len(a.project.documentation),allocator)
+        for item in a.project.documentation {
+            append(&project.documentation,e.Symbol_Documentation{strings.clone(item.key,allocator),strings.clone(item.text,allocator)})
+        }
     }
     adopt_document(a,project,next)
     return true
@@ -377,10 +387,14 @@ open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Ope
         }
         a.status=err; return
     }
+    install_source_file(a,location,buffer,data,new_tab)
+}
+
+install_source_file :: proc(a:^Editor,location:e.Source_Location,buffer:^Source_Buffer,data:[]u8,new_tab:bool) {
     location:=location; location.file=strings.clone(location.file)
     if new_tab { new_editor_tab(a) }
     source_buffer_release(&a.source_text_buffer); a.source_text_buffer=buffer
-    a.source_text=string(data); a.source_location=location; a.source_scroll=max(0,location.line-1); a.source_tab=0
+    a.source_text=string(data); a.source_location=location; source_preview(a,max(0,location.line-1))
     if a.view_mode!=.Source { return }
     select_source_file_identity(a,location.file)
     set_source_view_content(a,source_content_for_location(location.file,a.source_text,location,true))
@@ -398,6 +412,13 @@ open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Ope
         }
         source_reveal_location(a,location,exact)
         a.source_outline.selected=0
+        if exact {
+            for s,i in a.source_outline.symbols {
+                if s.source!=location { continue }
+                if a.source_outline.selected!=0 { a.source_outline.selected=0; break }
+                a.source_outline.selected=i+1
+            }
+        }
         set_status(a,"Showing %s:%d",a.source_view_content.title,a.source_view_target_line)
     }
 }
@@ -513,12 +534,13 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     if err!="" { set_status(a,"%s",err); return }
     cache:=editor_index_cache_path(a)
     a.persistence.index_failed=cache=="" && a.local_root!=""
-    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
+    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,index_asm=true,index_ld=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker
     // is saving. Retire all readers before start_editor_index joins that job
     // and snapshots the latest settings, even if indexing is still underway.
+    if a.tabs.request.kind==.Definition || a.tabs.request.kind==.Follow { a.tabs.request={} }
     invalidate_tab_catalogs(a,suspend_views=true)
     memory_forget(&a.memory_view)
     if a.viewing { store_view(a); a.viewing=false }
@@ -549,7 +571,7 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
     maps:[dynamic]e.Source_Map; for f in a.files { append(&maps,..f.mappings[:]) }
     a.process_job=e.start_job(kind,a.root,a.project.config,maps[:],run,owner=a.persistence.owner); a.process_reported=false; a.status="Compiler running..."; a.source_tab=2
 }
-inspect_project_catalog :: proc(folder:string) -> (catalog:e.Catalog,err:string) {
+inspect_project_catalog :: proc(folder:string,with_syntax:=false) -> (catalog:e.Catalog,err:string) {
     if err=validate_project_open(folder); err!="" { return }
     p,load_err:=load_exploration_workspace(folder)
     if load_err!="" { return {},load_err }
@@ -557,7 +579,8 @@ inspect_project_catalog :: proc(folder:string) -> (catalog:e.Catalog,err:string)
     // Inspection is read-only, including when the cache is missing or stale.
     p.config.exclusions,err=read_analysis_scope(folder,p.config.exclusions)
     if err!="" { return }
-    e.build_catalog_into(&catalog,folder,&p.config,nil,e.index_cache_path(folder),nil,inspect_only=true)
+    if with_syntax { catalog=e.build_catalog(folder,&p.config) }
+    else { e.build_catalog_into(&catalog,folder,&p.config,nil,e.index_cache_path(folder),nil,inspect_only=true) }
     return
 }
 
@@ -565,13 +588,30 @@ cli :: proc(args:[]string) -> bool {
     if len(args)<2 { return false }
     command:=args[1]
     if command=="--help" {
-        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text")
+        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text\n  --index-c DIR [CONFIG.json]  Print local C symbols, bindings and calls as JSON")
         if !PROJECT_AUTHORING_ENABLED { fmt.println(PROJECT_AUTHORING_DISABLED_REASON) }
         return true
     }
-    if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index") { return false }
+    if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index" || command=="--index-c") { return false }
     if len(args)<3 { fmt.eprintln("Project directory required"); os.exit(2) }
     root:=e.absolute_path(args[2])
+    if command=="--index-c" {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        options:e.C_Config
+        if len(args)>3 {
+            data,err:=os.read_entire_file(args[3],context.allocator)
+            if err!=nil || json.unmarshal(data,&options)!=nil { fmt.eprintln("Cannot read C index configuration",args[3]); os.exit(2) }
+        }
+        catalog,err:=inspect_project_catalog(root,with_syntax=true)
+        if err!="" { fmt.eprintln(err); os.exit(1) }
+        index:=e.build_c_index(&catalog,options)
+        data,encode_err:=json.marshal(index,{use_enum_names=true})
+        if encode_err!=nil { fmt.eprintln(encode_err); os.exit(1) }
+        fmt.println(string(data))
+        if index.incomplete { os.exit(1) }
+        return true
+    }
     if command=="--index" {
         catalog,err:=inspect_project_catalog(root)
         if err!="" { fmt.eprintln(err); os.exit(1) }
@@ -743,9 +783,11 @@ main :: proc() {
     }
     if ui_font==nil { ui_font=gfx.fallback_font() }
     if ui_font==nil { fmt.eprintln("Could not load a UI font"); os.exit(1) }
-    heading_font=gfx.emphasis_font(ui_font)
+    heading_font=gfx.styled_font(ui_font,{.BOLD})
+    italic_font=gfx.styled_font(ui_font,{.ITALIC})
+    bold_italic_font=gfx.styled_font(ui_font,{.BOLD,.ITALIC})
     source_font=ui_font
-    for path in ([]string{"C:/Windows/Fonts/consola.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf","/System/Library/Fonts/Menlo.ttc"}) {
+    for path in ([]string{"C:/Windows/Fonts/consola.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf","/usr/share/fonts/TTF/DejaVuSansMono.ttf","/System/Library/Fonts/Menlo.ttc"}) {
         if os.exists(path) { if face:=gfx.open_font(path); face!=nil { source_font=face; break } }
     }
     ui.init(&a.ui,gfx.clipboard_set,gfx.clipboard_get)

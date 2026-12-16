@@ -14,11 +14,20 @@ SOURCE_VIEW_LINE_HEIGHT :: i32(22)
 SOURCE_VIEW_FONT_TAG :: uintptr(1000)
 HEADING_FONT_TAG :: uintptr(1001)
 EMPHASIS_FONT_TAG :: uintptr(1002)
+ITALIC_FONT_TAG :: uintptr(1003)
+BOLD_ITALIC_FONT_TAG :: uintptr(1004)
+TITLE_FONT_TAG :: uintptr(1005)
+SUBTITLE_FONT_TAG :: uintptr(1006)
 source_font:gfx.Font
+italic_font,bold_italic_font:gfx.Font
 
 ui_font_face :: proc(font:ui.Font) -> gfx.Font {
-    if uintptr(font)==SOURCE_VIEW_FONT_TAG { return source_font }
-    if uintptr(font)==HEADING_FONT_TAG || uintptr(font)==EMPHASIS_FONT_TAG { return heading_font }
+    switch uintptr(font) {
+    case SOURCE_VIEW_FONT_TAG: return source_font
+    case HEADING_FONT_TAG,EMPHASIS_FONT_TAG,TITLE_FONT_TAG,SUBTITLE_FONT_TAG: return heading_font
+    case ITALIC_FONT_TAG: return italic_font
+    case BOLD_ITALIC_FONT_TAG: return bold_italic_font
+    }
     return ui_font
 }
 
@@ -41,7 +50,15 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
             document.source_view_content.file=strings.clone(content.file,allocator)
             document.source_view_content.title=strings.clone(content.title,allocator)
             if parent==nil { document.source_view_content.text=strings.clone(content.text,allocator) }
-            document.source_view_lines,document.source_view_highlights=source_highlight_lines(document.source_view_content.text,allocator)
+            if e.ld_source_path(content.file) {
+                document.source_view_lines,document.source_view_highlights=ld_highlight_lines(e.ld_source(a.catalog,content.file),document.source_view_content.text,allocator)
+            } else if e.asm_source_path(content.file) {
+                document.source_view_lines,document.source_view_highlights=asm_highlight_lines(e.asm_source(a.catalog,content.file),document.source_view_content.text,allocator)
+            } else if src:=e.c_source(a.catalog,content.file); src!=nil || c_source_path(content.file) {
+                document.source_view_lines,document.source_view_highlights=c_highlight_lines(src,document.source_view_content.text,allocator)
+            } else {
+                document.source_view_lines,document.source_view_highlights=source_highlight_lines(document.source_view_content.text,allocator)
+            }
         } else {
             // Empty selections keep only their labels, without a buffer each.
             session:=mem.dynamic_arena_allocator(&a.session_arena)
@@ -79,6 +96,18 @@ source_view_measure :: proc(a:^Editor) {
         a.source_view_width=max(a.source_view_width,i32(math.ceil(x)))
     }
     a.source_view_measured=true
+}
+
+ensure_source_links :: proc(a:^Editor) {
+    links:=&a.source_links
+    if a.catalog!=nil && (!a.catalog.syntax_pending || a.catalog.syntax_store!=nil) && (!links.ready || links.catalog!=a.catalog || links.include_inactive!=a.show_inactive) {
+        if links.targets==nil { links.targets=make(map[int]Source_Definition,runtime.default_context().allocator) }
+        clear(&links.targets)
+        started:=profile_navigation_work_start(a)
+        build_source_links(a.catalog,a.source_view_content,&links.targets,a.show_inactive)
+        profile_navigation_work_end(a,.Source_Links,started)
+        links.catalog=a.catalog; links.include_inactive=a.show_inactive; links.ready=true
+    }
 }
 
 source_view_ui :: proc(a:^Editor,shortcuts:=true) {
@@ -161,14 +190,10 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     ctrl_click:=.CTRL in ctx.key_down_bits || .LEFT in ctx.mouse_pressed_bits && gfx.mouse_press_modifiers(.LEFT).ctrl
     memory_input:=interactive && memory_active && !ctrl_click
     links:=&a.source_links
-    if definitions && a.catalog!=nil && (!a.catalog.syntax_pending || a.catalog.syntax_store!=nil) && (!links.ready || links.catalog!=a.catalog || links.include_inactive!=a.show_inactive) {
-        if links.targets==nil { links.targets=make(map[int]Source_Definition,runtime.default_context().allocator) }
-        clear(&links.targets)
-        started:=profile_navigation_work_start(a)
-        build_source_links(a.catalog,content,&links.targets,a.show_inactive)
-        profile_navigation_work_end(a,.Source_Links,started)
-        links.catalog=a.catalog; links.include_inactive=a.show_inactive; links.ready=true
-    }
+    context_click:=interactive && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,body)
+    select_click:=interactive && !memory_active && content.whole_file && ui.released_over(ctx,body) && ui.contains(body,ctx.press_point)
+    symbol_offset,symbol_line,symbol_word:= -1,0,""
+    if definitions || context_click { ensure_source_links(a) }
     marks:[]Source_Memory_Mark
     if memory_active && a.source_memory.verified && first<last {
         start,end:=len(content.text),0
@@ -187,6 +212,10 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
         if content.first_line+index==a.source_view_target_line {
             ui.draw_rect(ctx,{body.x,y-2,body.w,SOURCE_VIEW_LINE_HEIGHT},ctx.style.colors[.SELECTION_BG])
         }
+        if context_click || select_click {
+            point:=ctx.mouse_pos if context_click else ctx.release_point
+            if point.y>=y-2 && point.y<y-2+SOURCE_VIEW_LINE_HEIGHT { symbol_line=content.first_line+index }
+        }
         number:=fmt.tprintf("%d",content.first_line+index)
         ui.draw_text(ctx,font,number,{body.x+gutter-10-ctx.text_width(font,number),y},ctx.style.colors[.SECONDARY_TEXT])
         ui.push_clip_rect(ctx,code_clip)
@@ -198,6 +227,10 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
             check_input:=memory_input || definitions && span.token_offset>0
             hot,pressed,released:=check_input && ui.hot(ctx,rect),check_input && ui.pressed_over(ctx,rect),check_input && ui.released_over(ctx,rect)
             offset:=content.first_offset+span.offset
+            if context_click && ui.hot(ctx,rect) || select_click && ui.released_over(ctx,rect) {
+                symbol_offset=offset
+                if span.token_offset>0 { symbol_word=line[span.start:span.end] }
+            }
             link_id:=ui.Id(0)
             if definitions && span.token_offset>0 && (hot || pressed || released) { link_id=ui.get_id(ctx,uintptr(offset+1)) }
             memory_handled:=false
@@ -240,31 +273,52 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
         }
         ui.pop_clip_rect(ctx)
     }
-    if memory_focus>=0 {
+    if context_click { source_symbol_pointer(a,symbol_line,symbol_offset,symbol_word,true) }
+    else if memory_focus>=0 {
         if memory_clicked.step>=0 { memory_jump(a,memory_clicked.step,memory_clicked.track,reveal_source=false) }
         else { source_memory_focus(a,memory_focus,select_step=true) }
         a.source_side_tab=.Inspector
-    } else if clicked.file!=nil {
+    } else if clicked.source.file!="" {
         if links.open_in_tab { a.tabs.request={kind=.Definition,definition=clicked} } else { source_follow_definition(a,clicked) }
     }
-    else if hovered.file!=nil { links.hovered=true; source_definition_tooltip(a,body,hovered) }
+    else if select_click { source_symbol_pointer(a,symbol_line,symbol_offset,symbol_word,false) }
+    else if hovered.source.file!="" { links.hovered=true; source_definition_tooltip(a,body,hovered) }
 }
 
-source_follow_definition :: proc(a:^Editor,d:Source_Definition) {
-    content:=a.source_view_content
-    if !content.whole_file || a.source_view_selection.kind!=.Container || !same_path(content.file,d.source.file) {
-        select_catalog_container(a,.File,d.source.file)
-        content=a.source_view_content
+source_follow_definition :: proc(a:^Editor,d:Source_Definition,new_tab:=false) {
+    if a.catalog==nil || d.source.file=="" { return }
+    expected,ok:=indexed_source_text(a.catalog,d)
+    stale :: "The source has changed. Refresh the index to follow this link."
+    if !ok || d.source.offset<0 || d.source.offset>=len(expected) { a.status=stale; return }
+    // Validate the actual bytes once, before replacing the current document
+    // or creating a tab. Never replay an offset against a newer file.
+    buffer:=source_buffer_new()
+    data,err:=read_navigation_source(d.source.file,source_buffer_allocator(buffer),a.persistence.owner)
+    if err!="" || string(data)!=expected {
+        source_buffer_release(&buffer)
+        a.status=err if err!="" else stale
+        return
     }
-    // Reveal the file in the Explorer even when a same-tab jump opens it.
+    if new_tab { new_editor_tab(a) }
+    _=begin_catalog_selection(a,.Source,nil,true)
+    if a.source_view_content.whole_file && a.source_view_content.file==d.source.file && a.source_view_content.text==expected && a.source_text==expected {
+        // The history already owns this document. Keep sharing it for
+        // same-file jumps after validating the copy on disk.
+        source_buffer_release(&buffer)
+        select_source_file_identity(a,d.source.file)
+    } else {
+        install_source_file(a,d.source,buffer,data,false)
+    }
     a.catalog_reveal_workspace=true
-    if !content.available || content.text!=d.file.src {
-        a.status="The source has changed. Reindex to refresh definition links."; return
-    }
     source_reveal_location(a,d.source)
+    a.source_outline.show_bindings=false
     a.source_outline.selected=0
     for symbol,index in a.source_outline.symbols {
-        if symbol.source.offset==d.source.offset && symbol.name==d.name { a.source_outline.selected=index+1; break }
+        if symbol.source.offset==d.source.offset && symbol.name==d.name {
+            a.source_outline.selected=index+1
+            if symbol.parent>=0 { a.source_outline.symbols[symbol.parent].collapsed=false }
+            break
+        }
     }
 }
 
@@ -274,7 +328,7 @@ source_reveal_location :: proc(a:^Editor,source:e.Source_Location,exact:=true) {
     a.source_view_reveal_offset=source.offset+1 if exact else 0
     a.source_view_start_line=max(0,line-3); a.source_view_reset_scroll=true
     a.source_location=source; a.source_location.file=a.source_view_content.file
-    a.source_scroll=a.source_view_start_line; a.source_tab=0
+    source_preview(a,a.source_view_start_line)
     if exact { source_memory_focus(a,source.offset) }
     else { a.source_location.offset= -1; a.source_location.end_offset=0; a.source_memory={} }
 }

@@ -93,6 +93,7 @@ Config :: struct {
     defines, run_arguments: [dynamic]string,
 }
 Annotation :: struct { key, tags, notes: string, favorite: bool }
+Symbol_Documentation :: struct { key, text: string }
 Generated_Record :: struct { path: string, content_hash: u64 }
 Node_Layout :: struct { id:Id, position:Vec2, collapsed:bool, stores_expanded:bool }
 View_Layout :: struct {
@@ -109,6 +110,7 @@ Project :: struct {
     graphs: [dynamic]Graph,
     types: [dynamic]Type_Declaration,
     annotations: [dynamic]Annotation,
+    documentation: [dynamic]Symbol_Documentation `json:"documentation,omitempty"`,
     generated: [dynamic]Generated_Record,
     layouts: [dynamic]View_Layout,
     workspace: Workspace_Layout,

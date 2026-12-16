@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:path/filepath"
 import "core:strings"
 import ui "../ui"
+import e "../engine"
 
 SOURCE_OUTLINE_ROW_HEIGHT :: i32(CATALOG_TREE_ROW_HEIGHT)
 
@@ -19,12 +20,12 @@ source_outline_ui :: proc(a:^Editor) {
     if outline.excluded { row(ctx,26); ui.text(ctx,outline.error); return }
     if !content.whole_file {
         row(ctx,60); ui.text(ctx,"The outline lists symbols in a complete file.")
-        row(ctx,26); if button(ctx,"Show entire file") { open_source(a,{file=content.file,line=content.first_line}) }
+        row(ctx,26); if button(ctx,"Show entire file") { show_entire_source_file(a) }
         return
     }
     row(ctx,22); ui.label(ctx,fit_text(filepath.base(content.file),a.right_width-24,16))
     row(ctx,22); ui.label(ctx,fmt.tprintf("%d symbols / Click to jump",len(outline.symbols)))
-    if outline.error!="" { row(ctx,42); ui.text(ctx,"Some symbols may be missing: source has syntax errors.") }
+    if outline.error!="" { row(ctx,42); ui.text(ctx,outline.error if c_source_path(content.file) || e.asm_source_path(content.file) || e.ld_source_path(content.file) else "Some symbols may be missing: source has syntax errors.") }
     can_expand,can_collapse:=false,false
     for symbol in outline.symbols {
         if symbol.child_count==0 { continue }
@@ -64,6 +65,10 @@ source_outline_ui :: proc(a:^Editor) {
             target.w=max(0,rect.x+rect.w-target.x)
         }
         if ui.button_pressed(ctx,jump_id,target) { source_outline_jump(a,index) }
+        if a.popup==.None && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,target) {
+            source_outline_jump(a,index)
+            request_documentation_menu(a)
+        }
 
         ui.list_row_background(ctx,rect,outline.selected==index+1,ctx.focus_id==jump_id)
         draw_tree_guides(ctx,layout.x,disclosure)
@@ -77,8 +82,8 @@ source_outline_ui :: proc(a:^Editor) {
         line:=fmt.tprintf("%d",symbol.source.line)
         line_x:=rect.x+rect.w-ctx.style.padding-ctx.text_width(ctx.style.font,line)
         ui.draw_text(ctx,ctx.style.font,line,{line_x,rect.y+(rect.h-ctx.text_height(ctx.style.font))/2},ctx.style.colors[.SECONDARY_TEXT])
-        label:=symbol.name
-        if symbol.parent>=0 && symbol.detail!="" { label=fmt.tprintf("%s: %s",label,symbol.detail) }
+        label:=symbol.display if symbol.display!="" else symbol.name
+        if symbol.display=="" && symbol.parent>=0 && symbol.detail!="" { label=fmt.tprintf("%s: %s",label,symbol.detail) }
         // Inline struct/procedure types can span several source lines. Their
         // compact outline labels must stay within a single clickable row.
         label,_=strings.replace_all(label,"\r"," ",context.temp_allocator)
@@ -113,9 +118,10 @@ source_side_panel_ui :: proc(a:^Editor,w,h:f32) {
     if selected:=bordered_tab_strip(ctx,"Source sidebar tabs",labels[:],active); selected>=0 {
         a.source_side_tab=.Inspector if selected==0 else .Outline
     }
-    if a.source_side_tab==.Outline { source_outline_ui(a); return }
+    if a.source_side_tab==.Outline { source_language_actions(a); source_outline_ui(a); return }
     available:=max(i32(1),ui.get_layout(ctx).body.h-ui.get_layout(ctx).next_row)
     row(ctx,available); ui.begin_panel(ctx,"Source details"); defer ui.end_panel(ctx)
+    if a.source_view_content.whole_file { source_language_actions(a) }
     memory_path_controls(a)
     if overlay:=a.cleanup_review.tracking.overlay; overlay!=nil {
         tracking_site_inspector(a,overlay.by_site[a.source_location][:])

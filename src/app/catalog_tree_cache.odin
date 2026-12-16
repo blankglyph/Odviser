@@ -18,6 +18,7 @@ Catalog_Tree_Cache :: struct {
     entry_count,file_count,directory_count:int,
     entry_data,file_data,directory_data:rawptr,
     matches:[dynamic]int,
+    foreign_count:int,
     nodes:[dynamic]Catalog_Tree_Node,
     paths:map[string]int,
     // One-based indices. Entries sharing a key link in catalog order so a
@@ -112,7 +113,7 @@ cached_catalog_neighbors :: proc(a:^Editor,entry:^e.Catalog_Entry) -> ^Catalog_N
 
 invalidate_catalog_tree_cache :: proc(cache:^Catalog_Tree_Cache) {
     cache.valid=false; cache.matches_valid=false; cache.hierarchy_valid=false; cache.projection_valid=false; cache.rows_valid=false
-    cache.catalog=nil; cache.nodes=nil; cache.paths=nil; cache.entries_by_key=nil; cache.next_entry_with_key=nil
+    cache.foreign_count=0; cache.catalog=nil; cache.nodes=nil; cache.paths=nil; cache.entries_by_key=nil; cache.next_entry_with_key=nil
     cache.entry_nodes=nil; cache.entry_matches=nil; cache.search_names=nil; cache.leaf_keys=nil
     cache.reveal_node=-1; cache.reveal_entry=-1; cache.expansion=nil
     clear(&cache.matches); clear(&cache.rows)
@@ -266,6 +267,7 @@ catalog_tree_copy_node :: proc(node:Catalog_Tree_Node,allocator:mem.Allocator) -
     result.row.source_file=strings.clone(node.row.source_file,allocator)
     result.row.directory=strings.clone(node.row.directory,allocator)
     result.sort_label=strings.clone(node.sort_label,allocator)
+    if node.foreign_file.language!=.Odin { result.foreign_matches=make([dynamic]int,0,len(node.foreign_file.symbols),allocator) }
     result.children=make([dynamic]int,len(node.children),allocator)
     copy(result.children[:],node.children[:])
     result.declarations=make([dynamic]int,len(node.declarations),allocator)
@@ -298,11 +300,12 @@ catalog_tree_build_hierarchy :: proc(a:^Editor,cache:^Catalog_Tree_Cache) {
     cache.hierarchy_valid=true; cache.hierarchy_builds+=1
 }
 
-catalog_tree_project_matches :: proc(cache:^Catalog_Tree_Cache,filtering:bool) {
+catalog_tree_project_matches :: proc(a:^Editor,cache:^Catalog_Tree_Cache,filtering:bool) {
     for &node in cache.nodes {
         node.visible=node.physical && !filtering
         node.first_match=0; node.visible_children=false
     }
+    foreign_tree_project(a,cache,filtering)
     mem.zero_slice(cache.entry_matches)
     for entry in cache.matches {
         cache.entry_matches[entry]=true
@@ -437,6 +440,7 @@ catalog_tree_append_children :: proc(cache:^Catalog_Tree_Cache,index:int,row:Cat
         if child_row.expanded { catalog_tree_append_children(cache,child,child_row,expanded,rows) }
     }
     allocator:=mem.dynamic_arena_allocator(&cache.arena)
+    append_foreign_tree_rows(node,row,cache.catalog,rows)
     for entry in node.declarations {
         if !cache.entry_matches[entry] && entry!=cache.reveal_entry { continue }
         leaf:=catalog_tree_declaration_row(row,cache.catalog,entry,allocator,cache.leaf_keys[entry])
@@ -473,7 +477,7 @@ cached_catalog_tree :: proc(a:^Editor,expansion:^Catalog_Tree_Expansion,filterin
     cache:=&a.catalog_tree_cache
     if a.catalog==nil { return cache.rows }
     if !cache.hierarchy_valid { catalog_tree_build_hierarchy(a,cache) }
-    if !cache.projection_valid || cache.filtering!=filtering { catalog_tree_project_matches(cache,filtering) }
+    if !cache.projection_valid || cache.filtering!=filtering { catalog_tree_project_matches(a,cache,filtering) }
     reveal_parent:=catalog_tree_reveal_target(a,cache,reveal)
     expanded:=expand_reveal if expand_reveal!=nil else expansion
     if cache.expansion!=expanded { cache.rows_valid=false }

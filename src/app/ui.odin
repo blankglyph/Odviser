@@ -21,8 +21,8 @@ input_controls :: proc(ctx:^ui.Context) {
     }
     wheel:=gfx.mouse_wheel_delta()
     ui.input_scroll(ctx,i32(wheel.x*28),i32(-wheel.y*28))
-    keys:=[?]gfx.KeyboardKey{.LSHIFT,.LCTRL,.LALT,.BACKSPACE,.DELETE,.RETURN,.LEFT,.RIGHT,.HOME,.END,.A,.X,.C,.V,.RSHIFT,.RCTRL,.RALT,.SPACE,.ESCAPE,.W,.Z,.Y}
-    mk:=[len(keys)]ui.Key{.SHIFT,.CTRL,.ALT,.BACKSPACE,.DELETE,.RETURN,.LEFT,.RIGHT,.HOME,.END,.A,.X,.C,.V,.SHIFT,.CTRL,.ALT,.SPACE,.ESCAPE,.W,.Z,.Y}
+    keys:=[?]gfx.KeyboardKey{.LSHIFT,.LCTRL,.LALT,.BACKSPACE,.DELETE,.RETURN,.LEFT,.RIGHT,.HOME,.END,.A,.X,.C,.V,.RSHIFT,.RCTRL,.RALT,.SPACE,.ESCAPE,.W,.Z,.Y,.UP,.DOWN,.KP_ENTER}
+    mk:=[len(keys)]ui.Key{.SHIFT,.CTRL,.ALT,.BACKSPACE,.DELETE,.RETURN,.LEFT,.RIGHT,.HOME,.END,.A,.X,.C,.V,.SHIFT,.CTRL,.ALT,.SPACE,.ESCAPE,.W,.Z,.Y,.UP,.DOWN,.RETURN}
     for key,i in keys {
         if gfx.key_pressed(key) {
             ui.input_key_down(ctx,mk[i])
@@ -496,12 +496,21 @@ catalog_panel :: proc(a:^Editor,h:f32) {
         }
     }
     if a.catalog==nil { return }
-    matches:=cached_catalog_matches(a)
-    if !showing_progress {
-        ui.draw_control_text(ctx,fmt.tprintf("%d declarations / %d indexed files",len(matches),a.catalog.file_count),index_row,.SECONDARY_TEXT)
+    files:=a.catalog.file_count
+    if idx:=a.catalog.ld_index; idx!=nil { files+=len(idx.files) }
+    if idx:=a.catalog.asm_index; idx!=nil { files+=len(idx.files) }
+    if idx:=a.catalog.c_index; idx!=nil {
+        files+=len(idx.navigation.files)
+        if !showing_progress && idx.incomplete && len(idx.diagnostics)>0 {
+            row(ctx,44); ui.text(ctx,fmt.tprintf("C index incomplete. %s",idx.diagnostics[0].message))
+        }
     }
     if a.scan_job!=nil { row(ctx); ui.label(ctx,"Checking source changes…") }
     catalog_tree_ui(a)
+    if !showing_progress {
+        cache:=&a.catalog_tree_cache
+        ui.draw_control_text(ctx,fmt.tprintf("%d declarations / %d indexed files",len(cache.matches)+cache.foreign_count,files),index_row,.SECONDARY_TEXT)
+    }
 }
 catalog_matches :: proc(a:^Editor) -> [dynamic]int {
     matches:[dynamic]int; matches.allocator=context.temp_allocator
@@ -633,6 +642,9 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
     } else if entry.signature!="" { row(ctx,80); ui.text(ctx,short_text(entry.signature,500)) }
     if entry.documentation!="" { row(ctx,65); ui.text(ctx,short_text(entry.documentation,350)) }
     if entry.members!="" { row(ctx,65); ui.text(ctx,fmt.tprintf("Members: %s",short_text(entry.members,350))) }
+    if a.view_mode==.Source { source_language_actions(a) }
+    else if entry.foreign_role==.Binding { source_binding_actions(a,entry.source) }
+    else if entry.foreign_role==.Variable { ld_variable_actions(a,entry.source,entry.name) }
     if source_file_button(a,entry.source) { return }
     if entry.restrictions!="" { row(ctx,35); ui.text(ctx,entry.restrictions) }
     if a.view_mode==.VisualCode && (entry.body!=nil || entry.kind==.Procedure && entry.file in a.catalog.pending_syntax) { row(ctx); if button(ctx,"Open procedure body") { open_declaration(a,entry); return } }
@@ -722,7 +734,7 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
         if site.conditional { row(ctx); ui.label(ctx,"Conditional call") }
         if caller.file!=nil {
             row(ctx); if button(ctx,"Open in Source tab") {
-                a.tabs.request={kind=.Definition,definition={name=site.label,source=site.source,file=caller.file}}
+                a.tabs.request={kind=.Definition,definition={name=site.label,source=site.source}}
             }
         }
         if a.call_query.allocators { allocator_context_inspector(a) }
@@ -878,31 +890,29 @@ bottom_panel :: proc(a:^Editor,w,h:f32) {
     area:=gfx.Rectangle{a.left_width,h-a.bottom_height-24+ui.SPLITTER_WIDTH,w-a.left_width-a.right_width,max(0,a.bottom_height-ui.SPLITTER_WIDTH)}
     ctx:=&a.ui; if !panel(ctx,"Source and diagnostics",area) { return }; defer ui.end_window(ctx)
     labels:=[]string{"Odin source","Validation and compiler messages","Process output"}
-    if a.source_tab<0 || a.source_tab>=len(labels) { a.source_tab=0 }
+    if a.source_tab<0 || a.source_tab>DOCUMENTATION_TAB { a.source_tab=0 }
     memory:=memory_mode_active(a)
     // The temporary Memory tab leaves the saved source pane intact.
-    tabs:=[]string{"Source","Diagnostics","Output","Memory lifetimes"}
-    if !memory { tabs=tabs[:3] }
-    active:=3 if memory && a.memory_view.lifetimes_selected else a.source_tab
-    widths:=[5]i32{120,120,120,0,-1}
+    memory_tab :: DOCUMENTATION_TAB+1
+    tabs:=[]string{"Source","Diagnostics","Output","Documentation","Memory lifetimes"}
+    if !memory { tabs=tabs[:memory_tab] }
+    active:=memory_tab if memory && a.memory_view.lifetimes_selected else a.source_tab
+    widths:[memory_tab+2]i32
     body:=ui.get_layout(ctx).body
-    if memory {
-        widths[3]=ctx.text_width(ctx.style.font,tabs[3])+20
-        if body.w<360+widths[3]+3*ctx.style.spacing {
-            for i in 0..<3 { widths[i]=ctx.text_width(ctx.style.font,tabs[i])+16 }
-        }
-    } else { widths[3]= -1 }
+    for label,index in tabs { widths[index]=min(body.w,ctx.text_width(ctx.style.font,label)+20) }
+    widths[len(tabs)]= -1
     ui.layout_row(ctx,widths[:len(tabs)+1],24)
     for label,index in tabs {
         layout:=ui.get_layout(ctx)
-        if memory && layout.x+widths[index]>body.w { ui.layout_row(ctx,widths[index:],24) }
+        if layout.x+widths[index]>body.w { ui.layout_row(ctx,widths[index:len(tabs)+1],24) }
         if ui.tab_button(ctx,label,active==index) {
             active=index
-            if memory { a.memory_view.lifetimes_selected=index==3 }
-            if index!=3 { a.source_tab=index; a.source_scroll=0 }
+            if memory { a.memory_view.lifetimes_selected=index==memory_tab }
+            if index!=memory_tab { a.source_tab=index; a.source_scroll=0 }
         }
     }
-    if active==3 {
+    if active==DOCUMENTATION_TAB { documentation_panel(a); return }
+    if active==memory_tab {
         row(ctx,-1)
         memory_timeline_panel(a,ui.layout_next(ctx))
         return
@@ -980,6 +990,7 @@ popup_title :: proc(popup:Popup) -> string {
     case .ExplorerMenu: return "Explorer actions"
     case .EditorTabMenu: return "Editor tab actions"
     case .NodeMenu: return "Node actions"
+    case .DocumentationMenu: return "Documentation actions"
     case .MemoryFilterChoice: return "Memory filter options"
     case .ExplorerCreate: return "Create in Explorer"
     }
@@ -995,7 +1006,7 @@ close_popup :: proc(a:^Editor) {
     if a.popup==.MemoryScope { memory_scope_cancel(&a.cleanup_review) }
     if a.popup==.MainMenu { ui.get_container(&a.ui,"Recent locations").open=false }
     #partial switch a.popup {
-    case .ExplorerMenu,.EditorTabMenu,.NodeMenu,.MemoryFilterChoice,.MainMenu,.MemoryScope:
+    case .ExplorerMenu,.EditorTabMenu,.NodeMenu,.DocumentationMenu,.MemoryFilterChoice,.MainMenu,.MemoryScope:
         ui.get_container(&a.ui,popup_title(a.popup)).open=false
     }
     focus:=ui.Id(0)
@@ -1010,6 +1021,7 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
     if a.popup==.MainMenu { main_menu_popup(a,w,h); return }
     if a.popup==.ExplorerMenu { explorer_context_menu_ui(a,w,h); return }
     if a.popup==.EditorTabMenu { editor_tab_menu_ui(a,i32(w),i32(h)); return }
+    if a.popup==.DocumentationMenu { documentation_menu_ui(a,i32(w),i32(h)); return }
     if a.popup==.NodeMenu {
         source:=a.node_menu_source
         if pointer_action_menu(a,&a.node_menu,i32(w),i32(h),NODE_OPEN_SOURCE_LABEL,source.file!="") {

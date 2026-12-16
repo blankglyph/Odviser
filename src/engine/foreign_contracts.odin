@@ -22,25 +22,57 @@ foreign_size_type :: proc(target,identity:string) -> bool {
 
 // Re-evaluate constant attributes in their declaring files after catalog
 // resolution. An unresolved expression cannot fall back to the Odin name.
-foreign_constant_string :: proc(b:^Cleanup_Builder,e:^Catalog_Entry,expr:^ast.Expr,budget:^int) -> (string,bool) {
+foreign_constant_string :: proc(c:^Catalog,b:^Cleanup_Builder,e:^Catalog_Entry,expr:^ast.Expr,budget:^int) -> (string,bool) {
     if expr==nil || budget^<=0 { return "",false }
     budget^-=1
     #partial switch n in ast.unparen_expr(expr).derived {
     case ^ast.Basic_Lit:
         if n.tok.kind==.String { return strconv_unquote(n.tok.text) }
     case ^ast.Ident,^ast.Selector_Expr:
-        key:=cleanup_type_key(b,e,source_slice(e.file,expr))
-        if decl:=b.declarations[key]; decl>0 {
-            target:=&b.catalog.entries[decl-1]
-            if target.kind==.Constant { return foreign_constant_string(b,target,target.value,budget) }
+        target:^Catalog_Entry
+        if b!=nil {
+            key:=cleanup_type_key(b,e,source_slice(e.file,expr))
+            if decl:=b.declarations[key]; decl>0 { target=&b.catalog.entries[decl-1] }
+        } else {
+            path,name:=e.package_path,name_of(expr)
+            if sel,ok:=n.(^ast.Selector_Expr); ok {
+                path=c.navigation.body_imports[{e.file,name_of(sel.expr)}]
+                if path=="" || sel.field==nil { return "",false }
+                name=sel.field.name
+            }
+            target=unique_active_catalog_entry(c,cat(path,"::",name))
+            if !ensure_entry_syntax(c,target) { return "",false }
         }
+        if target!=nil && target.kind==.Constant { return foreign_constant_string(c,b,target,target.value,budget) }
     case ^ast.Binary_Expr:
         if n.op.text!="+" { return "",false }
-        left,ok:=foreign_constant_string(b,e,n.left,budget); if !ok { return "",false }
-        right,known:=foreign_constant_string(b,e,n.right,budget)
+        left,ok:=foreign_constant_string(c,b,e,n.left,budget); if !ok { return "",false }
+        right,known:=foreign_constant_string(c,b,e,n.right,budget)
         if known { return cat(left,right),true }
     }
     return "",false
+}
+
+// Memory has its own scoped name tables. Navigation uses the same evaluator
+// without constructing a cleanup index or attaching unrelated Odin bodies.
+foreign_effective_link :: proc(c:^Catalog,e:^Catalog_Entry,b:^Cleanup_Builder=nil) -> (symbol:string,c_abi:bool) {
+    if b==nil && (e.foreign_link_name=="" || !e.foreign_c_abi) && !ensure_entry_syntax(c,e) { return "",false }
+    cc:ast.Proc_Calling_Convention
+    if e.value!=nil {
+        if lit,ok:=e.value.derived.(^ast.Proc_Lit); ok { cc=lit.type.calling_convention }
+    }
+    symbol,c_abi=e.foreign_link_name,e.foreign_c_abi
+    if e.foreign_pending!=nil {
+        inputs:=e.foreign_pending^
+        for attr in ([6]^Foreign_Attribute{&inputs.link,&inputs.prefix,&inputs.suffix,&inputs.block.prefix,&inputs.block.suffix,&inputs.block.convention}) {
+            if attr.expr==nil { continue }
+            budget:=128
+            if value,known:=foreign_constant_string(c,b,e,attr.expr,&budget); known { attr.value=value; attr.expr=nil }
+        }
+        symbol=foreign_symbol(inputs,e.name)
+        c_abi=(e.foreign_role!=.Export || cc!=nil) && foreign_c_convention(cc,inputs.block.convention)
+    }
+    return
 }
 
 // Match reference levels and scalar representations, including the signatures
@@ -117,17 +149,7 @@ foreign_contract_api :: proc(b:^Cleanup_Builder,e:^Catalog_Entry) -> (api:string
     lit,ok:=e.value.derived.(^ast.Proc_Lit); if !ok { return "" }
     params:[]string
     result:=""
-    symbol,c_abi:=e.foreign_link_name,e.foreign_c_abi
-    if e.foreign_pending!=nil {
-        inputs:=e.foreign_pending^
-        for attr in ([6]^Foreign_Attribute{&inputs.link,&inputs.prefix,&inputs.suffix,&inputs.block.prefix,&inputs.block.suffix,&inputs.block.convention}) {
-            if attr.expr==nil { continue }
-            budget:=128
-            if value,known:=foreign_constant_string(b,e,attr.expr,&budget); known { attr.value=value; attr.expr=nil }
-        }
-        symbol=foreign_symbol(inputs,e.name)
-        c_abi=foreign_c_convention(lit.type.calling_convention,inputs.block.convention)
-    }
+    symbol,c_abi:=foreign_effective_link(b.catalog,e,b)
     if !c_abi { return "" }
     switch symbol {
     case "sqlite3_prepare_v2": params={"handle","text","i32","^handle","^text"}; result="i32"

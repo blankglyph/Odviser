@@ -8,6 +8,7 @@ import "core:strings"
 // storage. Copy the other lists before changing their keys for disk.
 prepare_disk_identities :: proc(p:^Project,root:string) {
     p.annotations=slice.clone_to_dynamic(p.annotations[:])
+    p.documentation=slice.clone_to_dynamic(p.documentation[:])
     p.layouts=slice.clone_to_dynamic(p.layouts[:])
     p.types=slice.clone_to_dynamic(p.types[:])
     p.generated=slice.clone_to_dynamic(p.generated[:])
@@ -33,6 +34,7 @@ project_identities :: proc(p:^Project,root:string,saving:bool) {
     // only within this root and direction, never across project switches.
     paths:=make(map[string]string,context.temp_allocator)
     for &item in p.annotations { item.key=declaration_identity(root,item.key,saving,&paths) }
+    for &item in p.documentation { item.key=declaration_identity(root,item.key,saving,&paths) }
     for &layout in p.layouts {
         layout.key=layout_identity(root,layout.key,saving,&paths)
         if len(layout.relationship_keys)==0 { continue }

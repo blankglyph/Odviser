@@ -120,7 +120,20 @@ service_index_job :: proc(a:^Editor) {
         if !index_snapshot_current(a,job,handoff) { return }
     }
     if a.catalog==nil {
-        a.catalog=&job.catalog; set_status(a,"Indexed %d declarations in %d files",len(a.catalog.entries),a.catalog.file_count)
+        a.catalog=&job.catalog
+        if idx:=a.catalog.ld_index; idx!=nil {
+            files:=a.catalog.file_count+len(idx.files)
+            if a.catalog.asm_index!=nil { files+=len(a.catalog.asm_index.files) }
+            if a.catalog.c_index!=nil { files+=len(a.catalog.c_index.navigation.files) }
+            set_status(a,"Indexed %d files including %d linker script%s",files,len(idx.files),"" if len(idx.files)==1 else "s")
+        } else if idx:=a.catalog.asm_index; idx!=nil {
+            c_files:=len(a.catalog.c_index.navigation.files) if a.catalog.c_index!=nil else 0
+            set_status(a,"Indexed %d Odin files / %d C sources and headers / %d ASM files",a.catalog.file_count,c_files,len(idx.files))
+        } else if idx:=a.catalog.c_index; idx!=nil {
+            set_status(a,"Indexed %d Odin files / %d C sources and headers",a.catalog.file_count,len(idx.navigation.files))
+        } else {
+            set_status(a,"Indexed %d declarations in %d files",len(a.catalog.entries),a.catalog.file_count)
+        }
         edit:=a.pending_index_edit; a.pending_index_edit={}
         if restore_editor_workspace(a) { return }
         install_index_view(a,restore_index_edit(a,edit))

@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import e "../engine"
 import gfx "../desktop"
+import ui "../ui"
 
 // Run after the original exploration sequence (including its catalog refresh).
 // Source trees are parsed only; captures use the validated local workspace.
@@ -14,6 +15,7 @@ catalog_explorer_smoke_entry,catalog_explorer_smoke_name,catalog_explorer_smoke_
 catalog_explorer_smoke_entry_index:int
 catalog_explorer_smoke_initial_rows:int
 catalog_explorer_smoke_scroll:i32
+catalog_explorer_smoke_bottom:f32
 
 catalog_explorer_smoke_rows :: proc(a:^Editor) -> [dynamic]Catalog_Tree_Row {
     matches:=catalog_matches(a)
@@ -174,6 +176,73 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
             } else { seen[entry.key]=index }
         }
         smoke_expect(a.explore_only && !a.drag_catalog && a.process_job==nil,"Explorer interactions retain read-only mode")
+    case 69:
+        _=apply_declaration_selection_mode(a,&a.catalog.entries[catalog_explorer_smoke_entry_index],source_only=true)
+    case 70:
+        body:=ui.get_container(&a.ui,"Source view").body
+        smoke_mouse({f32(body.x+69),f32(body.y+12)})
+        smoke_button(.RIGHT,true)
+    case 71: smoke_button(.RIGHT,false)
+    case 72:
+        smoke_expect(a.popup==.DocumentationMenu,"Right-clicking a declaration opens its documentation menu")
+        // Only exercise typing on an empty symbol. Never replace a user's description.
+        if documentation_text(a,selected_documentation_target(a).key)!="" {
+            smoke_expect(source_link_smoke_text(a,"Edit documentation"),"Existing documentation can be edited")
+            close_popup(a)
+            switch_view_mode(a,.Relationships)
+            catalog_explorer_smoke_done=true
+            return
+        }
+        smoke_hover_popup_choice(a,"Add documentation"); smoke_button(.LEFT,true)
+    case 73: smoke_button(.LEFT,false)
+    case 75:
+        smoke_expect(a.source_tab==DOCUMENTATION_TAB && a.ui.focus_id==a.documentation_id,"Documentation opens with keyboard focus")
+        catalog_explorer_smoke_bottom=a.bottom_height
+        a.bottom_height=370
+        smoke_text(a,"## Usage")
+    case 76: smoke_key(.RETURN,true)
+    case 77:
+        smoke_key(.RETURN,false)
+        smoke_text(a,fmt.tprintf("Call `%s` after initialization.\n- **Inputs** must be valid for the duration of the call.\n- **Result** may be *empty*.",catalog_explorer_smoke_name))
+        smoke_text(a,"\n\n```odin\nvalid_count :: proc(n: int) -> bool {\n    return n > 0 // Check before calling\n}\n```")
+    case 78: smoke_key(.LCTRL,true); smoke_key(.S,true)
+    case 79:
+        smoke_key(.S,false); smoke_key(.LCTRL,false)
+        smoke_expect(!a.dirty && len(a.project.documentation)>0,"Ctrl+S saves the documentation in read-only exploration")
+        smoke_mouse({0,0})
+        show_entire_source_file(a)
+    case 80:
+        smoke_expect(a.source_view_content.whole_file && a.source_outline.selected>0 && a.source_tab==DOCUMENTATION_TAB &&
+                     source_link_smoke_text(a,"## Usage") && source_link_smoke_text(a,"- **Result** may be *empty*."),
+                     "The complete file shows the same Markdown for its selected symbol")
+        smoke_expect(source_link_smoke_text(a,"```odin"),"Edit shows the original opening fence")
+        exploration_capture(a,"symbol-documentation-edit.png")
+    case 81:
+        source_link_smoke_hover(a,"Read",false)
+        smoke_button(.LEFT,true)
+    case 82: smoke_button(.LEFT,false); smoke_mouse({0,0})
+    case 83:
+        smoke_expect(!a.documentation_editing && !a.dirty && source_link_smoke_text(a,"Usage") &&
+                     source_link_smoke_text(a,"Inputs") && source_link_smoke_text(a,"empty") && !source_link_smoke_text(a,"## Usage"),
+                     "Read renders headings and inline emphasis without editing the source Markdown")
+        source_view_smoke_highlight(a,"valid_count",.Procedure)
+        source_view_smoke_highlight(a,"// Check before calling",.Comment)
+        exploration_capture(a,"symbol-documentation.png")
+    case 84:
+        source_outline_smoke_hover_symbol(a,catalog_explorer_smoke_name)
+        smoke_button(.RIGHT,true)
+    case 85: smoke_button(.RIGHT,false)
+    case 86:
+        smoke_expect(a.popup==.DocumentationMenu && source_link_smoke_text(a,"Edit documentation"),"The file outline offers to edit existing documentation")
+        smoke_key(.ESCAPE,true)
+    case 87:
+        smoke_key(.ESCAPE,false)
+        a.bottom_height=catalog_explorer_smoke_bottom
+        entry:=&a.catalog.entries[catalog_explorer_smoke_entry_index]
+        set_documentation(a,entry_documentation_target(a,entry).key,"")
+        smoke_expect(save_editor(a,include_workspace=false)=="","Remove the temporary description after the smoke test")
+        _=apply_declaration_selection_mode(a,entry,source_only=true)
+        switch_view_mode(a,.Relationships)
         catalog_explorer_smoke_done=true
         fmt.println("Explorer smoke passed: directory/file disclosure collapse and reopen, expanded/collapsed file labels select source without toggling, disclosures preserve file selection, search ancestor reveal, declaration selection and double-click, wheel and draggable vertical scrollbar.")
     }

@@ -127,6 +127,10 @@ catalog_tree_row_background :: proc(ctx:^ui.Context,rect:ui.Rect,active,browsed,
 
 catalog_tree_selection :: proc(a:^Editor,item:Catalog_Tree_Row) -> View_Selection {
     if item.exclusion!=.None { return {} }
+    if item.language!=.Odin {
+        d:=foreign_tree_symbol(a.catalog,item.language,item.foreign_index)
+        return {kind=.Container,container_kind=.File,path=item.source_file,source=d.source,name=d.name}
+    }
     if item.kind==.Declaration { return declaration_view_selection(&a.catalog.entries[item.entry_index]) }
     selection:=View_Selection{kind=.Container,container_kind=item.kind,path=catalog_tree_item_path(item)}
     if item.kind==.Directory && item.entry_index>=0 {
@@ -137,6 +141,7 @@ catalog_tree_selection :: proc(a:^Editor,item:Catalog_Tree_Row) -> View_Selectio
 }
 
 catalog_open_selection :: proc(a:^Editor,selection:View_Selection,entry:^e.Catalog_Entry) {
+    if d,ok:=foreign_tree_destination(a,selection); ok { source_follow_definition(a,d); return }
     if selection.kind==.Container {
         select_catalog_container(a,selection.container_kind,selection.path,entry)
     } else if entry!=nil {
@@ -299,7 +304,12 @@ catalog_tree_ui :: proc(a:^Editor) {
             catalog_tree_browse(a,item)
             a.catalog_click_key=a.catalog_browse_key
         } else if disclosure_clicked { a.catalog_click_key="" }
-        if item.kind==.Declaration {
+        if item.language!=.Odin {
+            glyph:=catalog_symbol_icon(foreign_tree_kind(a.catalog,item.language,item.foreign_index))
+            ui.draw_icon(ctx,glyph.icon,icon,glyph.color)
+            if clicked && gfx.mouse_press_modifiers(.LEFT).ctrl { request_explorer_tab(a,catalog_tree_selection(a,item)) }
+            else if twice || clicked && gfx.mouse_press_modifiers(.LEFT).alt { catalog_tree_select(a,item) }
+        } else if item.kind==.Declaration {
             entry:=&a.catalog.entries[item.entry_index]
             glyph:=catalog_symbol_icon(entry.kind)
             ui.draw_icon(ctx,glyph.icon,icon,glyph.color)

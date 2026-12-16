@@ -46,7 +46,7 @@ restore_parent_scope :: proc(a:^Editor,g:^e.Graph,previous:Nav_Location) {
     g.pan=previous.pan; g.zoom=previous.zoom
     // Scopes share the same graph. Keep edits to both parent and child nodes.
     a.entry_key=previous.entry_key; a.catalog_selected_index=previous.catalog_selected_index
-    a.source_location={}; a.inspect_id=0; a.source_scroll=0; a.source_tab=0
+    a.source_location={}; a.inspect_id=0; source_preview(a)
     a.status="Returned to the parent scope; its selection and view are restored."
 }
 
