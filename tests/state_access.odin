@@ -228,3 +228,135 @@ bad :: proc(x:^Both, y:^Missing) {
         if d.name=="B" { testing.expect_value(t,len(e.state_accesses(&idx,{&d,"mode"})),0) }
     }
 }
+
+// Bind the last identifier of each operation to its declaring type. Counting
+// writes alone would miss swapped package identities and duplicate operands.
+state_verify_inference :: proc(t:^testing.T,c:^e.Catalog,pick_left:bool) {
+    idx:=e.build_state_index(c)
+    row:=state_fixture_entry(c,"state_access","Row")
+    imported:=state_fixture_entry(c,"model","Row")
+    if !testing.expect(t,row!=nil && imported!=nil && !idx.incomplete) { return }
+    Expected :: struct { line,column:int, body:string, kind:e.State_Access_Kind, root:e.State_Root }
+    check :: proc(t:^testing.T,idx:^e.State_Index,owner:^e.Catalog_Entry,expected:[]Expected) {
+        ids:=e.state_accesses(idx,{owner,"value"})
+        if !testing.expect_value(t,len(ids),len(expected)) { return }
+        for id,i in ids {
+            site:=idx.sites[id]
+            x:=site.source
+            want:=expected[i]
+            testing.expectf(t,site.entry.name==want.body && x.line==want.line && x.column==want.column &&
+                site.kind==want.kind && site.root==want.root,"%s.Row.value expected %v, got %s:%d:%d %v %v",
+                owner.package_name,want,site.entry.name,x.line,x.column,site.kind,site.root)
+            testing.expect(t,site.entry.file.src[x.offset:x.end_offset]=="value")
+            target,ok:=e.state_target_at(idx,x.file,x.offset)
+            testing.expect(t,ok && target==e.State_Target{owner,"value"})
+        }
+    }
+    check(t,&idx,imported,{
+        {13,11,"convert",.Write,.Local},
+        {14,20,"convert",.Read_Write,.Temporary},
+        {73,36,"map_keys",.Write,.Local},
+        {79,13,"multi_pointer",.Write,.Local},
+    })
+    check(t,&idx,row,{
+        {19,37,"slice_rows",.Write,.Local},
+        {21,13,"slice_rows",.Read_Write,.Local},
+        {22,21,"slice_rows",.Write,.Parameter},
+        {23,31,"slice_rows",.Read,.Local},
+        {28,14,"make_rows",.Write,.Local},
+        {30,31,"make_rows",.Write,.Local},
+        {32,16,"make_rows",.Write,.Local},
+        {33,34,"make_rows",.Read_Write,.Local},
+        {41,12,"choose",.Write,.Local},
+        {42,27,"choose",.Write,.Temporary},
+        {44,14,"choose",.Write,.Local},
+        {48,7,"destinations",.Write,.Parameter},
+        {48,16,"destinations",.Write,.Parameter},
+        {48,26,"destinations",.Read,.Parameter},
+        {48,35,"destinations",.Read,.Parameter},
+        {50,10,"destinations",.Write,.Local},
+        {59,34,"choose_global",.Write,.Temporary},
+        {61,14,"choose_global",.Write,.Local},
+        {67,14,"make_pair",.Write,.Local},
+        {73,48,"map_keys",.Read,.Local},
+    })
+    // An array slice is a view. Only the whole Table reset replaces its
+    // inline rows. Assigning a new pointer to Table.link replaces no Row.
+    parents:=e.state_parent_writes(&idx,row)
+    if testing.expect_value(t,len(parents),1) {
+        s:=idx.sites[parents[0]]
+        testing.expect(t,s.entry.name=="destinations" && s.source.line==52 && s.path=="t^")
+    }
+    table:=state_fixture_entry(c,"state_access","Table")
+    testing.expect_value(t,len(e.state_accesses(&idx,{table,"rows"})),3)
+    // Inference must not evaluate bounds, lengths, casts or branches twice.
+    for v in ([]struct { name:string, lines:[]int }{
+        {"lo",{19,20,22,28,32,44,67}}, {"hi",{19,20,22,27,29,65}},
+        {"enabled",{40,42,43,59}}, {"data",{12,14,15}},
+    }) {
+        g:=state_fixture_entry(c,"state_access",v.name)
+        ids:=e.state_accesses(&idx,{g,""})
+        if !testing.expect_value(t,len(ids),1+len(v.lines)) { continue }
+        for id,i in ids[1:] {
+            s:=idx.sites[id]
+            testing.expect(t,s.kind==.Read && s.source.line==v.lines[i])
+        }
+    }
+    for name in ([]string{"left","right"}) {
+        g:=state_fixture_entry(c,"state_access",name)
+        ids:=e.state_accesses(&idx,{g,""})
+        selected:=pick_left==(name=="left")
+        if !testing.expect_value(t,len(ids),2+int(selected)) { continue }
+        testing.expect(t,idx.sites[ids[1]].source.line==59 && idx.sites[ids[1]].conditional)
+        if selected { testing.expect(t,idx.sites[ids[2]].source.line==60 && !idx.sites[ids[2]].conditional) }
+    }
+}
+
+@test
+state_inference_preserves_targets_and_operand_counts :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    cache:=e.index_cache_path(test_root(t,"state-inference"))
+    for target in ([]string{"linux_amd64","windows_amd64"}) {
+        cfg:=e.Config{target=target}
+        pick_left:=target=="windows_amd64"
+        if pick_left { append(&cfg.defines,"PICK_LEFT=true") }
+        for pass in 0..<2 {
+            c:=e.build_catalog(e.absolute_path("tests/fixtures/state_access"),&cfg,cache_path=cache)
+            testing.expect_value(t,len(c.diagnostics),0)
+            state_verify_inference(t,&c,pick_left)
+        }
+    }
+}
+
+@test
+state_inference_rejects_shadowed_make_and_incompatible_choices :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"state-unknown")
+    _=os.write_entire_file(e.join_path(root,"main.odin"),`package probe
+A :: struct { value:int }
+B :: struct { value:int }
+shadow :: proc() {
+    make :: proc($T:typeid) -> []B { return nil }
+    rows := make([]A)
+    rows[0].value = 1
+}
+// Deliberately ill-typed editor input. Neither arm can be chosen safely.
+bad :: proc(a:^A,b:^B,flag:bool) {
+    x := a if flag else b
+    x.value = 2
+    y := a if flag else unknown()
+    y.value = 3
+    a.value = 4
+}
+`)
+    c:=e.build_catalog(root,&e.Config{})
+    idx:=e.build_state_index(&c)
+    testing.expect(t,idx.incomplete && len(idx.gaps)>=3)
+    a:=state_fixture_entry(&c,"probe","A")
+    b:=state_fixture_entry(&c,"probe","B")
+    ids:=e.state_accesses(&idx,{a,"value"})
+    if testing.expect_value(t,len(ids),1) { testing.expect_value(t,idx.sites[ids[0]].source.line,15) }
+    testing.expect_value(t,len(e.state_accesses(&idx,{b,"value"})),0)
+}

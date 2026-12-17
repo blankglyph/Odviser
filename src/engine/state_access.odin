@@ -93,6 +93,15 @@ state_unshadowed :: proc(r:^State_Reader,x:^ast.Expr) -> ^Catalog_Entry {
     return state_symbol(r.b,r.entry,expr)
 }
 
+// Keep the common storage type without choosing an origin at a runtime
+// branch. The visitor evaluates the guard and both conditional arms once.
+state_choice :: proc(r:^State_Reader,expr,left,right:^ast.Expr,emit:bool,depth:int) -> State_Value {
+    if emit { state_walk(r,expr) }
+    typ:=state_infer(r,left,depth+1)
+    if !state_same_storage_type(typ,state_infer(r,right,depth+1)) { return {} }
+    return {typ=typ,root=.Temporary,path=source_slice(r.entry.file,expr),offset=expr.pos.offset}
+}
+
 // With emit=false this is a side-effect-free type lookup. Otherwise evaluate
 // each receiver, index and call argument once, leaving the final access to the
 // caller. Selecting an inline subfield doesn't read the entire enclosing value.
@@ -144,6 +153,16 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         if v.typ.pointers>0 { v.typ.pointers-=1 } else { v.typ={} }
         v.target={}; v.token=n; v.indirect=true
         return v
+    case ^ast.Slice_Expr:
+        v:=state_value(r,n.expr,emit,depth+1)
+        if emit {
+            state_record_site(r,v,.Read)
+            state_walk(r,n.low); state_walk(r,n.high)
+            v.path=cat(v.path,"[:]")
+        }
+        // Keep the receiver's binding, but a slice no longer contains its
+        // elements inline. The receiver read was already emitted above.
+        return {typ={element=v.typ.element},root=v.root,offset=v.offset,path=v.path}
     case ^ast.Index_Expr:
         v:=state_value(r,n.expr,emit,depth+1)
         if emit {
@@ -162,24 +181,46 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
             return v
         }
         if emit { state_walk(r,n.expr) }
+    case ^ast.Ternary_If_Expr:
+        return state_choice(r,expr,n.x,n.y,emit,depth)
+    case ^ast.Ternary_When_Expr:
+        scope:=Body_Projection{catalog=b.c,entry=r.entry,frame= -1}
+        switch body_when_choice(&scope,n.cond) {
+        case .Yes: return state_value(r,n.x,emit,depth+1)
+        case .No: return state_value(r,n.y,emit,depth+1)
+        case .Unknown: return state_choice(r,expr,n.x,n.y,emit,depth)
+        }
     case ^ast.Call_Expr:
-        d:=state_unshadowed(r,n.expr)
+        callee:=ast.unparen_expr(n.expr)
+        if callee==nil { return {} }
         typ:State_Type
-        if _,local:=state_local(r,name_of(n.expr)); !local && d==nil {
-            switch name_of(n.expr) {
-            case "type_of","size_of","align_of","offset_of","offset_of_member","typeid_of":
-                return {} // compile-time operands, not runtime reads
+        args:=n.args
+        // Odin parses (^pkg.Type)(raw) as a call with a type callee.
+        #partial switch _ in callee.derived {
+        case ^ast.Pointer_Type,^ast.Multi_Pointer_Type:
+            typ=state_type(b,r.entry,callee)
+        case:
+            d:=state_unshadowed(r,callee)
+            if d!=nil && d.kind==.Type { typ=state_decl_type(b,d) }
+            else if d!=nil && (d.kind==.Procedure || d.kind==.Foreign) { typ=state_result_type(b,d,0) }
+            else if name:=name_of(callee); name!="" && d==nil {
+                key:=Catalog_Name{r.entry.package_path,name}
+                if _,local:=state_local(r,name); !local && key not_in b.names {
+                    switch name {
+                    case "type_of","size_of","align_of","offset_of","offset_of_member","typeid_of":
+                        return {} // compile-time operands, not runtime reads
+                    case "make","new":
+                        if len(args)>0 {
+                            typ=state_type(b,r.entry,args[0])
+                            if name=="new" { typ.pointers+=1 }
+                            args=args[1:] // the type operand is not evaluated
+                        }
+                    }
+                }
             }
+            if emit { state_walk(r,n.expr) }
         }
-        if d!=nil && d.kind==.Type { typ=state_decl_type(b,d) }
-        else if d!=nil && (d.kind==.Procedure || d.kind==.Foreign) { typ=state_result_type(b,d,0) }
-        else if _,local:=state_local(r,name_of(n.expr)); !local && d==nil && len(n.args)>0 && name_of(n.expr)=="new" {
-            typ=state_type(b,r.entry,n.args[0]); typ.pointers+=1
-        }
-        if emit {
-            state_walk(r,n.expr)
-            for arg in n.args { state_walk(r,arg) }
-        }
+        if emit { for arg in args { state_walk(r,arg) } }
         return {typ=typ,root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
     case ^ast.Comp_Lit:
         v:=State_Value{typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n.type),offset=n.pos.offset}
@@ -214,7 +255,7 @@ state_literal :: proc(r:^State_Reader,lit:^ast.Comp_Lit,v:State_Value) {
         if f,ok:=elem.derived.(^ast.Field_Value); ok {
             token=f.field; value=f.value
             if rec!=nil { m=state_member(r.b,v.typ.record,name_of(f.field)) }
-            else if v.typ.is_map || name_of(f.field)=="" { state_walk(r,f.field) }
+            else if v.typ.map_key!=nil || name_of(f.field)=="" { state_walk(r,f.field) }
             else if v.typ.element==nil { state_gap(r,f.field,"Unknown literal type") }
         } else if rec!=nil && i<len(rec.order) { m=rec.order[i] }
         child:=v; child.token=token; child.target=m.target; child.typ=m.typ

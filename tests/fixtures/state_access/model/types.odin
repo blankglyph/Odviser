@@ -6,3 +6,5 @@ Content :: struct {
 
 Alias :: Content
 total: int
+
+Row :: struct { value: int }

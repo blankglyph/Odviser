@@ -73,7 +73,9 @@ state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
     for x,i in n.names {
         typ:=state_type(r.b,r.entry,n.type)
         if n.type==nil && i<len(n.values) { typ=state_infer(r,n.values[i]) }
-        if n.type==nil && len(n.values)==1 && len(n.names)>1 {
+        // The first result was inferred above, including builtins such as
+        // make that return an optional allocator error.
+        if n.type==nil && len(n.values)==1 && i>0 {
             if call,ok:=ast.unparen_expr(n.values[0]).derived.(^ast.Call_Expr); ok {
                 typ=state_result_type(r.b,state_unshadowed(r,call.expr),i)
             }
@@ -144,7 +146,8 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
             name:=x
             if ref,ok:=x.derived.(^ast.Unary_Expr); ok { name=ref.expr }
             typ:State_Type
-            if container.element!=nil && i==int(container.is_map) { typ=container.element^ }
+            if i==0 && container.map_key!=nil { typ=container.map_key^ }
+            else if container.element!=nil && i==int(container.map_key!=nil) { typ=container.element^ }
             append(&r.locals,state_binding(name,typ,.Local))
         }
         state_scoped(r,n.body); resize(&r.locals,mark)

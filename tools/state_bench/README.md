@@ -1,0 +1,36 @@
+# State access checks
+
+Run from the repository root. The driver reads Odin source directly and does not open a project workspace or run Memory analysis.
+
+```sh
+mkdir -p build
+odin build tools/state_bench -o:speed -out:build/state-query
+./build/state-query tests/fixtures/state_access --coverage -target:windows_amd64 -define:PICK_LEFT=true
+./build/state-query src engine.Job.exit_code
+./build/state-query src --gaps
+```
+
+Use the same target, defines and collections as the code under review. The host target is the default. Pass a separate `-define:NAME=VALUE` or `-collection:NAME=PATH` for each setting. Relative collection paths start at the source folder. For example, use `-collection:os=shared` for an OdinOs root containing `shared/abi`.
+
+## Interpret the report
+
+The first line measures catalog creation, State indexing, retained State arena bytes and a sample of 200 lookups. A lookup includes whole-record replacements for a field. Changes to the set of sites can change the sampled targets.
+
+`--coverage` runs an independent syntax walk after timing. It checks active project procedures, excludes test and dependency bodies, and follows selected compile-time branches. Unknown branches contribute both arms. It counts each explicit selector destination once, including tuple and compound assignments. For example, `a.x, b.x = b.x, a.x` contributes two destinations. A match requires a write or read-write with a resolved declaration at the exact field token in the same procedure.
+
+- `resolved / selectors` measures whether the analyzer attributed an explicit destination. The [acceptance tests](../../tests/state_access.odin) check which declaration, occurrence and root it chose.
+- `reads`, `read_writes`, `initializations` and `addresses` count emitted sites across the selected scope. `indirect_stores` counts assignments ending in an index or dereference. These counters overlap and should not be added to the selector denominator.
+- Missing collections are grouped by name with a count of directly unresolved package member uses. Imported types can also affect downstream field resolution. Each missed assignment group shows its procedure, reason, count and first location. Use `--gaps` for individual diagnostics including reads and literals.
+- A complete selector count says nothing about untraced calls, aliases or which instance is changed. Assigning a whole record can replace a field without spelling its name.
+
+## Test and benchmark
+
+```sh
+odin test tests -out:build/acceptance-tests
+python3 tools/state_bench/test_bench.py
+python3 tools/state_bench/run.py --project src --coverage --repeat 5
+```
+
+The Python tests compile the valid fixture for Linux and Windows and check diagnostics on isolated partial sources. The runner copies Odin files into a temporary snapshot. Use `--target linux_amd64`, `--define NAME=VALUE` and `--collection NAME=PATH` to configure the project. Relative collection paths resolve inside the snapshot. External collection contents are outside its fingerprint.
+
+The runner saves samples in `build/state-bench/`. It checks for stable counts and runs the optional coverage audit in a separate process so audit allocations stay out of CPU and peak memory measurements. It also verifies generated record workloads of 10,000 and 100,000 lines with default configuration. For comparisons, use identical input snapshots, compiler and scope. Benchmarking each branch on its own changing source tree mixes workload changes with analyzer changes.

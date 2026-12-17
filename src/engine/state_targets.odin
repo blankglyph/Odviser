@@ -7,8 +7,8 @@ import ast "core:odin/ast"
 State_Type :: struct {
     record:^Catalog_Entry,
     pointers:int,
-    element:^State_Type,
-    fixed,is_map:bool,
+    element,map_key:^State_Type,
+    fixed:bool,
 }
 State_Member :: struct {
     target:State_Target,
@@ -74,12 +74,25 @@ state_type :: proc(b:^State_Builder,scope:^Catalog_Entry,x:^ast.Expr,depth:=0) -
         case ^ast.Dynamic_Array_Type: elem=a.elem
         case ^ast.Fixed_Capacity_Dynamic_Array_Type: elem=a.elem; t.fixed=true
         case ^ast.Multi_Pointer_Type: elem=a.elem
-        case ^ast.Map_Type: elem=a.value; t.is_map=true
+        case ^ast.Map_Type:
+            elem=a.value
+            t.map_key=new(State_Type)
+            t.map_key^=state_type(b,scope,a.key,depth+1)
         }
         t.element^=state_type(b,scope,elem,depth+1)
         return t
     }
     return {}
+}
+
+// Compare the storage information used by selectors, including independently
+// constructed element types. Agreement never identifies either arm's root.
+state_same_storage_type :: proc(a,b:State_Type) -> bool {
+    if a==b { return true }
+    if a.record!=b.record || a.pointers!=b.pointers || a.fixed!=b.fixed { return false }
+    if a.element==nil || b.element==nil || (a.map_key==nil)!=(b.map_key==nil) { return false }
+    if a.map_key!=nil && !state_same_storage_type(a.map_key^,b.map_key^) { return false }
+    return state_same_storage_type(a.element^,b.element^)
 }
 
 state_inline_record :: proc(t:State_Type) -> ^Catalog_Entry {

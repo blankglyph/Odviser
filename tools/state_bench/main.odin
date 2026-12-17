@@ -1,4 +1,4 @@
-// Run with a source folder and optionally package.Type.field or package.global.
+// Run with a source folder and optionally a target query, --gaps or --coverage.
 // No project metadata or caches are read or written by this driver.
 package main
 
@@ -11,16 +11,44 @@ import "core:strings"
 import "core:time"
 import e "../../src/engine"
 
-main :: proc() {
-    if len(os.args)<2 || len(os.args)>3 {
-        fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps]")
-        os.exit(2)
+usage :: proc() {
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    os.exit(2)
+}
+
+settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
+    cfg.odin_root=ODIN_ROOT
+    for arg in args {
+        option,_,value:=strings.partition(arg,":")
+        switch option {
+        case "-target":
+            if value=="" || cfg.target!="" { usage() }
+            cfg.target=value
+        case "-define","-collection":
+            name,_,rhs:=strings.partition(value,"=")
+            if name=="" || rhs=="" { usage() }
+            if option=="-define" { append(&cfg.defines,value); continue }
+            for item in cfg.collections { if item.name==name { usage() } }
+            path:=e.resolve_path(root,rhs)
+            if !os.is_directory(path) { fmt.eprintln("Collection directory not found:",path); os.exit(2) }
+            append(&cfg.collections,e.Collection{name,path})
+        case:
+            if query!="" || arg=="" || strings.has_prefix(arg,"-") && arg!="--coverage" && arg!="--gaps" { usage() }
+            query=arg
+        }
     }
+    return
+}
+
+main :: proc() {
+    if len(os.args)<2 { usage() }
     arena:mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=e.absolute_path(os.args[1])
+    cfg,query:=settings(root,os.args[2:])
     start:=time.tick_now()
-    c:=e.build_catalog(e.absolute_path(os.args[1]),&e.Config{odin_root=ODIN_ROOT})
+    c:=e.build_catalog(root,&cfg)
     catalog_ms:=time.duration_milliseconds(time.tick_since(start))
     if c.file_count==0 || c.cancelled {
         fmt.eprintln("No catalog to analyze"); os.exit(2)
@@ -67,8 +95,12 @@ main :: proc() {
         for gap in idx.gaps { counts[gap.reason]+=1 }
         for reason,count in counts { fmt.printf("Partial · %s (%d)\n",reason,count) }
     }
-    if len(os.args)<3 { return }
-    if os.args[2]=="--gaps" {
+    if query=="--coverage" {
+        print_coverage(&idx,&cfg)
+        return
+    }
+    if query=="" { return }
+    if query=="--gaps" {
         for gap in idx.gaps {
             src:=gap.source
             fmt.printf("%s:%d:%d  %s  %s\n",src.file,src.line,src.column,
@@ -76,11 +108,13 @@ main :: proc() {
         }
         return
     }
-    parts:=strings.split(os.args[2],".")
+    parts:=strings.split(query,".")
     if len(parts)!=2 && len(parts)!=3 { fmt.eprintln("Expected package.Type.field or package.global"); os.exit(2) }
     owner:^e.Catalog_Entry
+    choices:=e.cleanup_declaration_choices(&c)
     for &entry in c.entries {
         if !entry.active || entry.test_file || entry.package_name!=parts[0] || entry.name!=parts[1] { continue }
+        if entry.conditional && choices[entry.source]==.No { continue }
         if entry.kind!=(e.Catalog_Kind.Type if len(parts)==3 else e.Catalog_Kind.Global) { continue }
         if owner!=nil { fmt.eprintln("Ambiguous declaration"); os.exit(2) }
         owner=&entry
