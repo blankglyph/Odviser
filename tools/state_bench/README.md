@@ -7,6 +7,8 @@ mkdir -p build
 odin build tools/state_bench -o:speed -out:build/state-query
 ./build/state-query tests/fixtures/state_access --coverage -target:windows_amd64 -define:PICK_LEFT=true
 ./build/state-query src engine.Job.exit_code
+./build/state-query tests/fixtures/state_query state_query.State.mode
+./build/state-query src --queries
 ./build/state-query src --gaps
 ```
 
@@ -15,6 +17,14 @@ Use the same target, defines and collections as the code under review. The host 
 ## Interpret the report
 
 The first line measures catalog creation, State indexing, retained State arena bytes and a sample of 200 lookups. A lookup includes whole-record replacements for a field. Changes to the set of sites can change the sampled targets.
+
+Named queries use the same `state_query` API available to the desktop. **All instances** includes local copies and every root of the declared field. **Global binding** shows operations on the variable itself. Mutating a field on a global does not reassign that variable.
+
+- The writer and reader totals count distinct procedures. A compound assignment counts in both. A whole-value replacement covers inline fields. Initializers, address-taking and package initialization stay outside writer totals.
+- Rows keep the source token, root and operation. A tuple shows a right-hand side only when the expressions pair one to one. Conditional and deferred markers describe the syntax. An unmarked operation can still be skipped at runtime.
+- A project gap can concern a different declaration. Possible destinations share the selected spelling and lack a resolved target. They stay outside the results. A direct query does not follow aliases or infer writes through calls, even when the project has no diagnostics.
+
+`--queries` times selection, combining direct accesses with replacements, and grouping the same 200 sampled targets by procedure. A second batch repeats the target with the largest direct list 200 times. Both p95 values are in microseconds and exclude printing, arena teardown and desktop rendering. `grouped_hits` counts occurrences across sampled queries. `rejected` counts unsuccessful selections across both batches.
 
 `--coverage` runs an independent syntax walk after timing. It checks active project procedures, excludes test and dependency bodies, and follows selected compile-time branches. Unknown branches contribute both arms. It counts each explicit selector destination once, including tuple and compound assignments. For example, `a.x, b.x = b.x, a.x` contributes two destinations. A match requires a write or read-write with a resolved declaration at the exact field token in the same procedure.
 
@@ -28,9 +38,9 @@ The first line measures catalog creation, State indexing, retained State arena b
 ```sh
 odin test tests -out:build/acceptance-tests
 python3 tools/state_bench/test_bench.py
-python3 tools/state_bench/run.py --project src --coverage --repeat 5
+python3 tools/state_bench/run.py --project src --coverage --queries --repeat 5
 ```
 
 The Python tests compile the valid fixture for Linux and Windows and check diagnostics on isolated partial sources. The runner copies Odin files into a temporary snapshot. Use `--target linux_amd64`, `--define NAME=VALUE` and `--collection NAME=PATH` to configure the project. Relative collection paths resolve inside the snapshot. External collection contents are outside its fingerprint.
 
-The runner saves samples in `build/state-bench/`. It checks for stable counts and runs the optional coverage audit in a separate process so audit allocations stay out of CPU and peak memory measurements. It also verifies generated record workloads of 10,000 and 100,000 lines with default configuration. For comparisons, use identical input snapshots, compiler and scope. Benchmarking each branch on its own changing source tree mixes workload changes with analyzer changes.
+The runner saves samples in `build/state-bench/`. It checks for stable counts and runs the optional coverage audit and grouped queries in separate processes so their allocations stay out of CPU and peak memory measurements. It also verifies generated record workloads of 10,000 and 100,000 lines with default configuration. For comparisons, use identical input snapshots, compiler and scope. Benchmarking each branch on its own changing source tree mixes workload changes with analyzer changes.

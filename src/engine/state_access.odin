@@ -22,7 +22,7 @@ State_Reader :: struct {
 }
 
 state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
-    append(&r.b.gaps,State_Gap{r.entry,location(node),reason})
+    append(&r.b.gaps,State_Gap{entry=r.entry,source=location(node),reason=reason})
 }
 
 state_local :: proc(r:^State_Reader,name:string) -> (State_Value,bool) {
@@ -55,7 +55,7 @@ state_global :: proc(r:^State_Reader,d:^Catalog_Entry,token:^ast.Node) -> State_
     return {typ=state_decl_type(r.b,d),root=.Global,offset=offset,path=d.name,target={d,""},token=token}
 }
 
-state_record_site :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind) {
+state_record_site :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,value:^ast.Expr=nil,assignment:^ast.Assign_Stmt=nil) {
     if v.token==nil || v.path=="" || v.path=="_" { return }
     replaced:^Catalog_Entry
     if kind==.Write || kind==.Read_Write { replaced=state_inline_record(v.typ) }
@@ -64,6 +64,7 @@ state_record_site :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind) 
     append(&r.b.sites,State_Site{
         entry=r.entry,source=location(v.token),target=v.target,kind=kind,
         root=v.root,root_offset=v.offset,path=v.path,replaced=replaced,
+        assignment=assignment,value=value,
         conditional=r.conditional,deferred=r.deferred,
     })
 }
@@ -261,7 +262,7 @@ state_literal :: proc(r:^State_Reader,lit:^ast.Comp_Lit,v:State_Value) {
         child:=v; child.token=token; child.target=m.target; child.typ=m.typ
         if m.target.owner!=nil && !m.uncertain {
             child.path=cat(v.path,".",m.route)
-            state_record_site(r,child,.Initialize)
+            state_record_site(r,child,.Initialize,value)
         } else if v.typ.element!=nil {
             child.typ=v.typ.element^; child.path=cat(v.path,"[]")
         } else if rec!=nil { state_gap(r,token,"Unresolved literal member") }

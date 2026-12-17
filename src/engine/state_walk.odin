@@ -11,7 +11,7 @@ state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool)
         token:=b.globals[{entry.file,entry.source.offset,entry.name}]
         if token==nil { state_gap(&r,nil,"Missing global declaration syntax"); return }
         v:=state_global(&r,entry,token)
-        state_record_site(&r,v,.Initialize)
+        state_record_site(&r,v,.Initialize,entry.value)
         state_rhs(&r,entry.value,v)
     case .Procedure:
         if entry.value==nil || entry.body==nil {
@@ -90,6 +90,34 @@ state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
     append(&r.locals,..bindings)
 }
 
+// Only the final selector is a destination. A failed receiver lookup or a
+// read on the same line is project evidence, not another possible store.
+state_assignment :: proc(r:^State_Reader,n:^ast.Assign_Stmt) {
+    kind:=State_Access_Kind.Write if n.op.text=="=" else State_Access_Kind.Read_Write
+    for lhs,i in n.lhs {
+        before:=len(r.b.gaps)
+        v:=state_value(r,lhs,true)
+        if v.target.owner==nil {
+            if sel,ok:=ast.unparen_expr(lhs).derived.(^ast.Selector_Expr); ok && sel.field!=nil {
+                if len(r.b.gaps)==before || r.b.gaps[len(r.b.gaps)-1].source!=location(sel.field) {
+                    state_gap(r,sel.field,"Unresolved assignment destination")
+                }
+                r.b.gaps[len(r.b.gaps)-1].destination=sel.field.name
+            }
+        }
+        rhs:^ast.Expr
+        if len(n.lhs)==len(n.rhs) { rhs=n.rhs[i] }
+        state_record_site(r,v,kind,rhs,n)
+    }
+    for rhs,i in n.rhs {
+        if _,literal:=ast.unparen_expr(rhs).derived.(^ast.Comp_Lit); literal && i<len(n.lhs) {
+            destination:=state_value(r,n.lhs[i],false)
+            destination.path=source_slice(r.entry.file,n.lhs[i])
+            state_rhs(r,rhs,destination)
+        } else { state_walk(r,rhs) }
+    }
+}
+
 state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
     if node==nil { return nil }
     r:=(^State_Reader)(visitor.data)
@@ -107,16 +135,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         // A named call argument is a parameter label, not a lexical read.
         state_walk(r,n.value)
     case ^ast.Value_Decl: state_declare(r,n)
-    case ^ast.Assign_Stmt:
-        kind:=State_Access_Kind.Write if n.op.text=="=" else State_Access_Kind.Read_Write
-        for lhs in n.lhs { state_record_site(r,state_value(r,lhs,true),kind) }
-        for rhs,i in n.rhs {
-            if _,literal:=ast.unparen_expr(rhs).derived.(^ast.Comp_Lit); literal && i<len(n.lhs) {
-                destination:=state_value(r,n.lhs[i],false)
-                destination.path=source_slice(r.entry.file,n.lhs[i])
-                state_rhs(r,rhs,destination)
-            } else { state_walk(r,rhs) }
-        }
+    case ^ast.Assign_Stmt: state_assignment(r,n)
     case ^ast.Block_Stmt:
         state_statements(r,n.stmts)
         resize(&r.locals,mark)

@@ -32,7 +32,14 @@ def sample(exe, source, work, options=()):
     return {**row, "peak_bytes": process["peak_bytes"], "cpu_ns": process["cpu_ns"]}
 
 
-def run(exe, path, lines, repeats, out, options=(), coverage=False):
+def grouped_sample(exe, source, work, options=()):
+    _, log = invoke(exe, source, work, [*options, "--queries"])
+    line = next(row for row in log.splitlines() if row.startswith("grouped_p95_us="))
+    values = dict(item.split("=") for item in line.split())
+    return {k: float(v) if "." in v else int(v) for k, v in values.items()}
+
+
+def run(exe, path, lines, repeats, out, options=(), coverage=False, queries=False):
     with tempfile.TemporaryDirectory(prefix="odviser-state-") as td:
         work = Path(td)
         source = work / "source"
@@ -61,6 +68,18 @@ def run(exe, path, lines, repeats, out, options=(), coverage=False):
         for key in ("catalog_ms", "state_ms", "retained_bytes", "peak_bytes", "query_p95_us"):
             values = [row[key] for row in results]
             print(f"  {key} {statistics.median(values):g} [{min(values):g}, {max(values):g}]")
+        if queries:
+            # Keep allocations from result grouping out of peak index measurements.
+            groups = []
+            for i in range(repeats):
+                row = grouped_sample(exe, source, work, options)
+                if row["rejected"] or row["grouped_hits"] != previous[-1]:
+                    raise ValueError(f"Grouped queries differ from raw samples: {row} vs {previous}")
+                groups.append(row)
+                print(json.dumps(dict(dataset=dataset, repeat=i+1, **row)), file=out, flush=True)
+            for key in ("grouped_p95_us", "large_p95_us", "large_hits"):
+                values = [row[key] for row in groups]
+                print(f"  {key} {statistics.median(values):g} [{min(values):g}, {max(values):g}]")
         if coverage:
             # The independent syntax walk would distort CPU and peak RSS samples.
             _, log = invoke(exe, source, work, [*options, "--coverage"])
@@ -80,6 +99,7 @@ def main():
     parser.add_argument("--collection", action="append", default=[], metavar="NAME=PATH",
                         help="relative paths resolve inside the project snapshot")
     parser.add_argument("--coverage", action="store_true", help="audit project assignments after timing")
+    parser.add_argument("--queries", action="store_true", help="also time grouped State queries separately")
     args = parser.parse_args()
     if args.repeat < 1 or not args.project.is_dir():
         parser.error("Choose an existing project and a positive repeat count")
@@ -100,9 +120,9 @@ def main():
         if options:
             metadata["options"] = options
         print(json.dumps(metadata), file=out)
-        run(exe, args.project, 0, args.repeat, out, options, args.coverage)
+        run(exe, args.project, 0, args.repeat, out, options, args.coverage, args.queries)
         for lines in (10000, 100000):
-            run(exe, args.project, lines, args.repeat, out)
+            run(exe, args.project, lines, args.repeat, out, queries=args.queries)
 
 
 if __name__ == "__main__":

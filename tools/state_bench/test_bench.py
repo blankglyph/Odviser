@@ -31,6 +31,27 @@ class StateBenchTests(unittest.TestCase):
             self.assertIn("gaps=0 ", log)
         self.assertNotIn("selectors=", self.bench(project))
 
+    def test_grouped_results_and_timing(self):
+        project = "tests/fixtures/state_query"
+        for target in ("linux_amd64", "windows_amd64"):
+            subprocess.run(["odin", "check", project, "-no-entry-point", f"-target:{target}"],
+                           cwd=ROOT, check=True)
+        log = self.bench(project, "state_query.State.mode")
+        self.assertIn("All instances · writers=2 readers=2 occurrences=13", log)
+        self.assertIn("state_query.edit  writes=3 reads=1", log)
+        self.assertIn("s.mode += 1", log)
+        self.assertIn("s^ = {} (whole-value replacement)", log)
+        self.assertIn("local.mode = 2", log)
+        self.assertIn("state_query.touch  writes=0 reads=0", log)
+        self.assertIn("Global binding · writers=1", self.bench(project, "state_query.other"))
+        self.assertIn("No direct writes found in this scope", self.bench(project, "state_query.Unused.never"))
+        log = self.bench(project, "--queries")
+        raw = dict(item.split("=") for item in log.splitlines()[0].split())
+        grouped = dict(item.split("=") for item in log.splitlines()[1].split())
+        self.assertEqual(grouped["grouped_hits"], raw["hits"])
+        self.assertEqual(grouped["rejected"], "0")
+        self.assertIn("large_p95_us", grouped)
+
     def test_missing_writes_with_successful_read_and_same_line_tuple(self):
         with tempfile.TemporaryDirectory() as tmp:
             # Intentionally incomplete editor input, separate from checked fixtures.
@@ -47,6 +68,10 @@ change :: proc(r: ^Row, x: ^Missing, p: ^int) {
             self.assertIn("indirect_stores=1", log)
             self.assertIn("missed=2  probe.change  Unresolved or ambiguous field", log)
             self.assertIn("main.odin:4:7", log)
+            result = self.bench(tmp, "probe.Row.value")
+            self.assertIn("unresolved selector destinations=2 same spelling=2", result)
+            self.assertEqual(result.count("Possible destination only"), 2)
+            self.assertIn("probe.change  writes=1 reads=1", result)
 
     def test_collection_and_conditional_scope(self):
         with tempfile.TemporaryDirectory() as tmp:

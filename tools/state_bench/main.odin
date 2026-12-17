@@ -1,4 +1,4 @@
-// Run with a source folder and optionally a target query, --gaps or --coverage.
+// Run with a source folder and optionally a target query, --gaps, --coverage or --queries.
 // No project metadata or caches are read or written by this driver.
 package main
 
@@ -12,7 +12,7 @@ import "core:time"
 import e "../../src/engine"
 
 usage :: proc() {
-    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
     os.exit(2)
 }
 
@@ -33,7 +33,7 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
             if !os.is_directory(path) { fmt.eprintln("Collection directory not found:",path); os.exit(2) }
             append(&cfg.collections,e.Collection{name,path})
         case:
-            if query!="" || arg=="" || strings.has_prefix(arg,"-") && arg!="--coverage" && arg!="--gaps" { usage() }
+            if query!="" || arg=="" || strings.has_prefix(arg,"-") && arg!="--coverage" && arg!="--gaps" && arg!="--queries" { usage() }
             query=arg
         }
     }
@@ -95,6 +95,7 @@ main :: proc() {
         for gap in idx.gaps { counts[gap.reason]+=1 }
         for reason,count in counts { fmt.printf("Partial · %s (%d)\n",reason,count) }
     }
+    if query=="--queries" { measure_queries(&idx,keys[:]); return }
     if query=="--coverage" {
         print_coverage(&idx,&cfg)
         return
@@ -121,19 +122,5 @@ main :: proc() {
     }
     if owner==nil { fmt.eprintln("Declaration not found"); os.exit(2) }
     field:=parts[2] if len(parts)==3 else ""
-    print :: proc(idx:^e.State_Index,id:int,parent:bool) {
-        s:=idx.sites[id]
-        fmt.printf("%s:%d:%d  %s  %v  %s%s%s%s\n",s.source.file,s.source.line,s.source.column,s.entry.name,
-            s.kind,s.path," (parent)" if parent else ""," (conditional)" if s.conditional else ""," (deferred)" if s.deferred else "")
-    }
-    target:=e.State_Target{owner,field}
-    if field!="" {
-        resolved,ok:=e.state_field_target(&idx,owner,field)
-        if !ok { fmt.eprintln("Field not found or ambiguous"); os.exit(2) }
-        target=resolved
-    }
-    for id in e.state_accesses(&idx,target) { print(&idx,id,false) }
-    if field!="" {
-        for id in e.state_parent_writes(&idx,target.owner) { print(&idx,id,true) }
-    }
+    print_query(&idx,{owner,field})
 }

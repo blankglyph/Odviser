@@ -21,10 +21,15 @@ State_Site :: struct {
     root:State_Root,
     root_offset:int, // declaration token, disambiguates shadowed locals
     path:string,     // display only, with promoted fields expanded
+    assignment:^ast.Assign_Stmt,
+    value:^ast.Expr, // nil for unpaired multi-results
     conditional,deferred:bool,
     replaced:^Catalog_Entry, // whole inline record, never a pointer assignment
 }
-State_Gap :: struct { entry:^Catalog_Entry, source:Source_Location, reason:string }
+State_Gap :: struct {
+    entry:^Catalog_Entry, source:Source_Location, reason:string,
+    destination:string, // unresolved assignment spelling, never a target identity
+}
 State_Options :: struct { include_tests,include_dependencies:bool, stop:^bool }
 State_Index :: struct {
     catalog:^Catalog,
@@ -35,8 +40,13 @@ State_Index :: struct {
     parents:map[^Catalog_Entry][dynamic]^Catalog_Entry,
     aliases:map[^Catalog_Entry]^Catalog_Entry,
     promoted:map[State_Target]State_Target,
+    records:[]^Catalog_Entry, // sorted declaration spans, including unused fields
+    owners:map[^Catalog_Entry]State_Query_Status,
+    scope:State_Scope,
     gaps:[]State_Gap,
-    incomplete,cancelled:bool,
+    by_destination:map[string][dynamic]State_Destination,
+    unresolved_destinations,unbound_stores:int,
+    ready,incomplete,cancelled:bool,
 }
 
 // Direct sites only. Callers can combine these IDs with state_parent_writes
@@ -49,39 +59,74 @@ state_accesses :: proc(index:^State_Index,target:State_Target) -> []int {
 // expression, dereference or positional initializer may share that start.
 // Reject conflicting targets rather than choosing one by sort order.
 state_target_at :: proc(index:^State_Index,file:string,offset:int) -> (State_Target,bool) {
+    target,status:=state_token_target(index,{file,offset})
+    if status!=.Ready { return {},false }
+    return target,true
+}
+
+state_token_target :: proc(index:^State_Index,token:State_Token) -> (State_Target,State_Query_Status) {
+    file,offset:=token.file,token.offset
+    found:State_Target
     lo,hi:=0,len(index.sites)
     for lo<hi {
         mid:=(lo+hi)/2
         s:=index.sites[mid].source
         if s.file<file || s.file==file && s.offset<offset { lo=mid+1 } else { hi=mid }
     }
-    found:State_Target
     for i:=lo;i<len(index.sites);i+=1 {
         s:=&index.sites[i]
         if s.source.file!=file || s.source.offset!=offset { break }
         if s.target.owner==nil { continue }
-        if found.owner!=nil && found!=s.target { return {},false }
+        if found.owner!=nil && found!=s.target { return {},.Ambiguous }
         found=s.target
     }
-    return found,found.owner!=nil
+    // Global declaration tokens are already initialization sites.
+    if found.owner!=nil { return found,index.owners[found.owner] }
+
+    // One pointer per record avoids materializing a map of every field.
+    // Top-level record declarations have disjoint source spans.
+    lo,hi=0,len(index.records)
+    for lo<hi {
+        mid:=(lo+hi)/2
+        s:=index.records[mid].source
+        if s.file<file || s.file==file && s.offset<=offset { lo=mid+1 } else { hi=mid }
+    }
+    if lo==0 { return {},.Invalid }
+    d:=index.records[lo-1]
+    if d.source.file!=file || offset>=d.source.end_offset { return {},.Invalid }
+    if status:=index.owners[d]; status!=.Ready { return {},status }
+    for f in state_structure(d).fields.list { for id in f.names {
+        if id.pos.offset==offset { return state_resolve_field(index,d,name_of(id)) }
+    } }
+    return {},.Invalid
 }
 
 // Resolve a type selection to the original declaration. Promoted spellings
 // are available for selectors actually seen in this snapshot.
 state_field_target :: proc(index:^State_Index,owner:^Catalog_Entry,name:string) -> (State_Target,bool) {
+    target,status:=state_resolve_field(index,owner,name)
+    if status!=.Ready { return {},false }
+    return target,true
+}
+
+state_resolve_field :: proc(index:^State_Index,owner:^Catalog_Entry,name:string) -> (State_Target,State_Query_Status) {
     d:=owner
     if alias,ok:=index.aliases[d]; ok { d=alias }
-    if d==nil || d.value==nil || name=="" || name=="_" { return {},false }
-    if target,ok:=index.promoted[{d,name}]; ok { return target,true }
+    if d==nil || d.value==nil || name=="" || name=="_" { return {},.Invalid }
+    if target,ok:=index.promoted[{d,name}]; ok {
+        if target.owner==nil { return {},.Ambiguous }
+        return target,.Ready
+    }
     record:=state_structure(d)
-    if record==nil || record.fields==nil { return {},false }
+    if record==nil || record.fields==nil { return {},.Invalid }
     found:=false
     for f in record.fields.list { for id in f.names {
         if name_of(id)!=name { continue }
-        if found { return {},false }
+        if found { return {},.Ambiguous }
         found=true
     } }
-    return {d,name},found
+    if !found { return {},.Invalid }
+    return {d,name},.Ready
 }
 
 // Walk the reverse containment graph only for the selected record. This avoids
@@ -136,7 +181,7 @@ state_global_names :: proc(b:^State_Builder,file:^ast.File,stmt:^ast.Stmt) {
 }
 
 build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
-    index:=State_Index{catalog=c}
+    index:=State_Index{catalog=c,scope={include_tests=options.include_tests,include_dependencies=options.include_dependencies}}
     if c==nil || c.syntax_pending || c.syntax_stale || c.cancelled {
         index.incomplete=true
         index.gaps=make([]State_Gap,1)
@@ -184,7 +229,16 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         return a.source.end_offset<b.source.end_offset
     })
     context.allocator=out
+    index.scope.target=c.build_target
+    index.scope.defines=c.build_defines
+    index.scope.excluded=c.excluded[:]
     index.gaps=slice.clone(b.gaps[:])
+    for &gap in index.gaps {
+        if gap.destination=="" { continue }
+        _,destinations,_,_:=map_entry(&index.by_destination,gap.destination)
+        append(destinations,State_Destination{&gap,.Possible})
+        index.unresolved_destinations+=1
+    }
     index.incomplete=len(index.gaps)>0
     index.sites=slice.clone(b.sites[:])
     for &s,i in index.sites {
@@ -193,21 +247,47 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         _,ids,_,_:=map_entry(&index.by_entry,s.entry); append(ids,i)
         if s.target.owner!=nil {
             _,sites,_,_:=map_entry(&index.by_target,s.target); append(sites,i)
+        } else if s.replaced==nil && (s.kind==.Write || s.kind==.Read_Write) {
+            // An indirect store such as p^ = 1 has no declared destination
+            // until the origin of p is established.
+            index.unbound_stores+=1
         }
         if s.replaced!=nil {
             _,sites,_,_:=map_entry(&index.replacements,s.replaced); append(sites,i)
         }
     }
+    // Only retain declaration identities for this generation. Dependency
+    // declarations can have accesses in project code even with bodies excluded.
+    for &d in c.entries {
+        if d.kind!=.Global && d.kind!=.Type { continue }
+        if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
+        if !d.active || d.test_file && !options.include_tests || d.conditional && choices[d.source]==.No {
+            index.owners[&d]=.Excluded
+        } else if b.names[{d.package_path,d.name}]!=&d {
+            index.owners[&d]=.Ambiguous
+        } else {
+            index.owners[&d]=.Ready
+        }
+    }
+    index.records=make([]^Catalog_Entry,len(b.records))
+    pos:=0
     for owner,record in b.records {
+        index.records[pos]=owner; pos+=1
         for child in record.inline_records {
             _,parents,_,_:=map_entry(&index.parents,child); append(parents,owner)
         }
     }
+    slice.sort_by(index.records,proc(a,b:^Catalog_Entry)->bool {
+        if a.source.file!=b.source.file { return a.source.file<b.source.file }
+        return a.source.offset<b.source.offset
+    })
     for d,typ in b.types {
         if d.kind==.Type && typ.record!=nil && typ.record!=d { index.aliases[d]=typ.record }
     }
     for target,member in b.promoted {
-        if member.target.owner!=nil && !member.uncertain { index.promoted[target]=member.target }
+        if member.uncertain { index.promoted[target]={} }
+        else if member.target.owner!=nil { index.promoted[target]=member.target }
     }
+    index.ready=true
     return index
 }
