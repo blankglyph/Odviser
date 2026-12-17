@@ -68,7 +68,7 @@ explorer_menu_items :: proc(a:^Editor,read_only:bool) -> []Explorer_Menu_Item {
         append(&items,{label=EXPLORER_OPEN_TAB_LABEL,action=.OpenTab,shortcut=EXPLORER_OPEN_TAB_SHORTCUT,
             enabled=target.kind!=.Declaration || view_selection_entry(a,target)!=nil})
     }
-    if !cleanup_tab_active(a) {
+    if !cleanup_tab_active(a) && state_page(a)==nil {
         if target.kind==.Declaration {
             symbol:=entry_documentation_target(a,view_selection_entry(a,target))
             append(&items,{label=documentation_action(a,symbol),action=.Documentation,enabled=symbol.key!="" && !a.protected_project})
@@ -151,7 +151,7 @@ pointer_menu_rect :: proc(pointer:e.Vec2,window_width,window_height,width,height
 Pointer_Action_Menu :: struct {
     position:e.Vec2,
     opened:ui.Frame_Index,
-    pressed:bool,
+    pressed,selected:int,
 }
 
 open_pointer_action_menu :: proc(a:^Editor,menu:^Pointer_Action_Menu,popup:Popup,mouse:gfx.Vector2) {
@@ -162,32 +162,51 @@ open_pointer_action_menu :: proc(a:^Editor,menu:^Pointer_Action_Menu,popup:Popup
 }
 
 pointer_action_menu :: proc(a:^Editor,menu:^Pointer_Action_Menu,w,h:i32,label:string,enabled:bool) -> bool {
+    return pointer_action_list(a,menu,w,h,{{label,enabled}})==1
+}
+
+Pointer_Action :: struct { label:string, enabled:bool }
+
+// One-based item indices keep a click tied to the row where it began.
+pointer_action_list :: proc(a:^Editor,menu:^Pointer_Action_Menu,w,h:i32,items:[]Pointer_Action) -> int {
     ctx:=&a.ui
-    width:=ctx.text_width(ctx.style.font,label)+4*MENU_PADDING+2*MENU_LABEL_PADDING
-    rect:=pointer_menu_rect(menu.position,w,h,width,MENU_ROW_HEIGHT+2*MENU_PADDING)
+    width:=i32(0)
+    for item in items { width=max(width,ctx.text_width(ctx.style.font,item.label)+4*MENU_PADDING+2*MENU_LABEL_PADDING) }
+    rect:=pointer_menu_rect(menu.position,w,h,width,i32(len(items))*MENU_ROW_HEIGHT+2*MENU_PADDING)
     outside_click:=!ui.contains(rect,ctx.mouse_pos) && (gfx.mouse_pressed(.LEFT) || gfx.mouse_pressed(.MIDDLE))
     if !gfx.focused() || menu.opened!=ctx.frame && (gfx.mouse_pressed(.RIGHT) || outside_click) {
         close_popup(a)
-        return false
+        return 0
     }
     padding:=ctx.style.padding
     ctx.style.padding=MENU_PADDING
     defer { ctx.style.padding=padding }
-    if !ui.begin_window(ctx,popup_title(a.popup),rect,{.NO_TITLE,.NO_CLOSE,.NO_RESIZE,.NO_SCROLL}) { return false }
+    if !ui.begin_window(ctx,popup_title(a.popup),rect,{.NO_TITLE,.NO_CLOSE,.NO_RESIZE,.NO_SCROLL}) { return 0 }
     defer ui.end_window(ctx)
     ui.draw_box(ctx,rect,ctx.style.colors[.BORDER])
-    row(ctx,min(MENU_ROW_HEIGHT,max(1,rect.h-2*MENU_PADDING)))
-    item:=ui.layout_next(ctx)
-    id:=ui.get_id(ctx,label)
-    if enabled {
-        ui.register_focus(ctx,id,item)
-        if gfx.key_pressed(.DOWN) || gfx.key_pressed(.UP) { ui.set_focus(ctx,id) }
-        if gfx.mouse_pressed(.LEFT) { menu.pressed=ui.pressed_over(ctx,item) }
+    if gfx.key_pressed(.DOWN) || gfx.key_pressed(.UP) {
+        step:=1 if gfx.key_pressed(.DOWN) else -1
+        next:=menu.selected-1
+        if next<0 && step<0 { next=0 }
+        for _ in 0..<len(items) {
+            next=(next+step+len(items))%len(items)
+            if items[next].enabled { menu.selected=next+1; ui.set_focus(ctx,ui.get_id(ctx,items[next].label)); break }
+        }
     }
-    menu_draw_row(ctx,item,label,"",enabled,enabled && (ui.hot(ctx,item) || ctx.focus_id==id))
-    chosen:=enabled && (menu.pressed && ui.released_over(ctx,item) || gfx.key_pressed(.RETURN) || gfx.key_pressed(.KP_ENTER))
-    if gfx.mouse_released(.LEFT) { menu.pressed=false }
-    if chosen { close_popup(a) }
+    chosen:=0
+    for action,i in items {
+        item:=ui.Rect{rect.x+MENU_PADDING,rect.y+MENU_PADDING+i32(i)*MENU_ROW_HEIGHT,max(1,rect.w-2*MENU_PADDING),MENU_ROW_HEIGHT}
+        id:=ui.get_id(ctx,action.label)
+        if action.enabled {
+            ui.register_focus(ctx,id,item)
+            if ui.pressed_over(ctx,item) { menu.pressed=i+1 }
+            enter:=(gfx.key_pressed(.RETURN) || gfx.key_pressed(.KP_ENTER)) && (ctx.focus_id==id || ctx.focus_id==0 && i==0)
+            if menu.pressed==i+1 && ui.released_over(ctx,item) || enter { chosen=i+1 }
+        }
+        menu_draw_row(ctx,item,action.label,"",action.enabled,action.enabled && (ui.hot(ctx,item) || ctx.focus_id==id))
+    }
+    if gfx.mouse_released(.LEFT) { menu.pressed=0 }
+    if chosen>0 { close_popup(a) }
     return chosen
 }
 

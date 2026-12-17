@@ -17,6 +17,7 @@ Workspace_Tab_State :: struct {
     initial_navigation:bool,
     mode,preferred_mode:View_Mode,
     map_kind:Tab_Action,
+    state_target:Maybe(State_Key) `json:"state_target,omitempty"`,
     graph:Maybe(Nav_Location),
     selection:View_Selection,
     navigation:[dynamic]Nav_Location,
@@ -114,6 +115,12 @@ capture_workspace_tab :: proc(a:^Editor,i:int,active_bookmark:^Nav_Location) -> 
     page:=&tab.content
     if i==a.tabs.active { page=&a.tab_content }
     title:=tab.title
+    if p:=tab.state_page; p!=nil {
+        if i==a.tabs.active { title,_=editor_tab_caption(a) }
+        saved:=Workspace_Tab_State{title=title,mode=.Source,preferred_mode=page.preferred_view_mode,definition_links=true,map_kind=.State}
+        if p.key.owner!="" && !filepath.is_abs(p.key.file) { saved.state_target=p.key }
+        return saved
+    }
     selection:View_Selection
     scroll,outline:=tab.source_scroll,tab.outline_scroll
     graph:Maybe(Nav_Location)
@@ -299,6 +306,11 @@ stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
         case .Overview: tab.map_kind=.Overview; tab.symbol=ui.Icon.BRAND
         case .Packages: tab.map_kind=.Packages; tab.symbol=Catalog_Tree_Kind.Directory
         case .MemoryOverview: tab.map_kind=.MemoryOverview; tab.symbol=ui.Icon.MEMORY
+        case .State:
+            tab.map_kind=.State; tab.symbol=ui.Icon.SEARCH; tab.workspace_tab=nil
+            p:=new_state_page(); tab.state_page=p
+            if key,ok:=saved.state_target.?; ok { set_state_key(p,key); p.paused=true }
+            else { p.error="Select a field or global again to reopen this search." }
         }
         append(&a.tabs.items,tab)
     }

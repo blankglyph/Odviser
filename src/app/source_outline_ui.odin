@@ -8,6 +8,18 @@ import e "../engine"
 
 SOURCE_OUTLINE_ROW_HEIGHT :: i32(CATALOG_TREE_ROW_HEIGHT)
 
+state_outline_selection :: proc(a:^Editor,index:int) -> State_Request {
+    symbols:=a.source_outline.symbols
+    if index<0 || index>=len(symbols) || !strings.has_suffix(a.source_view_content.file,".odin") { return {} }
+    s:=symbols[index]
+    if s.catalog_kind!=.Global { return {} }
+    if s.parent>=0 {
+        if symbols[s.parent].kind!="Struct" && symbols[s.parent].kind!="Raw Union" { return {} }
+        return {file=s.source.file,offset=s.source.offset}
+    }
+    return {file=s.source.file,global_name=s.name}
+}
+
 source_outline_container :: proc(a:^Editor) -> ^ui.Container {
     ui.push_id(&a.ui,"Source sidebar"); defer ui.pop_id(&a.ui)
     return ui.get_container(&a.ui,"Symbols")
@@ -25,6 +37,10 @@ source_outline_ui :: proc(a:^Editor) {
     }
     row(ctx,22); ui.label(ctx,fit_text(filepath.base(content.file),a.right_width-24,16))
     row(ctx,22); ui.label(ctx,fmt.tprintf("%d symbols / Click to jump",len(outline.symbols)))
+    if selection:=state_outline_selection(a,outline.selected-1); selection.file!="" {
+        row(ctx,26)
+        if button(ctx,STATE_ACTION) { state_request(a,selection) }
+    }
     if outline.error!="" { row(ctx,42); ui.text(ctx,outline.error if c_source_path(content.file) || e.asm_source_path(content.file) || e.ld_source_path(content.file) else "Some symbols may be missing: source has syntax errors.") }
     can_expand,can_collapse:=false,false
     for symbol in outline.symbols {
@@ -67,7 +83,7 @@ source_outline_ui :: proc(a:^Editor) {
         if ui.button_pressed(ctx,jump_id,target) { source_outline_jump(a,index) }
         if a.popup==.None && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,target) {
             source_outline_jump(a,index)
-            request_documentation_menu(a)
+            request_documentation_menu(a,state=state_outline_selection(a,index))
         }
 
         ui.list_row_background(ctx,rect,outline.selected==index+1,ctx.focus_id==jump_id)

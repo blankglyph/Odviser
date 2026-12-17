@@ -67,7 +67,7 @@ main_menu_enabled :: proc(a:^Editor,command:Menu_Command) -> bool {
     case .MemoryOverview: return memory_overview_available(a)
     case .Relationships,.VisualCode,.Source:
         // Switching projections needs the current bookmark's resolved selection.
-        if cleanup_tab_active(a) || a.workspace_to_restore!=nil && a.tabs.items[a.tabs.active].workspace_tab!=nil { return false }
+        if cleanup_tab_active(a) || state_page(a)!=nil || a.workspace_to_restore!=nil && a.tabs.items[a.tabs.active].workspace_tab!=nil { return false }
         if command==.Relationships { return relationships_view_available(a) }
         if command==.VisualCode { return visual_code_view_available(a) }
         return true

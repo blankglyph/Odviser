@@ -1,0 +1,155 @@
+package main
+
+import "core:fmt"
+import "core:mem"
+import "core:path/filepath"
+import "core:strings"
+import e "../engine"
+
+State_Filters :: struct { writes,reads,initializers,addresses,local,gaps:bool }
+State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion }
+State_Row :: struct {
+    kind:State_Row_Kind,
+    index:int, // group (-1 for package), occurrence, gap or exclusion
+    count:int,
+}
+
+state_group :: proc(p:^State_Page,index:int) -> ^e.State_Group {
+    if index<0 { return &p.result.package_initialization }
+    return &p.result.procedures[index]
+}
+
+state_visible :: proc(f:State_Filters,s:^e.State_Site) -> bool {
+    if !f.local && s.root==.Local { return false }
+    switch s.kind {
+    case .Write: return f.writes
+    case .Read_Write: return f.writes || f.reads
+    case .Read: return f.reads
+    case .Initialize: return f.initializers
+    case .Address: return f.addresses
+    }
+    return false
+}
+
+// Rebuild on query, filter or expansion changes only. Drawing and resizing
+// address visible rows directly, without scanning the result or the project.
+state_filter_rows :: proc(p:^State_Page) {
+    context.allocator=mem.dynamic_arena_allocator(&p.arena)
+    previous:=State_Row{index= -2}
+    if p.selected>=0 && p.selected<len(p.rows) { previous=p.rows[p.selected] }
+    clear(&p.rows)
+    p.visible_procedures=0; p.visible_sites=0
+    q:=&p.result
+    if p.filters.gaps {
+        name:=q.target.field if q.target.field!="" else q.target.owner.name
+        for gap,i in q.project_gaps {
+            if gap.destination==name { append(&p.rows,State_Row{.Candidate,i,0}) }
+        }
+        for gap,i in q.project_gaps {
+            if gap.destination!=name { append(&p.rows,State_Row{.Gap,i,0}) }
+        }
+        for _,i in q.scope.excluded { append(&p.rows,State_Row{.Exclusion,i,0}) }
+    } else {
+        for i in -1..<len(q.procedures) {
+            group:=state_group(p,i)
+            head:=len(p.rows)
+            count:=0
+            folded:=p.folded[group.entry]
+            for pos in group.indices {
+                s:=q.occurrences[pos].site
+                if !state_visible(p.filters,s) { continue }
+                if count==0 { append(&p.rows,State_Row{.Group,i,0}) }
+                count+=1
+                if !folded { append(&p.rows,State_Row{.Site,pos,0}) }
+            }
+            if count==0 { continue }
+            p.rows[head].count=count
+            p.visible_sites+=count
+            if i>=0 { p.visible_procedures+=1 }
+        }
+    }
+    p.selected=0
+    for r,i in p.rows {
+        if r.kind==previous.kind && r.index==previous.index { p.selected=i; break }
+    }
+    p.reveal=true
+}
+
+state_row_source :: proc(p:^State_Page,row:State_Row) -> e.Source_Location {
+    switch row.kind {
+    case .Site: return p.result.occurrences[row.index].site.source
+    case .Candidate,.Gap: return p.result.project_gaps[row.index].source
+    case .Group,.Exclusion:
+    }
+    return {}
+}
+
+state_activate_row :: proc(a:^Editor,p:^State_Page,index:int,new_tab:bool) {
+    if index<0 || index>=len(p.rows) { return }
+    p.selected=index
+    r:=p.rows[index]
+    if r.kind==.Group {
+        context.allocator=mem.dynamic_arena_allocator(&p.arena)
+        d:=state_group(p,r.index).entry
+        p.folded[d]=!p.folded[d]
+        state_filter_rows(p)
+        return
+    }
+    loc:=state_row_source(p,r)
+    if loc.file=="" || loc.line<=0 {
+        a.status="No source span is available for this item."
+        return
+    }
+    a.tabs.request={kind=.StateSite,definition={source=loc},new_source_tab=new_tab}
+}
+
+state_site_text :: proc(row:e.State_Occurrence) -> (code,detail:string) {
+    s:=row.site
+    action:="Write"
+    switch s.kind {
+    case .Read: action="Read"
+    case .Write:
+    case .Read_Write: action="Read + write"
+    case .Initialize: action="Initialize"
+    case .Address: action="Address"
+    }
+    if row.evidence==.Whole_Value { action="Whole-value replacement" }
+    code=s.path
+    if s.assignment!=nil {
+        for lhs in s.assignment.lhs {
+            if lhs.pos.offset<=s.source.offset && s.source.offset<lhs.end.offset {
+                code=e.source_slice(s.entry.file,lhs)
+                break
+            }
+        }
+    }
+    if s.kind==.Address { code=fmt.tprintf("&%s",code) }
+    if row.op!="" || row.rhs!="" {
+        code=fmt.tprintf("%s %s %s",code,row.op if row.op!="" else "=",short_text(row.rhs,220))
+    }
+    for sep in ([]string{"\n","\r","\t"}) { code,_=strings.replace_all(code,sep," ",context.temp_allocator) }
+    detail=fmt.tprintf("%s · %v%s%s",action,s.root," · conditional" if s.conditional else ""," · deferred" if s.deferred else "")
+    return
+}
+
+state_row_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
+    q:=&p.result
+    switch r.kind {
+    case .Group:
+        d:=state_group(p,r.index).entry
+        label="Package initialization" if d==nil else fmt.tprintf("%s.%s",d.package_name,d.name)
+        detail=fmt.tprintf("%d site%s",r.count,"" if r.count==1 else "s")
+    case .Site: label,detail=state_site_text(q.occurrences[r.index])
+    case .Candidate,.Gap:
+        gap:=q.project_gaps[r.index]
+        label=gap.reason
+        detail="Possible destination · spelling only" if r.kind==.Candidate else "Project diagnostic"
+        if gap.entry!=nil { label=fmt.tprintf("%s · %s",gap.entry.name,gap.reason) }
+    case .Exclusion:
+        x:=q.scope.excluded[r.index]
+        label=x.path; detail=fmt.tprintf("Excluded · %v",x.reason)
+    }
+    loc:=state_row_source(p,r)
+    if loc.file!="" { detail=fmt.tprintf("%s:%d · %s",filepath.base(loc.file),loc.line,detail) }
+    return
+}

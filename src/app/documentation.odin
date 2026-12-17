@@ -180,29 +180,44 @@ documentation_panel :: proc(a:^Editor) {
 
 // Delay opening until the Source or Outline window has ended, so a menu
 // always has the same root ID regardless of which row opened it.
-request_documentation_menu :: proc(a:^Editor,link:=0) {
+request_documentation_menu :: proc(a:^Editor,link:=0,state:=State_Request{}) {
+    a.state_explorer.menu=state
     a.documentation_link=link
     a.documentation_menu.opened= -1
     a.popup=.DocumentationMenu
+}
+
+STATE_ACTION :: "Find state writers"
+
+documentation_actions :: proc(a:^Editor,w,h:i32,label:string,enabled:bool) -> bool {
+    items:=[2]Pointer_Action{{label,enabled},{STATE_ACTION,true}}
+    count:=1 if a.state_explorer.menu.file=="" else 2
+    chosen:=pointer_action_list(a,&a.documentation_menu,w,h,items[:count])
+    if chosen==2 { state_request(a,a.state_explorer.menu) }
+    return chosen==1
 }
 
 documentation_menu_ui :: proc(a:^Editor,w,h:i32) {
     if a.documentation_menu.opened<0 {
         open_pointer_action_menu(a,&a.documentation_menu,.DocumentationMenu,gfx.Vector2(a.ui.mouse_pos))
     }
+    if type_root_view(a) && a.state_explorer.menu.file!="" {
+        if pointer_action_menu(a,&a.documentation_menu,w,h,STATE_ACTION,true) { state_request(a,a.state_explorer.menu) }
+        return
+    }
     if a.documentation_link>0 {
         links:=&a.source_links
         if !links.ready || links.catalog!=a.catalog { close_popup(a); return }
         d:=links.targets[a.documentation_link-1]
         if d.name=="" { close_popup(a); return }
-        if pointer_action_menu(a,&a.documentation_menu,w,h,fmt.tprintf("Document %s",d.name),!a.protected_project) {
+        if documentation_actions(a,w,h,fmt.tprintf("Document %s",d.name),!a.protected_project) {
             source_follow_definition(a,d)
             if a.source_view_content.whole_file && a.source_location==d.source { show_documentation(a) }
         }
         return
     }
     target:=selected_documentation_target(a)
-    if pointer_action_menu(a,&a.documentation_menu,w,h,documentation_action(a,target),target.key!="" && !a.protected_project) {
+    if documentation_actions(a,w,h,documentation_action(a,target),target.key!="" && !a.protected_project) {
         show_documentation(a)
     }
 }
@@ -210,6 +225,10 @@ documentation_menu_ui :: proc(a:^Editor,w,h:i32) {
 // Prefer a declaration under the pointer, then a reference, then the enclosing
 // declaration. Clicking inside a file must keep its tab and scroll position.
 source_symbol_pointer :: proc(a:^Editor,line,offset:int,word:string,right:bool) {
+    state:State_Request
+    if right && word!="" && offset>=0 && strings.has_suffix(a.source_view_content.file,".odin") {
+        state={file=a.source_view_content.file,offset=offset}
+    }
     hit,owner:= -1,-1
     for s,i in a.source_outline.symbols {
         loc:=s.source
@@ -232,11 +251,11 @@ source_symbol_pointer :: proc(a:^Editor,line,offset:int,word:string,right:bool) 
                 if s.catalog_kind==.Import && s.name==word { hit=i; break }
             }
         } else if d.name!="" && (a.source_view_content.whole_file || d.source!=a.source_view_selection.entry_source) {
-            request_documentation_menu(a,offset+1)
+            request_documentation_menu(a,offset+1,state)
             return
         }
     }
     if hit<0 { hit=owner }
     if hit>=0 { source_outline_jump(a,hit,reveal=false) }
-    if right { request_documentation_menu(a) }
+    if right { request_documentation_menu(a,state=state) }
 }

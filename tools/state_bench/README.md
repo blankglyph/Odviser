@@ -44,3 +44,11 @@ python3 tools/state_bench/run.py --project src --coverage --queries --repeat 5
 The Python tests compile the valid fixture for Linux and Windows and check diagnostics on isolated partial sources. The runner copies Odin files into a temporary snapshot. Use `--target linux_amd64`, `--define NAME=VALUE` and `--collection NAME=PATH` to configure the project. Relative collection paths resolve inside the snapshot. External collection contents are outside its fingerprint.
 
 The runner saves samples in `build/state-bench/`. It checks for stable counts and runs the optional coverage audit and grouped queries in separate processes so their allocations stay out of CPU and peak memory measurements. It also verifies generated record workloads of 10,000 and 100,000 lines with default configuration. For comparisons, use identical input snapshots, compiler and scope. Benchmarking each branch on its own changing source tree mixes workload changes with analyzer changes.
+
+## Desktop latency
+
+Run `python3 tools/state_bench/desktop.py --repeat 5` from the repository root. The opt-in desktop test uses a disposable copy of Odviser's `src`, SDL's dummy video driver and software rendering at 1440 × 920. It clicks **Find state writers** in Outline for `engine.Job.exit_code` and checks that the six stores appear under one writer. Set `--project` to the same frozen Odviser source directory for both versions.
+
+The test starts after the catalog is available. It measures from pointer input through presentation of the first result, including the 60 Hz frame cap. It repeats with a second State tab sharing the index. Three modes cover attached syntax, a cached catalog awaiting syntax, and attached syntax with Memory preload running. The preload run uses the existing Memory service without its disk cache. State never starts that service itself.
+
+The Source and results frame samples measure CPU time before presentation for 20 idle frames. The test checks that idle frames add no State queries or builds. The JSONL file in `build/state-bench/` includes the dataset fingerprint, timing samples, syntax status and whether Memory was pending when results appeared.

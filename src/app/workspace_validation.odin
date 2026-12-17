@@ -1,6 +1,7 @@
 package main
 
 import "core:encoding/json"
+import "core:os"
 import "core:reflect"
 import e "../engine"
 import ui "../ui"
@@ -97,7 +98,10 @@ valid_workspace_tab :: proc(tab:^Workspace_Tab_State) -> bool {
        tab.source_pane<0 || tab.source_pane>DOCUMENTATION_TAB || !valid_workspace_source(tab.source_location) ||
        tab.source_line< -1 || tab.source_line>1<<24 || tab.source_target<0 || tab.source_target>1<<24 ||
        !valid_workspace_scroll(tab.source_scroll) || !valid_workspace_scroll(tab.outline_scroll) { return false }
-    if tab.map_kind!=.None && tab.map_kind!=.Overview && tab.map_kind!=.Packages && tab.map_kind!=.MemoryOverview { return false }
+    if tab.map_kind==.State {
+        if tab.mode!=.Source || tab.graph!=nil { return false }
+        if key,ok:=tab.state_target.?; ok && (key.file=="" || key.owner=="" || os.is_absolute_path(key.file) || !workspace_relative_path(key.file)) { return false }
+    } else if tab.state_target!=nil || tab.map_kind!=.None && tab.map_kind!=.Overview && tab.map_kind!=.Packages && tab.map_kind!=.MemoryOverview { return false }
     if kind,ok:=tab.outline_symbol_kind.?; ok && !reflect.enum_value_has_name(kind) { return false }
     if graph,ok:=tab.graph.?; ok {
         if !valid_workspace_location(&graph) || !workspace_graph_matches(graph.kind,tab.mode) { return false }

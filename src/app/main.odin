@@ -134,6 +134,7 @@ Editor_Workspace :: struct {
     reset_path_search:bool,
     viewing:bool,
     index_job,process_job:^e.Job,
+    state_explorer:State_Explorer,
     index_completion_until:f64,
     index_completion_was_syntax:bool,
     pending_index_edit:Index_Edit_View,

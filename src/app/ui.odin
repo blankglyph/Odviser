@@ -1172,6 +1172,7 @@ panel_dividers :: proc(a:^Editor,w,h:f32) -> [Panel_Divider]ui.Splitter {
     left,right,bottom:=i32(a.left_width),i32(w-a.right_width),i32(h-bottom_panel_height(a,h)-24)
     size :: ui.SPLITTER_WIDTH
     height:=max(0,i32(h)-68)
+    if state_page(a)!=nil { return {.None={},.Explorer={{left-size,44,size,height},true},.Inspector={},.Bottom={}} }
     return {
         .None={},
         .Explorer={{left-size,44,size,height},true},
@@ -1262,6 +1263,7 @@ ui_frame :: proc(a:^Editor) {
     if !a.framed { frame_graph(a,false); a.framed=true }
     service_index_job(a)
     service_memory_preload(a)
+    service_state(a)
     service_memory_scope(a)
     service_pending_catalog_save(a)
     service_source_scan(a,gfx.focused())
@@ -1292,11 +1294,17 @@ ui_frame :: proc(a:^Editor) {
     explorer_context_menu_capture_input(a)
     profile_mark(a,.Prepare)
     if !popup_at_start && a.popup==.None && a.splitter==.None { update_canvas_motion(a) } else { a.canvas_middle_drag=false }
-    toolbar(a,w); editor_tabs_ui(a)
-    if !cleanup_tab_active(a) { graph_header(a); node_controls_ui(a) }
+    toolbar(a,w)
+    saved_width:=a.graph_workspace.width
+    if state_page(a)!=nil { a.graph_workspace.width=max(1,w-a.graph_workspace.x) }
+    editor_tabs_ui(a)
+    a.graph_workspace.width=saved_width
+    if !cleanup_tab_active(a) && state_page(a)==nil { graph_header(a); node_controls_ui(a) }
     profile_mark(a,.Header)
     catalog_panel(a,h); profile_mark(a,.Explorer)
-    if cleanup_tab_active(a) {
+    if p:=state_page(a); p!=nil {
+        state_explorer_ui(a,p,w,h)
+    } else if cleanup_tab_active(a) {
         cleanup_review_ui(a,w,h)
     } else {
         if source_memory_active(a) { source_memory_prepare(a) }

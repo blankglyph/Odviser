@@ -148,7 +148,7 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
         }
         a.source_view_reset_scroll=false
     }
-    memory_active:=source_memory_active(a)
+    memory_active:=state_page(a)==nil && source_memory_active(a)
     v:=&a.memory_view
     if memory_active && a.source_memory.verified && v.reveal_source && v.cursor<len(v.trace.steps) {
         v.reveal_source=false
@@ -285,11 +285,11 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     else if hovered.source.file!="" { links.hovered=true; source_definition_tooltip(a,body,hovered) }
 }
 
-source_follow_definition :: proc(a:^Editor,d:Source_Definition,new_tab:=false) {
-    if a.catalog==nil || d.source.file=="" { return }
+source_follow_definition :: proc(a:^Editor,d:Source_Definition,new_tab:=false) -> bool {
+    if a.catalog==nil || d.source.file=="" { return false }
     expected,ok:=indexed_source_text(a.catalog,d)
     stale :: "The source has changed. Refresh the index to follow this link."
-    if !ok || d.source.offset<0 || d.source.offset>=len(expected) { a.status=stale; return }
+    if !ok || d.source.offset<0 || d.source.offset>=len(expected) { a.status=stale; return false }
     // Validate the actual bytes once, before replacing the current document
     // or creating a tab. Never replay an offset against a newer file.
     buffer:=source_buffer_new()
@@ -297,7 +297,7 @@ source_follow_definition :: proc(a:^Editor,d:Source_Definition,new_tab:=false) {
     if err!="" || string(data)!=expected {
         source_buffer_release(&buffer)
         a.status=err if err!="" else stale
-        return
+        return false
     }
     if new_tab { new_editor_tab(a) }
     _=begin_catalog_selection(a,.Source,nil,true)
@@ -320,6 +320,7 @@ source_follow_definition :: proc(a:^Editor,d:Source_Definition,new_tab:=false) {
             break
         }
     }
+    return true
 }
 
 source_reveal_location :: proc(a:^Editor,source:e.Source_Location,exact:=true) {
