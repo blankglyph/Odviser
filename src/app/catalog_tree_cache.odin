@@ -303,7 +303,7 @@ catalog_tree_build_hierarchy :: proc(a:^Editor,cache:^Catalog_Tree_Cache) {
 catalog_tree_project_matches :: proc(a:^Editor,cache:^Catalog_Tree_Cache,filtering:bool) {
     for &node in cache.nodes {
         node.visible=node.physical && !filtering
-        node.first_match=0; node.visible_children=false
+        node.first_match=0; node.visible_count=0
     }
     foreign_tree_project(a,cache,filtering)
     mem.zero_slice(cache.entry_matches)
@@ -315,13 +315,13 @@ catalog_tree_project_matches :: proc(a:^Editor,cache:^Catalog_Tree_Cache,filteri
         node.visible=true
         if cache.catalog.entries[entry].kind==.Package { continue }
         if node.first_match==0 { node.first_match=entry+1 }
-        node.visible_children=true
+        node.visible_count+=1
     }
     for index:=len(cache.nodes)-1; index>=0; index-=1 {
         node:=&cache.nodes[index]
         if node.visible && node.parent>=0 {
             cache.nodes[node.parent].visible=true
-            cache.nodes[node.parent].visible_children=true
+            cache.nodes[node.parent].visible_count+=1
         }
     }
     cache.filtering=filtering; cache.projection_valid=true; cache.rows_valid=false
@@ -418,7 +418,7 @@ catalog_tree_cached_row :: proc(cache:^Catalog_Tree_Cache,index,depth:int,expand
     extra:=cache.reveal_entry
     has_extra:=extra>=0 && cache.entry_nodes[extra]==index+1
     extra_leaf:=has_extra && cache.catalog.entries[extra].kind!=.Package
-    row.has_children=node.visible_children || node.revealed_children || extra_leaf
+    row.has_children=node.visible_count>0 || node.revealed_children || extra_leaf
     row.expanded=row.has_children && catalog_tree_branch_open(node,expanded.states,cache.filtering)
     if row.kind==.File {
         if cache.filtering || !node.physical {

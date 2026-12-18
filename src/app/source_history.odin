@@ -52,6 +52,16 @@ source_history_at_current :: proc(a:^Editor) -> bool {
            p.document.source_view_content==a.source_view_content
 }
 
+source_history_buttons :: proc(a:^Editor) -> int {
+    history:=&a.source_history
+    current:=source_history_at_current(a)
+    back:=ui.action_button(&a.ui,"Back",current && history.index>0)
+    forward:=ui.action_button(&a.ui,"Forward",current && history.index+1<len(history.entries))
+    if back { return -1 }
+    if forward { return 1 }
+    return 0
+}
+
 source_history_record :: proc(a:^Editor,scroll:ui.Vec2) {
     if !a.source_view_content.available && a.source_view_selection.kind!=.Container { return }
     h:=&a.source_history

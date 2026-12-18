@@ -31,7 +31,8 @@ Catalog_Tree_Node :: struct {
     foreign_matches:[dynamic]int,
     default_expanded: bool,
     children: [dynamic]int,
-    physical, visible, visible_children, revealed, revealed_children: bool,
+    physical, visible, revealed, revealed_children: bool,
+    visible_count:int, // Direct items or symbols in the current filter projection.
     first_match: int, // One-based catalog index of the first matching declaration.
 }
 

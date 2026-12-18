@@ -75,7 +75,7 @@ foreign_tree_project :: proc(a:^Editor,cache:^Catalog_Tree_Cache,filtering:bool)
         if node.foreign_file.language==.Odin { continue }
         clear(&node.foreign_matches)
         node.visible=foreign_tree_matches(a,node.row.source_file,node.foreign_file,filtering,&node.foreign_matches)
-        node.visible_children=len(node.foreign_matches)>0
+        node.visible_count=len(node.foreign_matches)
         cache.foreign_count+=len(node.foreign_matches)
     }
 }

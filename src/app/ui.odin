@@ -284,6 +284,12 @@ graph_header :: proc(a:^Editor) {
     ctx:=&a.ui; r:=a.graph_workspace; r.y=44+EDITOR_TAB_BAR_HEIGHT
     r.height=96+graph_header_extra_height(a,r.width)
     if panel(ctx,"Graph tabs",r) {
+        if directory_view_active(a) {
+            history_step:=directory_header(a)
+            ui.end_window(ctx)
+            if history_step!=0 { source_history_move(a,history_step) }
+            return
+        }
         modes:=[?]ui.Radio_Option(View_Mode){
             {value=.Relationships,label="Relationships",disabled=!main_menu_enabled(a,.Relationships)},
             {value=.VisualCode,label="Visual Code",disabled=!main_menu_enabled(a,.VisualCode)},
@@ -293,10 +299,7 @@ graph_header :: proc(a:^Editor) {
         if a.view_mode==.Source {
             content:=a.source_view_content
             ui.layout_row(ctx,[]i32{55,74,52,-1},24)
-            history:=&a.source_history
-            current:=source_history_at_current(a)
-            back:=ui.action_button(ctx,"Back",current && history.index>0)
-            forward:=ui.action_button(ctx,"Forward",current && history.index+1<len(history.entries))
+            history_step:=source_history_buttons(a)
             find_options:=ui.Options{.ALIGN_CENTER}
             if !content.available { find_options+={.NO_INTERACT} }
             if a.source_find.open { find_options+={.PRIMARY} }
@@ -308,21 +311,16 @@ graph_header :: proc(a:^Editor) {
                 relative,ok:=e.relative_path(a.root,content.file,context.temp_allocator); if !ok { relative=content.file }
                 ui.label(ctx,fit_text(fmt.tprintf("%s  /  %s",relative,content.title),max(0,r.width-216),16))
             } else { ui.label(ctx,"Choose a file or declaration in the Explorer") }
-            if a.explorer_selected_kind==.Directory && a.explorer_selected_path!="" && same_path(a.explorer_selected_path,a.root) {
-                row(ctx); if ui.action_button(ctx,"Memory overview",memory_overview_available(a)) { a.tabs.request={kind=.MemoryOverview} }
-            } else {
-                label :: "Definition links"
-                links:=24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label)
-                if source_memory_available(a) {
-                    links=clamp(ui.get_layout(ctx).body.w-ctx.style.spacing-memory_button_width(ctx),24,links)
-                }
-                ui.layout_row(ctx,{links,-1},24)
-                if .CHANGE in ui.checkbox(ctx,label,&a.definition_links_enabled) { a.persistence.workspace_dirty=true }
-                if source_memory_available(a) { memory_mode_controls(a) }
+            label :: "Definition links"
+            links:=24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label)
+            if source_memory_available(a) {
+                links=clamp(ui.get_layout(ctx).body.w-ctx.style.spacing-memory_button_width(ctx),24,links)
             }
+            ui.layout_row(ctx,{links,-1},24)
+            if .CHANGE in ui.checkbox(ctx,label,&a.definition_links_enabled) { a.persistence.workspace_dirty=true }
+            if source_memory_available(a) { memory_mode_controls(a) }
             ui.end_window(ctx)
-            if back { source_history_move(a,-1) }
-            if forward { source_history_move(a,1) }
+            if history_step!=0 { source_history_move(a,history_step) }
             return
         }
         if a.view_mode==.Relationships {

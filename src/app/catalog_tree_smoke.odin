@@ -96,13 +96,13 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
     case 3,7,16,19,24,28,41: smoke_button(.LEFT,false)
     case 6: catalog_explorer_smoke_click(a,catalog_explorer_smoke_root,true)
     case 8:
-        catalog_explorer_smoke_workspace_key=strings.clone(a.view_key)
         catalog_explorer_smoke_hover(a,catalog_explorer_smoke_root,false)
     case 9,10,11,12:
         second:=step==10 || step==12
         smoke_button(.LEFT,true,2 if second else 1)
         smoke_button(.LEFT,false)
     case 13:
+        focus_declaration(a,&a.catalog.entries[catalog_explorer_smoke_entry_index])
         // Expand the target's ancestor path without opening unrelated files.
         target:=[]int{catalog_explorer_smoke_entry_index}
         rows:=build_catalog_tree(a,target,a.catalog_expanded.states,true)
@@ -269,7 +269,12 @@ catalog_explorer_smoke_verify :: proc(a:^Editor,frame:int) {
         row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_root)
         expanded:=step==9 || step==12
         smoke_expect(ok && row.expanded==expanded && a.catalog_browse_key==row.key,"Only the second click on a folder label toggles its children")
-        smoke_expect(a.view_mode==.Relationships && a.view_key==catalog_explorer_smoke_workspace_key,"Toggling a folder keeps the current workspace open")
+        smoke_expect(directory_view_active(a) && same_path(a.source_view_selection.path,a.root),"The folder stays open in the editor while its tree branch toggles")
+        if step==12 {
+            view_preference_smoke_expect_container(a,.Directory,.Relationships)
+            smoke_expect(source_link_smoke_text(a,"Up") && source_link_smoke_text(a,"Memory overview"),"The folder header offers navigation and project actions")
+            exploration_capture(a,"directory-view.png")
+        }
     case 17:
         row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_file)
         _,_,leaf_visible:=catalog_explorer_smoke_leaf(a)
