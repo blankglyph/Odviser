@@ -102,7 +102,7 @@ menu_history_step :: proc(a:^Editor,redo:bool) {
 main_menu_run :: proc(a:^Editor,command:Menu_Command) {
     switch command {
     case .OpenRecent: return // Navigation is handled inside the File menu.
-    case .Open: a.open_project_requested=true
+    case .Open: a.open_project_at=a.root
     case .ProjectAccess: toggle_project_access(a)
     case .NewFile: explorer_create_under_selection(a,.File)
     case .NewDirectory: explorer_create_under_selection(a,.Directory)
@@ -144,6 +144,7 @@ menu_move_selection :: proc(a:^Editor,items:[]Menu_Item,direction:int) {
 }
 
 open_main_menu :: proc(a:^Editor,category:Menu_Category,keyboard:bool) {
+    if category==.File { refresh_recent_projects(a) }
     m:=&a.main_menu
     m.recent_open=false; m.recent_selected= -1
     m.category=category; m.selected= -1; m.keyboard=keyboard; m.dismiss=false; m.opened=a.ui.frame

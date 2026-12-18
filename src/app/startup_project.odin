@@ -44,13 +44,26 @@ startup_project_path :: proc(settings_root:string) -> string {
     return e.join_path(settings_root,"recent-projects.json")
 }
 
+recent_folder_missing :: proc(root:string) -> bool {
+    info,err:=os.stat(root,context.temp_allocator)
+    // A permission or I/O error isn't evidence that the folder is gone.
+    return err==.Not_Exist || err==nil && info.type!=.Directory && info.type!=.Undetermined
+}
+
+prune_recent_projects :: proc(recent:Recent_Projects) -> (kept:Recent_Projects) {
+    for choice in recent {
+        if !recent_folder_missing(choice.root) { append(&kept,choice) }
+    }
+    return
+}
+
 read_recent_projects :: proc(settings_root:string) -> Recent_Projects {
     if settings_root=="" { return {} }
     path:=startup_project_path(settings_root)
     if e.validate_plain_path(path)!="" { return {} }
     data,err:=os.read_entire_file(path,context.temp_allocator)
     if err!=nil { return {} }
-    return decode_recent_projects(data)
+    return prune_recent_projects(decode_recent_projects(data))
 }
 
 cache_recent_projects :: proc(a:^Editor,choices:Recent_Projects) {
@@ -105,7 +118,20 @@ remember_startup_project :: proc(a:^Editor) -> string {
     if a.protected_project { return "" }
     choice:=Startup_Project_Selection{root=a.root,explore_only=a.explore_only}
     a.recent_projects=recent_with_first(a.recent_projects,choice)
-    if a.settings_root=="" || startup_run_is_automated(a) { return "" }
+    return update_project_history(a,choice)
+}
+
+refresh_recent_projects :: proc(a:^Editor) {
+    kept:=prune_recent_projects(a.recent_projects)
+    if len(kept)==len(a.recent_projects) { return }
+    a.recent_projects=kept
+    if err:=update_project_history(a); err!="" { fmt.eprintln(err) }
+}
+
+// Re-read under the lock so a cleanup never overwrites another window's
+// additions or promotes this window's project ahead of a newer selection.
+update_project_history :: proc(a:^Editor,first:Maybe(Startup_Project_Selection)=nil) -> string {
+    if a.protected_project || a.settings_root=="" || startup_run_is_automated(a) { return "" }
     path:=startup_project_path(a.settings_root); lock_path:=e.cat(path,".lock")
     for output in ([]string{path,lock_path}) {
         if err:=e.validate_plain_path(output); err!="" { return err }
@@ -119,7 +145,9 @@ remember_startup_project :: proc(a:^Editor) -> string {
     disk:Recent_Projects
     if read_error==nil { disk=decode_recent_projects(previous) }
     else if os.exists(path) { return fmt.aprintf("Cannot read project history: %v",read_error) }
-    merged:=recent_with_first(disk,choice)
+    merged:=prune_recent_projects(disk)
+    if choice,ok:=first.?; ok { merged=recent_with_first(merged,choice) }
+    else if len(merged)==len(disk) { return "" }
     cache_recent_projects(a,merged)
     data,encode_error:=json.marshal(Saved_Project_List{merged[:]}, {pretty=true},allocator=context.temp_allocator)
     if encode_error!=nil { return "Cannot encode project history" }
@@ -336,6 +364,40 @@ when ODIN_TEST {
         testing.expect_value(t,e.save_exploration_project(root,&p,&selection.revision),"")
         saved,msg:=load_exploration_workspace(root)
         testing.expect(t,!selection.revision.reset && msg=="" && e.annotation(&saved,"main").notes=="new note")
+    }
+
+    @test
+    recent_projects_drop_missing_folders_without_reordering_other_sessions :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t)
+        first,second:=e.join_path(home,"first"),e.join_path(home,"second")
+        moved,deleted:=e.join_path(home,"moved"),e.join_path(home,"deleted")
+        a,b:=new(Editor),new(Editor)
+        a.settings_root=e.join_path(home,"settings"); b.settings_root=a.settings_root; b.local_root=home
+        for root in ([]string{first,second,moved,deleted}) {
+            if !testing.expect(t,os.make_directory_all(root)==nil) { return }
+            a.root=root
+            if !testing.expect_value(t,remember_startup_project(a),"") { return }
+        }
+        renamed:=e.join_path(home,"renamed")
+        if !testing.expect(t,os.rename(moved,renamed)==nil && os.remove(deleted)==nil) { return }
+        if !testing.expect(t,restore_startup_project(b) && b.root==second && len(b.recent_projects)==2) { return }
+        testing.expect(t,b.recent_projects[1].root==first)
+        if !testing.expect_value(t,remember_startup_project(b),"") { return }
+        path:=startup_project_path(a.settings_root)
+        saved,_:=os.read_entire_file(path,context.temp_allocator)
+        testing.expect(t,!strings.contains(string(saved),"deleted") && !strings.contains(string(saved),"moved"))
+
+        // A second editor opens the renamed folder while this menu is cached.
+        a.root=renamed
+        if !testing.expect_value(t,remember_startup_project(a),"") { return }
+        if !testing.expect(t,os.remove(first)==nil && os.write_entire_file(first,"now a file")==nil) { return }
+        open_main_menu(b,.File,true)
+        for item in b.recent_projects { testing.expect(t,item.root!=first) }
+        saved,_=os.read_entire_file(path,context.temp_allocator)
+        recent:=decode_recent_projects(saved)
+        testing.expect(t,len(recent)==2 && recent[0].root==renamed && recent[1].root==second)
     }
 
     @test

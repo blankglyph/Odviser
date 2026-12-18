@@ -17,7 +17,7 @@ import gfx "../desktop"
 import ui "../ui"
 
 Text_Buffer :: struct { bytes:[2048]u8, length:int }
-Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu, MemoryScope, DocumentationMenu }
+Popup :: enum { None, Add, Helpers, NewGraph, Types, Settings, Choose, ProjectFolder, MissingProject, Variables, OperatorOperation, OperatorType, ExplorerMenu, ExplorerCreate, EditorTabMenu, MemoryFilterChoice, MainMenu, KeyboardHelp, PathTarget, NodeMenu, MemoryScope, DocumentationMenu }
 Node_Input_Edit :: struct { graph,node,socket:e.Id, text:Text_Buffer, checkpointed:bool, error:string }
 Node_Name_Edit :: struct { graph,node:e.Id, checkpointed:bool }
 Connection :: struct { a,ao,b,bi:e.Id }
@@ -211,7 +211,7 @@ Editor_Workspace :: struct {
     protected_project:bool,
     source_links:Source_Links,
     source_memory:Source_Memory,
-    open_project_requested:bool,
+    open_project_at:string,
     folder_path,folder_error:string,
     folder_names:[dynamic]string,
 }
@@ -832,9 +832,9 @@ main :: proc() {
         if dispatch_clock!=0 { a.profile.navigation.sample.dispatch_ms=(gfx.seconds()-dispatch_clock)*1000 }
         if profile_end(a) { break }
         if a.interaction_smoke { smoke_verify_project_open_input(a,frames-1) }
-        if recent,ok:=a.pending_recent.?; ok { a.pending_recent=nil; _=open_project_directory(a,recent.root) }
+        service_pending_project_open(a)
         when ODIN_OS==.Linux { service_project_folder_picker(a) }
-        if a.open_project_requested { a.open_project_requested=false; choose_project_directory(a) }
+        if initial:=a.open_project_at; initial!="" { a.open_project_at=""; choose_project_directory(a,initial) }
         if a.interaction_smoke && smoke_verify(a,frames-1) { capture_requested(a); break }
         if a.operator_smoke && operator_smoke_verify(a,frames-1) { capture_requested(a); break }
         if a.variable_smoke && variable_smoke_verify(a,frames-1) { capture_requested(a); break }
