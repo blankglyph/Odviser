@@ -199,7 +199,7 @@ If Odviser cannot write to `.odviser`, the status bar shows **Session only**. So
 
 
 
-The **Source Explorer** shows folders, Odin files, declarations, indexed C sources and headers, assembly files, and linker scripts in a collapsible tree. Under a file, two connected nodes mark a procedure, a plus on that icon marks an overload group, and a cube marks a type. An inward arrow marks an import, an outward arrow marks a foreign declaration, a hash marks a constant, and braces mark a global. Click a disclosure arrow to expand or collapse its row. Click a filename to preview its source or a declaration to inspect its signature and location.
+The **Source Explorer** shows folders, Odin files, declarations, indexed C sources and headers, assembly files, and linker scripts in a collapsible tree. Under a file, two connected nodes mark a procedure, a plus on that icon marks an overload group, and a cube marks a type. An inward arrow marks an import, an outward arrow marks a foreign declaration, a hash marks a constant, and braces mark a global. Click a disclosure arrow to expand or collapse its row. You can also double-click a folder to expand or collapse it without changing the active editor. Single-click a row to select it, or double-click a file or declaration to open it.
 
 With the pointer over the tree or the tree focused via Tab, use **Up/Down** to select a row. **Right** expands a row or selects its first child. **Left** collapses a row or selects its parent. **Enter** opens the selected declaration. The mouse wheel and vertical scrollbar let you browse long trees.
 

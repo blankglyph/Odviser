@@ -70,7 +70,8 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
     if catalog_explorer_smoke_start<0 { catalog_explorer_smoke_start=frame }
     // Preserve injected cursor positions on desktop runtimes between events.
     smoke_mouse(smoke_pointer)
-    switch frame-catalog_explorer_smoke_start {
+    step:=frame-catalog_explorer_smoke_start
+    switch step {
     case 0:
         switch_view_mode(a,.Relationships)
         text_set(&a.query,""); text_set(&a.filter_package,""); text_set(&a.filter_tag,"")
@@ -92,9 +93,16 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         catalog_explorer_smoke_hover(a,catalog_explorer_smoke_root,true)
     case 1,4,5: catalog_explorer_smoke_hover(a,catalog_explorer_smoke_root,true)
     case 2: catalog_explorer_smoke_click(a,catalog_explorer_smoke_root,true)
-    case 3,7,13,17,24,28,41: smoke_button(.LEFT,false)
+    case 3,7,16,19,24,28,41: smoke_button(.LEFT,false)
     case 6: catalog_explorer_smoke_click(a,catalog_explorer_smoke_root,true)
-    case 10:
+    case 8:
+        catalog_explorer_smoke_workspace_key=strings.clone(a.view_key)
+        catalog_explorer_smoke_hover(a,catalog_explorer_smoke_root,false)
+    case 9,10,11,12:
+        second:=step==10 || step==12
+        smoke_button(.LEFT,true,2 if second else 1)
+        smoke_button(.LEFT,false)
+    case 13:
         // Expand the target's ancestor path without opening unrelated files.
         target:=[]int{catalog_explorer_smoke_entry_index}
         rows:=build_catalog_tree(a,target,a.catalog_expanded.states,true)
@@ -108,9 +116,8 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         _,index,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_file)
         smoke_expect(ok,"Expanded source path reveals its file"); catalog_explorer_smoke_reveal(a,index)
         catalog_explorer_smoke_hover(a,catalog_explorer_smoke_file,true)
-    case 11,14,15: catalog_explorer_smoke_hover(a,catalog_explorer_smoke_file,true)
-    case 12: catalog_explorer_smoke_click(a,catalog_explorer_smoke_file,true)
-    case 16: catalog_explorer_smoke_click(a,catalog_explorer_smoke_file,true)
+    case 14,17: catalog_explorer_smoke_hover(a,catalog_explorer_smoke_file,true)
+    case 15,18: catalog_explorer_smoke_click(a,catalog_explorer_smoke_file,true)
     case 20:
         set_catalog_tree_expansion(&a.catalog_expanded,catalog_explorer_smoke_root,false)
         set_catalog_tree_expansion(&a.catalog_expanded,catalog_explorer_smoke_file,false)
@@ -123,13 +130,13 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         row,leaf_index,leaf_ok:=catalog_explorer_smoke_leaf(a); smoke_expect(leaf_ok,"Filtered declaration can be hovered")
         smoke_mouse(catalog_explorer_smoke_position(a,row,leaf_index,false))
     case 22,26:
-        if frame-catalog_explorer_smoke_start==22 { catalog_explorer_smoke_workspace_key=strings.clone(a.view_key) }
+        if step==22 { catalog_explorer_smoke_workspace_key=strings.clone(a.view_key) }
         row,index,ok:=catalog_explorer_smoke_leaf(a); smoke_expect(ok,"Filtered procedure is available for hover")
         smoke_mouse(catalog_explorer_smoke_position(a,row,index,false))
     case 23,27:
         row,index,ok:=catalog_explorer_smoke_leaf(a); smoke_expect(ok,"Filtered procedure remains available")
         smoke_mouse(catalog_explorer_smoke_position(a,row,index,false))
-        smoke_button(.LEFT,true,2 if frame-catalog_explorer_smoke_start==27 else 1)
+        smoke_button(.LEFT,true,2 if step==27 else 1)
     case 31:
         text_set(&a.query,""); a.hidden_catalog_kinds={}
         root,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_root)
@@ -244,24 +251,30 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
         _=apply_declaration_selection_mode(a,entry,source_only=true)
         switch_view_mode(a,.Relationships)
         catalog_explorer_smoke_done=true
-        fmt.println("Explorer smoke passed: directory/file disclosure collapse and reopen, expanded/collapsed file labels select source without toggling, disclosures preserve file selection, search ancestor reveal, declaration selection and double-click, wheel and draggable vertical scrollbar.")
+        fmt.println("Explorer smoke passed: directory double-click, directory/file disclosure collapse and reopen, expanded/collapsed file labels select source without toggling, disclosures preserve file selection, search ancestor reveal, declaration selection and double-click, wheel and draggable vertical scrollbar.")
     }
 }
 
 catalog_explorer_smoke_verify :: proc(a:^Editor,frame:int) {
     if catalog_explorer_smoke_done || catalog_explorer_smoke_start<0 || a.catalog==nil { return }
-    switch frame-catalog_explorer_smoke_start {
+    step:=frame-catalog_explorer_smoke_start
+    switch step {
     case 4:
         row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_root)
         smoke_expect(ok && !row.expanded && len(catalog_explorer_smoke_rows(a))<catalog_explorer_smoke_initial_rows,"Directory disclosure collapses descendants")
     case 8:
         row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_root)
         smoke_expect(ok && row.expanded,"Directory disclosure reopens descendants")
-    case 14:
+    case 9,10,11,12:
+        row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_root)
+        expanded:=step==9 || step==12
+        smoke_expect(ok && row.expanded==expanded && a.catalog_browse_key==row.key,"Only the second click on a folder label toggles its children")
+        smoke_expect(a.view_mode==.Relationships && a.view_key==catalog_explorer_smoke_workspace_key,"Toggling a folder keeps the current workspace open")
+    case 17:
         row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_file)
         _,_,leaf_visible:=catalog_explorer_smoke_leaf(a)
         smoke_expect(ok && !row.expanded && !leaf_visible,"File disclosure hides its declarations")
-    case 18:
+    case 19:
         row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_file)
         _,_,leaf_visible:=catalog_explorer_smoke_leaf(a)
         smoke_expect(ok && row.expanded && leaf_visible,"File disclosure restores its declarations")
@@ -282,7 +295,7 @@ catalog_explorer_smoke_verify :: proc(a:^Editor,frame:int) {
         exploration_capture(a,"explorer-scroll.png")
     case 48,54,60,66:
         row,_,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_file)
-        expanded:=frame-catalog_explorer_smoke_start==48 || frame-catalog_explorer_smoke_start==66
+        expanded:=step==48 || step==66
         smoke_expect(ok && row.expanded==expanded,"Only the file disclosure changes declaration expansion")
         smoke_expect(a.entry_key=="" && a.catalog_selected_index<0 && catalog_tree_canonical_path(a.source_location.file)==catalog_tree_canonical_path(row.source_file),"File labels select the complete file and disclosure keeps its selection")
     }
