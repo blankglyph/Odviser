@@ -4,6 +4,27 @@ import "core:fmt"
 import e "../engine"
 import ui "../ui"
 
+explorer_heading :: proc(a:^Editor) {
+    ctx:=&a.ui
+    title :: "Source Explorer"
+    width:=ctx.text_width(ctx.style.heading_font,title)+2*ctx.style.padding
+    ui.layout_row(ctx,[]i32{width,-1},30)
+    ui.heading(ctx,title)
+    bounds:=ui.layout_next(ctx)
+    if a.scan_job==nil { return }
+
+    // Rotate the brightest dot clockwise, leaving a fading trail.
+    center:=ui.Vec2{bounds.x+9,bounds.y+bounds.h/2}
+    offsets:=[8]ui.Vec2{{0,-7},{5,-5},{7,0},{5,5},{0,7},{-5,5},{-7,0},{-5,-5}}
+    head:=int(ctx.frame_time*10)%len(offsets)
+    for offset,i in offsets {
+        age:=(head-i+len(offsets))%len(offsets)
+        color:=ctx.style.colors[.ACCENT]
+        color.a=u8(255-30*age)
+        ui.draw_surface(ctx,{center.x+offset.x-2,center.y+offset.y-2,4,4},color,1)
+    }
+}
+
 // The row sits above the search box and doubles as the catalog summary when
 // idle, so completion never moves a tree row out from under the pointer.
 explorer_index_progress :: proc(a:^Editor,bounds:ui.Rect) -> bool {

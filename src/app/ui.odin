@@ -456,7 +456,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
     a.catalog_reveal_hovered=false
     ctx:=&a.ui
     if !panel(ctx,"Catalog",{0,44,max(0,a.left_width-ui.SPLITTER_WIDTH),h-68}) { return }; defer ui.end_window(ctx)
-    row(ctx,30); ui.heading(ctx,"Source Explorer")
+    explorer_heading(a)
     row(ctx,24); index_row:=ui.layout_next(ctx)
     showing_progress:=explorer_index_progress(a,index_row)
     row(ctx,28); _=ui.textbox_raw(ctx,a.query.bytes[:],&a.query.length,ui.get_id(ctx,"search"),ui.layout_next(ctx),"Search name or package",leading_icon=.SEARCH)
@@ -505,7 +505,6 @@ catalog_panel :: proc(a:^Editor,h:f32) {
             row(ctx,44); ui.text(ctx,fmt.tprintf("C index incomplete. %s",idx.diagnostics[0].message))
         }
     }
-    if a.scan_job!=nil { row(ctx); ui.label(ctx,"Checking source changes…") }
     catalog_tree_ui(a)
     if !showing_progress {
         cache:=&a.catalog_tree_cache

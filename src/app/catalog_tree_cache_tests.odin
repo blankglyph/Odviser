@@ -85,6 +85,47 @@ when ODIN_TEST {
     }
 
     @(test)
+    source_scan_animates_beside_heading_without_moving_tree :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a:=catalog_cache_test_editor(); defer destroy_catalog_tree_cache(&a.catalog_tree_cache)
+        a.left_width=220; a.explore_only=true
+        ctx:=&a.ui; ui.init(ctx,nil,nil); defer ui.destroy(ctx)
+        ctx.text_width=proc(_:ui.Font,s:string)->i32 { return i32(len(s))*10 }
+        ctx.text_height=proc(_:ui.Font)->i32 { return 20 }
+
+        draw :: proc(a:^Editor,now:f64) -> (head:ui.Rect) {
+            ctx:=&a.ui
+            ui.begin(ctx,now=now); catalog_panel(a,600); ui.end(ctx)
+            title:ui.Rect
+            for cmd in ctx.commands {
+                if text,ok:=cmd.variant.(ui.Command_Text); ok && text.str=="Source Explorer" {
+                    title={text.pos.x,text.pos.y,ctx.text_width(text.font,text.str),ctx.text_height(text.font)}
+                }
+                if dot,ok:=cmd.variant.(ui.Command_Rect); ok && dot.color==ctx.style.colors[.ACCENT] {
+                    r:=dot.rect
+                    if title.w>0 && r.x>title.x+title.w && r.y>=title.y && r.y+r.h<=title.y+title.h { return r }
+                }
+            }
+            return
+        }
+        testing.expect(t,draw(a,0).w==0)
+        tree:=a.catalog_tree_area
+        testing.expect(t,tree.h>0)
+        scan:=e.Job{kind=.Scan}
+        a.scan_job=&scan
+        first:=draw(a,1)
+        testing.expect(t,first.w>0)
+        testing.expect_value(t,a.catalog_tree_area,tree)
+        next:=draw(a,1.25)
+        testing.expect(t,next.w>0 && next!=first)
+        testing.expect_value(t,a.catalog_tree_area,tree)
+        a.scan_job=nil
+        testing.expect(t,draw(a,2).w==0)
+        testing.expect_value(t,a.catalog_tree_area,tree)
+    }
+
+    @(test)
     explorer_guides_continue_through_expanded_files :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
