@@ -244,7 +244,11 @@ select_catalog_container :: proc(a:^Editor,kind:Catalog_Tree_Kind,path:string,en
     a.explorer_selected_path=a.source_view_selection.path; a.explorer_selected_kind=kind
     a.status="Source: select a file or declaration in the Explorer."
     if kind==.File { open_source(a,{file=path,line=1}) }
-    else { set_source_view_content(a,{}) }
+    else {
+        clear_source_text(a)
+        set_source_view_content(a,{})
+        a.status="Click a folder or file to open it. Ctrl+click opens it in a new tab."
+    }
 }
 
 select_relationship_declaration :: proc(a:^Editor,entry:^e.Catalog_Entry) -> bool {

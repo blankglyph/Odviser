@@ -302,6 +302,7 @@ stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
         tab.source_scroll=saved.source_scroll; tab.outline_scroll=saved.outline_scroll
         tab.has_source_selection=saved.source_file!="" || saved.selection.path!="" || saved.selection.entry_key!=""
         tab.symbol=Catalog_Tree_Kind.File
+        if saved.mode==.Source && saved.selection.kind==.Container { tab.symbol=saved.selection.container_kind }
         #partial switch saved.map_kind {
         case .Overview: tab.map_kind=.Overview; tab.symbol=ui.Icon.BRAND
         case .Packages: tab.map_kind=.Packages; tab.symbol=Catalog_Tree_Kind.Directory

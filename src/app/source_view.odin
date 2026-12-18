@@ -113,6 +113,7 @@ ensure_source_links :: proc(a:^Editor) {
 source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     a.source_links.hovered=false
     if a.view_mode!=.Source { return }
+    if directory_view_active(a) { directory_view_ui(a); return }
     source_view_measure(a)
     ctx:=&a.ui; content:=a.source_view_content
     font:=ui.Font(SOURCE_VIEW_FONT_TAG)

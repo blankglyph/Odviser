@@ -58,11 +58,13 @@ view_preference_smoke_expect_container :: proc(a:^Editor,kind:Catalog_Tree_Kind,
     header:=ui.get_container(&a.ui,"Graph tabs")
     for command in a.ui.commands {
         text,ok:=command.variant.(ui.Command_Text)
-        if !ok || (text.str!="Relationships" && text.str!="Visual Code") || !ui.contains(header.rect,text.pos) { continue }
+        if !ok || !ui.contains(header.rect,text.pos) { continue }
+        if kind==.Directory { smoke_expect(text.str!="Source","The folder header omits the Source radio") }
+        if text.str!="Relationships" && text.str!="Visual Code" { continue }
         smoke_expect(text.color!=a.ui.style.colors[.TEXT],"Disabled graph radio has muted text")
         visible+=1
     }
-    smoke_expect(visible==2,"Both disabled graph radios remain visible")
+    smoke_expect(visible==(2 if kind==.File else 0),"Only files show disabled graph radios")
     if kind==.File { smoke_expect(a.source_view_content.whole_file && same_path(a.source_view_content.file,selection.path),"The selected file opens in full") }
     else { smoke_expect(!a.source_view_content.available,"Selecting a folder clears the previous source text") }
 }
@@ -202,8 +204,8 @@ view_preference_smoke_input :: proc(a:^Editor,elapsed:int) {
     case 50:
         smoke_button(.LEFT,false); sidebar_smoke_capture(a,"relationship-arrows.png")
     case 63,64: view_preference_smoke_hover_row(a,s.file_key,false)
-    case 67,85: smoke_hover_view_radio(a,.Relationships); smoke_button(.LEFT,true)
-    case 68,86: smoke_button(.LEFT,false)
+    case 67: smoke_hover_view_radio(a,.Relationships); smoke_button(.LEFT,true)
+    case 68: smoke_button(.LEFT,false)
     case 69,70: view_preference_smoke_hover_row(a,s.file_key,true)
     case 81: switch_view_mode(a,.Relationships)
     case 82: view_preference_smoke_hover_row(a,s.directory_key,false)
