@@ -332,6 +332,9 @@ catalog_tree_ui :: proc(a:^Editor) {
             if item.exclusion!=.None { label=fmt.tprintf("%s  (excluded)",label) }
             if clicked {
                 if disclosure_clicked { toggle_catalog_tree_branch(expanded,item) }
+                else if twice && item.kind==.Directory {
+                    if item.has_children { toggle_catalog_tree_branch(expanded,item) }
+                }
                 else if item.kind==.File && item.exclusion==.None && gfx.mouse_press_modifiers(.LEFT).ctrl { request_explorer_tab(a,catalog_tree_selection(a,item)) }
                 else if twice || gfx.mouse_press_modifiers(.LEFT).alt { catalog_tree_select(a,item) }
             }

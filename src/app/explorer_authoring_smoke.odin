@@ -175,7 +175,7 @@ explorer_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
         smoke_expect(ok && item.expanded,"Selecting an expanded folder label retains expansion")
     case 7:
         item,_,ok:=catalog_explorer_smoke_row(a,catalog_tree_path_key(.Directory,s.folder))
-        smoke_expect(ok && !item.expanded,"Only the arrow collapses the folder")
+        smoke_expect(ok && !item.expanded,"The arrow collapses the folder")
     case 70:
         item,_,ok:=catalog_explorer_smoke_row(a,catalog_tree_path_key(.Directory,s.folder))
         smoke_expect(ok && !item.expanded && same_path(a.catalog_browse_directory,s.folder),"Selecting a collapsed folder keeps its descendants hidden")
