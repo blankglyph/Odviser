@@ -247,8 +247,8 @@ smoke_verify_popups :: proc(a:^Editor,frame:int) {
 // system modal. Native selection and cancel are exercised in desktop UI QA.
 smoke_verify_project_open_input :: proc(a:^Editor,frame:int) {
     if frame==198 || frame==203 {
-        smoke_expect(a.open_project_requested,"Ctrl+O and File > Open project request the folder picker")
-        a.open_project_requested=false
+        smoke_expect(a.open_project_at==a.root,"Ctrl+O and File > Open project request the folder picker at the current project")
+        a.open_project_at=""
     }
 }
 smoke_verify :: proc(a:^Editor,frame:int) -> bool {

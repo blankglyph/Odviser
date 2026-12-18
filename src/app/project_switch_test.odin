@@ -59,6 +59,33 @@ when ODIN_TEST {
         mem.dynamic_arena_destroy(&a.session_arena)
     }
 
+    @test
+    recent_folder_renamed_while_menu_is_open :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t)
+        current,old,moved:=e.join_path(home,"current"),e.join_path(home,"old"),e.join_path(home,"moved")
+        if !testing.expect(t,os.make_directory_all(current)==nil && os.make_directory_all(old)==nil) { return }
+        a:=switch_test_open(t,home,current); defer switch_test_close(a)
+        if !testing.expect_value(t,remember_startup_project(a),"") { return }
+        if !testing.expect_value(t,update_project_history(a,Startup_Project_Selection{root=old}),"") { return }
+        open_main_menu(a,.File,true)
+        if !testing.expect(t,len(a.recent_projects)==2 && a.recent_projects[0].root==old) { return }
+        job:=a.index_job
+        a.pending_recent=a.recent_projects[0]; close_popup(a)
+        if !testing.expect(t,os.rename(old,moved)==nil) { return }
+        service_pending_project_open(a)
+        testing.expect(t,a.pending_recent==nil && a.root==current && a.index_job==job && !os.exists(old))
+        testing.expect(t,len(a.recent_projects)==1 && a.recent_projects[0].root==current)
+        if !testing.expect(t,a.popup==.MissingProject && a.folder_path==old) { return }
+        draw :: proc(a:^Editor) { popup_ui(a,800,600) }
+        testing.expect(t,memory_overview_click_text(a,draw,"Locate folder…",true))
+        testing.expect(t,map_test_text(a,"Folder not found") && a.popup==.None && a.open_project_at==home)
+        if !testing.expect(t,open_project_directory(a,moved),a.status) { return }
+        saved:=read_recent_projects(a.settings_root)
+        testing.expect(t,len(saved)==2 && saved[0].root==moved && saved[1].root==current)
+    }
+
     // Keep the worker live until the editor requests retirement. A real index
     // publishes its catalog first, so Memory can be reading it during the switch.
     switch_test_job :: proc(a:^Editor,kind:e.Job_Kind,retired:^bool) -> ^e.Job {

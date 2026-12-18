@@ -129,17 +129,46 @@ open_project_directory :: proc(a:^Editor,path:string,confirm:=gfx.confirm_discar
     return true
 }
 
-choose_project_directory :: proc(a:^Editor) {
+service_pending_project_open :: proc(a:^Editor) {
+    choice,ok:=a.pending_recent.?
+    if !ok { return }
+    a.pending_recent=nil
+    // A folder can disappear while the menu is open. Only offer relocation
+    // for a missing folder, never for a canceled switch or a load error.
+    if open_project_directory(a,choice.root) || !recent_folder_missing(choice.root) { return }
+    refresh_recent_projects(a)
+    a.folder_path=choice.root
+    a.popup=.MissingProject
+    ui.get_container(&a.ui,popup_title(a.popup)).scroll={}
+}
+
+missing_project_ui :: proc(a:^Editor) {
+    ctx:=&a.ui
+    row(ctx); ui.text(ctx,"If you moved or renamed this folder, choose its new location.")
+    width:=ui.get_layout(ctx).body.w-2*ctx.style.padding
+    for line in ui.text_lines(ctx,a.folder_path,width) {
+        row(ctx,ctx.text_height(ctx.style.font)); ui.caption(ctx,a.folder_path[line.start:line.end])
+    }
+    columns(ctx,2,30)
+    if button(ctx,"Locate folder…") {
+        parent:=filepath.dir(a.folder_path)
+        a.open_project_at=parent if os.is_directory(parent) else a.root
+        close_popup(a)
+    }
+    if button(ctx,"Close") { close_popup(a) }
+}
+
+choose_project_directory :: proc(a:^Editor,initial:string) {
     when ODIN_OS==.Windows {
-        path,err:=pick_project_folder(a.root)
+        path,err:=pick_project_folder(initial)
         // Releases can arrive while Windows owns the modal message loop.
         a.ui.mouse_down_bits={}; a.ui.key_down_bits={}; ui.set_focus(&a.ui,0)
         if err!="" { a.status=err; return }
         if path!="" { _=open_project_directory(a,path) }
     } else when ODIN_OS==.Linux {
-        if err:=gfx.start_folder_picker(a.root,"Open project"); err!="" { set_status(a,"Cannot open the folder picker: %s",err) }
+        if err:=gfx.start_folder_picker(initial,"Open project"); err!="" { set_status(a,"Cannot open the folder picker: %s",err) }
     } else {
-        browse_project_folder(a,a.root); a.popup=.ProjectFolder
+        browse_project_folder(a,initial); a.popup=.ProjectFolder
     }
 }
 

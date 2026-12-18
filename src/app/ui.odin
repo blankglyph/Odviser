@@ -980,6 +980,7 @@ popup_title :: proc(popup:Popup) -> string {
     case .Settings: return "Settings"
     case .Choose: return "Choose a connection"
     case .ProjectFolder: return "Open project"
+    case .MissingProject: return "Folder not found"
     case .Variables: return "Variables in this scope"
     case .OperatorOperation: return "Choose operation"
     case .OperatorType: return "Choose input type"
@@ -999,6 +1000,7 @@ popup_title :: proc(popup:Popup) -> string {
 popup_rect :: proc(w,h:f32,popup:Popup) -> ui.Rect {
     max_width,max_height,vertical_margin:f32=560,700,100
     if popup==.MemoryScope { max_width,max_height,vertical_margin=960,960,64 }
+    if popup==.MissingProject { max_height=206 }
     width:=min(max_width,max(1,w-40)); height:=min(max_height,max(1,h-vertical_margin))
     return {i32(max(0,(w-width)/2)),i32(max(0,(h-height)/2)),i32(width),i32(height)}
 }
@@ -1151,6 +1153,8 @@ popup_ui :: proc(a:^Editor,w,h:f32) {
         row(ctx,180); ui.text(ctx,"Alt+RMB drag connects compatible sockets.\nShift+Alt+RMB offers socket choices.\nCtrl+RMB drag cuts links.\nDrag a socket into empty space to add a node.\nExecution links stay inside their body scope.\nUse frames and reroutes to organize graphs.")
     case .ProjectFolder:
         project_folder_ui(a)
+    case .MissingProject:
+        missing_project_ui(a)
     case .Variables:
         variable_browser_ui(a)
     case .OperatorOperation,.OperatorType:
@@ -1289,7 +1293,7 @@ ui_frame :: proc(a:^Editor) {
     if parent_tab { cancel_canvas_gesture(a); go_parent(a) }
     tab:=gfx.key_pressed(.TAB) && !cycle_tabs && !parent_tab && a.popup!=.ExplorerMenu && a.popup!=.MainMenu &&
         (modal!=nil || a.ui.focus_id!=0 || !gfx.contains(gfx.mouse_position(),a.canvas))
-    allow_autoscroll:=gfx.focused() && !gfx.input_cancelled() && a.splitter==.None && !a.open_project_requested
+    allow_autoscroll:=gfx.focused() && !gfx.input_cancelled() && a.splitter==.None && a.open_project_at==""
     ui.begin(&a.ui,modal,tab,gfx.seconds(),allow_autoscroll)
     explorer_context_menu_capture_input(a)
     profile_mark(a,.Prepare)

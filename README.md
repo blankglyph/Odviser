@@ -38,7 +38,9 @@ Windows, from PowerShell:
 ./build/Odviser.exe --explore demos/control-flow
 ```
 
-The normal build is optimized for interactive use. Use `./build.ps1 -Debug` for a separate debugging build. Odviser reopens the most recent project or starts in the bundled demo. **File → Open Recent** lists the ten most recently opened projects.
+The normal build is optimized for interactive use. Use `./build.ps1 -Debug` for a separate debugging build. Odviser reopens the most recent available project or starts in the bundled demo.
+
+**File → Open Recent** lists up to ten recent projects. Odviser removes missing folders at startup and when you open **File**. If you moved or renamed a project, press **Ctrl+O** to open it at its new location. If a folder disappears while the menu is open, choose **Locate folder…** in the **Folder not found** dialog.
 
 `-Test` runs the engine, app, widget, and desktop backend tests. To measure frame times in the Explorer or an open procedure, follow the [editor profiling commands](docs/code/testing/memory-benchmarks.md#profile-the-editor).
 
