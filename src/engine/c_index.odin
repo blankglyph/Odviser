@@ -214,6 +214,16 @@ c_visit :: proc "c" (cur,parent:CX_Cursor,data:rawptr) -> u32 {
 }
 
 c_parse_unit :: proc(s:^C_Scan,handle:rawptr) {
+    // Clang usually stops at the first missing include. Bound the work
+    // for chains of dependencies and allow cancellation between attempts.
+    MAX_RETRIES :: 8
+    for attempt in 0..=MAX_RETRIES {
+        if s.inputs.job!=nil && is_stopping(s.inputs.job) { return }
+        if !c_parse_attempt(s,handle,attempt<MAX_RETRIES) { return }
+    }
+}
+
+c_parse_attempt :: proc(s:^C_Scan,handle:rawptr,can_retry:bool) -> (retry:bool) {
     api,index:=s.api,s.inputs.index
     unit:=&index.units[s.unit]
     s.files=nil
@@ -225,13 +235,7 @@ c_parse_unit :: proc(s:^C_Scan,handle:rawptr) {
     tu:=api.parseTranslationUnit(handle,strings.clone_to_cstring(unit.file,context.temp_allocator),raw_data(argv),i32(len(argv)),nil,0,0)
     if tu==nil { c_problem(index,unit.file,"libclang could not parse this translation unit"); return }
     defer api.disposeTranslationUnit(tu)
-    if info:=api.getTranslationUnitTargetInfo(tu); info!=nil {
-        unit.target=clang_text(api,api.TargetInfo_getTriple(info))
-        unit.pointer_bits=int(api.TargetInfo_getPointerWidth(info))
-        api.TargetInfo_dispose(info)
-    }
-    s.tu=tu
-    api.getInclusions(tu,c_inclusion,s)
+    first:=len(index.diagnostics)
     failed:=false
     for i in 0..<api.getNumDiagnostics(tu) {
         d:=api.getDiagnostic(tu,i)
@@ -242,11 +246,25 @@ c_parse_unit :: proc(s:^C_Scan,handle:rawptr) {
         append(&index.diagnostics,Diagnostic{message=clang_text(api,api.getDiagnosticSpelling(d)),source=loc,warning=warning})
         if !warning { failed=true }
     }
+    if failed && can_retry && c_retry_header(s.inputs,unit,index.diagnostics[first:]) {
+        resize(&index.diagnostics,first)
+        return true
+    }
+    // Only the final attempt contributes includes, captured source and AST
+    // records. Earlier attempts can have different preprocessing results.
+    if info:=api.getTranslationUnitTargetInfo(tu); info!=nil {
+        unit.target=clang_text(api,api.TargetInfo_getTriple(info))
+        unit.pointer_bits=int(api.TargetInfo_getPointerWidth(info))
+        api.TargetInfo_dispose(info)
+    }
+    s.tu=tu
+    api.getInclusions(tu,c_inclusion,s)
     // A recovery AST may contain synthesized functions with invented types.
     if failed { index.incomplete=true; return }
     unit.parsed=true
     unit.matches_target=c_matching_target(s.inputs.catalog.build_target,unit.target)
     api.visitChildren(api.getTranslationUnitCursor(tu),c_visit,s)
+    return
 }
 
 build_c_index :: proc(c:^Catalog,config:=C_Config{},job:^Job=nil) -> (index:C_Index) {

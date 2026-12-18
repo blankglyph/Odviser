@@ -1,8 +1,21 @@
 package main
 
+import "core:fmt"
 import "core:mem"
+import "core:path/filepath"
 import "core:strings"
 import e "../engine"
+
+c_index_warning :: proc(index:^e.C_Index) -> string {
+    for d in index.diagnostics {
+        if d.warning { continue }
+        if d.source.line>0 {
+            return fmt.tprintf("C index incomplete. %s:%d\n%s",filepath.base(d.source.file),d.source.line,d.message)
+        }
+        return fmt.tprintf("C index incomplete. %s",d.message)
+    }
+    return "C index incomplete."
+}
 
 c_source_definition :: proc(f:^e.C_Function) -> Source_Definition {
     return {language=.C,key=f.key,name=f.name,kind="C function" if f.definition else "C declaration",

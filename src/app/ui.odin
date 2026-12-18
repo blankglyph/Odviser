@@ -500,7 +500,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
     if idx:=a.catalog.c_index; idx!=nil {
         files+=len(idx.navigation.files)
         if !showing_progress && idx.incomplete && len(idx.diagnostics)>0 {
-            row(ctx,44); ui.text(ctx,fmt.tprintf("C index incomplete. %s",idx.diagnostics[0].message))
+            row(ctx,44); ui.text(ctx,c_index_warning(idx))
         }
     }
     catalog_tree_ui(a)

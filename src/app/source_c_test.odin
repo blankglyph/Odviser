@@ -202,6 +202,32 @@ when ODIN_TEST {
     }
 
     @test
+    c_index_refresh_discovers_new_headers :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t); root:=mixed_test_project(t,home)
+        a:=layout_test_open(t,home,root); defer switch_test_close(a)
+        if !mixed_test_ready(t,a) { return }
+        testing.expect(t,os.write_entire_file(e.join_path(root,"extra.c"),
+            "#warning unrelated\n#include <odv_new.h>\nint read_extra(void) {return extra();}\n")==nil)
+        refresh_index(a)
+        thread.join(a.index_job.worker); service_index_job(a)
+        idx:=a.catalog.c_index
+        if !testing.expect(t,idx!=nil && idx.incomplete) { return }
+        message:=c_index_warning(idx)
+        testing.expectf(t,strings.contains(message,"extra.c:2") && strings.contains(message,"odv_new.h"),"%s",message)
+
+        testing.expect(t,os.write_entire_file(e.join_path(root,"symbols","odv_new.h"),"static int extra(void) {return 1;}\n")==nil)
+        refresh_index(a)
+        thread.join(a.index_job.worker); service_index_job(a)
+        idx=a.catalog.c_index
+        if !testing.expect(t,idx!=nil && !idx.incomplete && len(idx.navigation.files)==5) { return }
+        select_catalog_container(a,.File,e.join_path(root,"extra.c"))
+        definition:=mixed_test_link(t,a,"extra();")
+        testing.expect(t,strings.has_suffix(definition.source.file,"/symbols/odv_new.h"))
+    }
+
+    @test
     c_workspace_refresh_relocates_or_drops_symbol :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)

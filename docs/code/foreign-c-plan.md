@@ -6,7 +6,7 @@ Phases 1 through 3 cover the engine, read-only CLI and desktop source navigation
 
 Install libclang and its matching resource headers. Set `ODVISER_LIBCLANG` to the absolute path of the shared library or DLL to override library discovery. Open the directory containing the Odin and C files. Odviser scans local `.c` files and their included project headers during indexing. If libclang is unavailable, the Explorer reports the problem and Odin navigation remains available.
 
-The desktop reads the optional `odviser-c.json` file at the project root. The [configuration example](#run-the-headless-indexer) shows how to select standalone headers, include paths, compiler settings and library roots. The CLI takes the same file as its optional second argument. Use **View → Refresh index** after changing C files, headers, the compilation database or this configuration.
+The desktop and CLI share [automatic header discovery](#automatic-header-discovery). The desktop also reads an optional `odviser-c.json` file at the project root. The [configuration example](#run-the-headless-indexer) shows how to select standalone headers, include paths, compiler settings and library roots. The CLI takes the same file as its optional second argument. Use **View → Refresh index** after changing C files, headers, the compilation database or this configuration.
 
 Try the [mixed-language fixture](../../tests/fixtures/foreign_c/main.odin) in **Source** with **Definition links** enabled.
 
@@ -15,6 +15,30 @@ Try the [mixed-language fixture](../../tests/fixtures/foreign_c/main.odin) in **
 3. Search Explorer for `api_run`, open the C function and choose **Show Odin bindings** in Outline or Inspector. Select `demo.alternate` to see its explicit link name. A single matching alias opens directly.
 
 C functions open in read-only Source. Visual Code, Relationships, Call Paths and Memory remain Odin-only. A compatible prototype without an implementation offers a declaration jump. Conflicting or incompatible targets have no automatic jump. Odviser checks displayed source against indexed bytes and verifies the destination before navigating. After a refresh or workspace reopen, Odviser looks for a unique function or binding with the saved name and kind in the file. If the symbol disappeared or became ambiguous, the tab shows the file without highlighting an old location.
+
+## Automatic header discovery
+
+Open the project as usual. Odviser reads existing build information in order of precedence.
+
+1. An explicit `database` setting, then `compile_commands.json` at the project root, then `build/compile_commands.json`. The first database found selects the C files and supplies their individual arguments.
+2. Without a database, Odviser walks the allowed local C sources. A root `compile_flags.txt` supplies one argument per line for all of them. An explicit C `include_dirs` list or `target` takes precedence over this file and disables inference.
+3. Without those settings, libclang tries its normal search paths. On a missing header, Odviser looks for the requested relative name among project headers in the analysis scope. If no local header matches, it checks installed tools, SDKs, package metadata, Odin vendor packages, library folders and collections. Conventional directory searches run last.
+
+The [search](../../src/engine/c_headers.odin) stops at the first level with a match. If more than one directory supplies a distinct header at that level, Explorer reports the ambiguity. A unique match adds `-idirafter` or `-iframework` to that C file alone. Odviser retries up to eight times per file for nested includes. Inspect `units[].arguments` in the JSON report to see the effective paths. Refreshing the index discards the search results.
+
+### Installed tools and libraries
+
+| Host | Sources of include paths |
+|---|---|
+| Linux | The [compiler's include search list](https://gcc.gnu.org/onlinedocs/cpp/Search-Path.html), pkg-config or pkgconf metadata, vcpkg and Homebrew installations |
+| Windows | Clang or GCC, MSVC's selected toolset or [Visual Studio Installer](https://github.com/microsoft/vswhere/wiki/Find-VC), the Windows SDK environment or registry, MSYS2, vcpkg and pkg-config |
+| macOS | The compiler, `SDKROOT` or [xcrun](https://manp.gs/mac/1/xcrun) for SDK headers and frameworks, [Homebrew](https://docs.brew.sh/Manpage) including active keg-only installations, pkg-config and vcpkg |
+
+The [toolchain search](../../src/engine/c_toolchain.odin) can use an installed `cc`, `clang` or `gcc` selected by `CC`. It reads absolute directories from `CPATH`, `C_INCLUDE_PATH`, `INCLUDE` and include folders under `CMAKE_PREFIX_PATH`. [vcpkg](https://learn.microsoft.com/en-us/vcpkg/reference/installation-tree-layout) uses the selected triplet or the host default. The [pkg-config reader](../../src/engine/c_pkgconfig.odin) uses `PKG_CONFIG_PATH` followed by `PKG_CONFIG_LIBDIR` or the installed tool's metadata paths. It reads include directories from individual `.pc` records. It does not import package macros, plugins or linker options.
+
+[Tool queries](../../src/engine/c_probe.odin) run on demand once per index with fixed arguments, empty input, output limits and timeouts. Odviser skips executables in the opened project. It never runs a project command, downloads packages or writes a configuration file. If a tool is missing or fails to answer, the remaining sources and conventional fallbacks are still available. These fallbacks include immediate subdirectories of known include roots, `/usr/include` and `/usr/local/include` on Unix, and `/opt/homebrew/include` on macOS.
+
+External headers help Clang parse project code. Only allowed project files appear in Explorer and support navigation. Missing or ambiguous headers leave the affected file incomplete. A successful inferred parse cannot establish the library version, macros or target selected by a build. For those details a compilation database is the most reliable input.
 
 ## Run the headless indexer
 
@@ -33,7 +57,7 @@ In the JSON report, look for the `calls` row with `name` equal to `run`. The row
 - Only `Resolved` rows have a destination key. Other statuses are `Declaration_Only`, `Indirect`, `Ambiguous`, `Incompatible` and `Unknown`. Check the reason and candidate locations. The checks cover selected target, calling convention, arity, scalar representations and pointer category. Pointee and aggregate layouts are unverified. A local match cannot establish which binary the linker used.
 - Check `incomplete` and `diagnostics` before relying on coverage. Failures such as missing headers or unsupported commands produce partial JSON and exit code 1. Invalid project or configuration input may fail before producing a report.
 
-By default, Odviser walks local C sources and follows their headers. A project-root `compile_commands.json` selects the listed C files instead. Use `--index-c DIRECTORY CONFIG.json` for extra options. The configuration filename is relative to the shell, while paths inside it are project-relative. Each field below is optional.
+Use `--index-c DIRECTORY CONFIG.json` for extra options. The configuration filename is relative to the shell. Paths inside it can be absolute or project-relative. Each field below is optional.
 
 ```json
 {

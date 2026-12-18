@@ -21,6 +21,7 @@ C_Inputs :: struct {
     index:^C_Index,
     roots:[dynamic]string,
     files:map[string][]string,
+    search:^C_Header_Search,
 }
 
 c_problem :: proc(index:^C_Index,file,message:string,warning:=false) {
@@ -50,10 +51,21 @@ c_discover :: proc(inputs:^C_Inputs,root:string) {
         it:=os.read_directory_iterator_create(dir); defer os.read_directory_iterator_destroy(&it)
         for item in os.read_directory_iterator(&it) {
             if item.type==.Directory && item.name!="." && item.name!=".." && !catalog_skip_directory(item.name) {
+                // An installation tree may hold conflicting headers for
+                // several targets. Only probe the selected vcpkg triplet.
+                if inputs.search!=nil && item.name=="vcpkg_installed" { continue }
                 append(&dirs,join_path(path,item.name))
             } else if item.type==.Regular && strings.has_suffix(item.name,".c") {
                 file:=canonical_path(join_path(path,item.name))
                 if c_source_allowed(inputs,file) { inputs.files[file]=nil }
+            } else if inputs.search!=nil && item.type==.Regular && c_header_name(item.name) {
+                // Directory iterators reuse the name buffer. Keep the full
+                // path so a missing <pkg/api.h> can match the entire suffix.
+                file:=canonical_path(join_path(path,item.name))
+                key:=c_header_key(filepath.base(file))
+                paths:=inputs.search.local[key]
+                append(&paths,file)
+                inputs.search.local[key]=paths
             }
         }
         if _,failure:=os.read_directory_iterator_error(&it); failure!=nil { c_problem(inputs.index,path,"Cannot enumerate C sources") }
@@ -133,7 +145,7 @@ c_parse_options :: proc(index:^C_Index,file,dir:string,args:[]string) -> ([]stri
 
 c_read_database :: proc(inputs:^C_Inputs,path:string) {
     root,index:=inputs.catalog.root,inputs.index
-    if !path_is_within(root,path) || validate_plain_path(path)!="" {
+    if !path_is_within(root,path) || validate_plain_path(path)!="" || !os.is_file(path) {
         c_problem(index,path,"Compilation database must be a plain project file"); return
     }
     bytes,err:=os.read_entire_file(path,context.allocator)
@@ -161,6 +173,26 @@ c_read_database :: proc(inputs:^C_Inputs,path:string) {
     }
 }
 
+// Clang's fixed flags format has one argument per line, including paths
+// with spaces. Apply the same option allowlist as for per-file commands.
+c_read_flags :: proc(inputs:^C_Inputs,path:string) -> ([]string,bool) {
+    if validate_plain_path(path)!="" || !os.is_file(path) {
+        c_problem(inputs.index,path,"Compiler flags must be a plain project file")
+        return nil,false
+    }
+    data,err:=os.read_entire_file(path,context.allocator)
+    if err!=nil { c_problem(inputs.index,path,"Cannot read compile_flags.txt"); return nil,false }
+    args:[dynamic]string; append(&args,"clang")
+    text:=string(data)
+    for line in strings.split_lines_iterator(&text) {
+        value:=strings.trim_space(line)
+        if value!="" { append(&args,value) }
+    }
+    options,ok:=c_parse_options(inputs.index,path,inputs.catalog.root,args[:])
+    if !ok { c_problem(inputs.index,path,"Skipped unsupported compile_flags.txt") }
+    return options,ok
+}
+
 c_collect_inputs :: proc(inputs:^C_Inputs,config:C_Config) {
     root,index:=inputs.catalog.root,inputs.index
     if len(config.roots)==0 { append(&inputs.roots,root) }
@@ -172,8 +204,24 @@ c_collect_inputs :: proc(inputs:^C_Inputs,config:C_Config) {
         append(&inputs.roots,path)
     }
     db:=resolve_path(root,config.database if config.database!="" else "compile_commands.json")
-    if config.database!="" || os.exists(db) { c_read_database(inputs,db) }
-    else { for dir in inputs.roots { c_discover(inputs,dir) } }
+    if config.database=="" && !os.exists(db) { db=join_path(root,"build","compile_commands.json") }
+    common:[]string
+    if config.database!="" || os.exists(db) {
+        c_read_database(inputs,db)
+    } else {
+        // Explicit include paths, targets and build metadata define their
+        // own search environment. Never repair those with host headers.
+        flags:=join_path(root,"compile_flags.txt")
+        automatic:=len(config.include_dirs)==0 && config.target==""
+        use_flags:=automatic && os.exists(flags)
+        if automatic && !use_flags { inputs.search=new(C_Header_Search) }
+        for dir in inputs.roots { c_discover(inputs,dir) }
+        if use_flags && (len(inputs.files)>0 || len(config.headers)>0) {
+            options,ok:=c_read_flags(inputs,flags)
+            if !ok { return }
+            common=options
+        }
+    }
     // Include directories can expose local headers without making every C
     // file under those directories an entry point.
     for name in config.include_dirs {
@@ -193,6 +241,7 @@ c_collect_inputs :: proc(inputs:^C_Inputs,config:C_Config) {
     slice.sort(files[:])
     for file in files {
         args:[dynamic]string; append(&args,"-x","c")
+        append(&args,..common)
         append(&args,..inputs.files[file])
         for path in config.include_dirs { append(&args,"-I",resolve_path(root,path)) }
         for value in config.defines { append(&args,cat("-D",value)) }
