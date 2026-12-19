@@ -64,7 +64,7 @@ source_explorer_paints_measured_and_indeterminate_progress :: proc(t:^testing.T)
                 if c.color==ctx.style.colors[.TEXT] { f.label=c.str }
                 if c.color==ctx.style.colors[.SECONDARY_TEXT] { f.count=c.str }
             case ui.Command_Icon:
-            case ui.Command_Wire:
+            case ui.Command_Wire,ui.Command_Triangle:
             }
         }
         ui.end(ctx)

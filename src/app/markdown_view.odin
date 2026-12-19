@@ -44,7 +44,7 @@ markdown_outline :: proc(a:^Editor,allocator:mem.Allocator) {
         if level==0 || name=="" { continue }
         label:=strings.builder_make(context.temp_allocator)
         for span in ui.markdown_spans(name) {
-            if .Address not_in span.style { strings.write_string(&label,span.text) }
+            strings.write_string(&label,span.text)
         }
         parent:= -1
         for j:=level-1; j>0; j-=1 {

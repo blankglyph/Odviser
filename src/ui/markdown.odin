@@ -6,7 +6,7 @@ import "core:strings"
 
 // Formatting only affects display lines and draw commands.
 Markdown_Fonts :: struct { title,subtitle,code,italic,bold_italic:Font, fit:Text_Fit }
-Markdown_Style :: bit_set[enum { Strong,Italic,Strike,Code,Link,Address }]
+Markdown_Style :: bit_set[enum { Strong,Italic,Strike,Code,Link,Image }]
 Markdown_Span :: struct { text:string, style:Markdown_Style }
 Markdown_Document :: struct { lines:[]string, fences:[]Markdown_Fence }
 Markdown_Fence :: struct {
@@ -64,8 +64,7 @@ markdown_spans :: proc(s:string,links:^[dynamic]Markdown_Link=nil) -> []Markdown
             depth-=1
             // A slice type like []int should not hide a later emphasis marker.
             if end>=len(s) || s[end]!='(' { i+=1; continue }
-            // Show the destination locally. Never fetch images, open files or
-            // hand untrusted project text to an HTML renderer.
+            // Keep the destination as metadata on the visible label.
             close,level:=end+1,1
             for close<len(s) && level>0 {
                 if s[close]=='(' { level+=1 }
@@ -74,12 +73,18 @@ markdown_spans :: proc(s:string,links:^[dynamic]Markdown_Link=nil) -> []Markdown
             }
             if level!=0 { i+=1; continue }
             if start<i { append(&spans,{s[start:i],{}}) }
-            if links!=nil && spans[open[depth]].text=="[" {
+            image:=spans[open[depth]].text=="!["
+            if len(spans)==open[depth]+1 {
+                append(&spans,{"Image" if image else "Link",{}})
+            }
+            if links!=nil {
                 append(links,{open[depth]+1,len(spans),s[end+1:close-1]})
             }
             spans[open[depth]].text=""
-            for &part in spans[open[depth]+1:] { part.style+={.Link} }
-            append(&spans,{s[end:close],{.Address}})
+            for &part in spans[open[depth]+1:] {
+                part.style+={.Link}
+                if image { part.style+={.Image} }
+            }
             i=close; start=i; continue
         } else if ch=='*' || ch=='_' || ch=='~' {
             count:=min(3,markdown_run(s[i:],ch))
@@ -139,7 +144,6 @@ markdown_inline :: proc(c:^Context,cache:^Markdown_Layout,fonts:Markdown_Fonts,s
         if .Italic in style { font=fonts.bold_italic if .Strong in style else fonts.italic }
         padding:i32=0
         if .Link in style { color=c.style.colors[.ACCENT] }
-        if .Address in style { color=c.style.colors[.SECONDARY_TEXT]; left+=4 }
         if .Code in style { font=fonts.code; color=c.style.colors[.ACCENT]; padding=4 }
         full:=max(1,width-2*padding)
         remaining:=max(0,full-(left-x))
@@ -154,7 +158,7 @@ markdown_inline :: proc(c:^Context,cache:^Markdown_Layout,fonts:Markdown_Fonts,s
             if text=="" { continue }
             w:=c.text_width(font,text)
             if .Code in style { markdown_box(cache,{left,top-1,w+2*padding,height+2},c.style.colors[.BASE],3) }
-            markdown_label(c,cache,font,text,{left+padding,top+(height-c.text_height(font))/2},color,link,w)
+            markdown_label(c,cache,font,text,{left+padding,top+(height-c.text_height(font))/2},color,link,w,.Image in style)
             if .Link in style { markdown_box(cache,{left,top+height-1,w,1},color) }
             if .Strike in style { markdown_box(cache,{left,top+height/2,w,1},color) }
             left+=w+2*padding
@@ -321,7 +325,19 @@ markdown_blocks :: proc(c:^Context,cache:^Markdown_Layout,document:Markdown_Docu
         cache.line_y[i]=y
         if len(fences)>0 && i+1==fences[0].start {
             fence:=fences[0]
-            y+=markdown_code(c,cache,fonts,lines[fence.start:fence.end],fence.colors,cache.line_y[fence.start:fence.end],left,y,max(1,right-left))
+            content:=lines[fence.start:fence.end]
+            positions:=cache.line_y[fence.start:fence.end]
+            width:=max(1,right-left)
+            height:i32
+            if fence.end<len(lines) && (fence.language=="" || strings.equal_fold(fence.language,"mermaid")) {
+                height=markdown_diagram(c,cache,content,left,y,width)
+            }
+            if height>0 {
+                for &pos,j in positions { pos=y+height*i32(j)/i32(len(positions)) }
+                y+=height
+            } else {
+                y+=markdown_code(c,cache,fonts,content,fence.colors,positions,left,y,width)
+            }
             fences=fences[1:]
             i=fence.end
             if i<len(lines) { cache.line_y[i]=y }

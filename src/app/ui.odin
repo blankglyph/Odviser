@@ -46,6 +46,9 @@ render_controls :: proc(commands:[]ui.Draw_Item) {
             r:=cmd.rect; color:=transmute(gfx.Color)cmd.color
             if cmd.corner==0 { gfx.rect_i(r.x,r.y,r.w,r.h,color) }
             else { gfx.fill_surface({f32(r.x),f32(r.y),f32(r.w),f32(r.h)},f32(cmd.corner),color) }
+        case ui.Command_Triangle:
+            p:=cmd.points
+            gfx.triangle({f32(p[0].x),f32(p[0].y)},{f32(p[1].x),f32(p[1].y)},{f32(p[2].x),f32(p[2].y)},transmute(gfx.Color)cmd.color)
         case ui.Command_Wire: gfx.wire(cmd.from,cmd.to,cmd.width,transmute(gfx.Color)cmd.color,cmd.dashed)
         case ui.Command_Text: gfx.draw_text(ui_font_face(cmd.font),cmd.str,{f32(cmd.pos.x),f32(cmd.pos.y)},f32(ui_font_size(cmd.font)),transmute(gfx.Color)cmd.color)
         case ui.Command_Icon:

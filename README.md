@@ -221,13 +221,24 @@ In **Visual Code**, check **Compact** beside **Reset layout** to narrow cards an
 
 Double-click a project `.md` or `.markdown` file in **Source Explorer** to open it in **Read** mode. Search by filename or set the package filter to `Markdown`. Use **Outline** to jump between headings, **Raw** to see line numbers, and **Reload** to read changes from disk. **Find** or **Ctrl+F** switches to Raw for text search.
 
-Click a relative link to open another project document or indexed source file. **Ctrl+click** opens a new tab. Heading links such as `#build-and-launch` and source line links such as `main.odin#L12` also work. Images and external links stay as text. Odviser collects document paths during project discovery and reads their contents only when opened. Markdown files contribute no declarations, relationships, or Memory results.
+Hover over a link or an image label to see its destination. Click a relative link to open another project document or indexed source file. **Ctrl+click** opens a new tab. Heading links such as `#build-and-launch` and source line links such as `main.odin#L12` also work. Images and external links stay as text. Odviser collects document paths during project discovery and reads their contents only when opened. Markdown files contribute no declarations, relationships, or Memory results.
 
 To describe how a symbol works, right-click its declaration in **Source**, the **Source Explorer**, or the file's **Outline** and choose **Add documentation**. The **Documentation** tab opens in the bottom panel with the Markdown editor focused. Click **Read** to preview your draft, then **Edit** to return to the original Markdown. Use **Save** or **Ctrl+S** to save. Clear the text and save to remove it.
 
-Read mode renders headings, bold and italic text, strikethrough, inline and fenced code, lists, checklists, block quotes, horizontal rules and pipe tables. For example, use `## Parameters` above a table and `## Example` above a fenced code block. Links and images show their labels and destinations as text. The reader leaves HTML as text and never fetches external content.
+Read mode renders headings, bold and italic text, strikethrough, inline and fenced code, lists, checklists, block quotes, horizontal rules and pipe tables. For example, use `## Parameters` above a table and `## Example` above a fenced code block. The reader leaves HTML as text and never fetches external content.
 
-For syntax highlighting, put a language identifier after the opening backticks or tildes, as in `~~~odin`. Read mode recognizes Odin (`odin`), NASM (`asm`, `nasm`), C (`c`, `h`), linker scripts (`ld`), Python (`python`, `py`), JSON (`json`), and shell (`bash`, `sh`). Identifiers are case-insensitive. Missing or unknown identifiers leave the code in plain monospace.
+For syntax highlighting, put a language identifier after the opening backticks or tildes, as in `~~~odin`. Read mode recognizes Odin (`odin`), NASM (`asm`, `nasm`), C (`c`, `h`), linker scripts (`ld`), Python (`python`, `py`), JSON (`json`), and shell (`bash`, `sh`). Identifiers are case-insensitive. Unknown identifiers leave the code in plain monospace.
+
+Use a `mermaid` fence for diagrams in project files and symbol documentation. Odviser draws a subset of Mermaid locally, including acyclic `flowchart` and `graph` diagrams, basic `sequenceDiagram` messages, `pie` charts with up to eight slices, and single-series `xychart-beta` bar or line charts. The reader also recognizes these diagrams in untagged fences. Use a `text` fence to show the source verbatim. Unsupported or incomplete diagrams fall back to code.
+
+```mermaid
+flowchart TD
+    Entry["Enter interrupt"] --> Check{"Which vector?"}
+    Check -->|Timer| Timer["Check deadlines"]
+    Check -->|Device| Device["Acknowledge device"]
+    Timer --> Dispatch["Dispatch next task"]
+    Device --> Dispatch
+```
 
 Leave **Documentation** open to read each symbol's description as you navigate. A procedure, type, constant, global, or import has the same description in its excerpt and in the full file. Select a field or enum member in **Outline** to give it its own description. Documentation stays in the project's local `.odviser` folder, separate from Inspector notes and source comments. It works in read-only exploration and never changes the source file.
 

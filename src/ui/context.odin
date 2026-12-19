@@ -29,7 +29,8 @@ Command_Rect :: struct { rect: Rect, color: Color, corner:i32 }
 Command_Text :: struct { font: Font, str: string, pos: Vec2, color: Color }
 Command_Icon :: struct { id: Icon, rect: Rect, color: Color }
 Command_Wire :: struct { from, to: [2]f32, width: f32, color: Color, dashed:bool }
-Command :: union { Command_Rect, Command_Text, Command_Icon, Command_Wire }
+Command_Triangle :: struct { points: [3]Vec2, color: Color }
+Command :: union { Command_Rect, Command_Text, Command_Icon, Command_Wire, Command_Triangle }
 Draw_Item :: struct { variant: Command, clip: Rect }
 
 Container :: struct {

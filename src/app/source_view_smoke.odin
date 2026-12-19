@@ -554,7 +554,7 @@ source_view_smoke_verify :: proc(a:^Editor,frame:int) -> bool {
             switch item in command.variant {
             case ui.Command_Icon: icons+={item.id}
             case ui.Command_Rect: smoke_expect(item.color!=a.ui.style.colors[.BORDER],"Outline rows have no button borders")
-            case ui.Command_Text,ui.Command_Wire:
+            case ui.Command_Text,ui.Command_Wire,ui.Command_Triangle:
             }
         }
         smoke_expect(.PROCEDURE in icons && .TYPE in icons && .CONSTANT in icons && .COLLAPSED in icons,"Outline rows render the shared declaration icons and start collapsed")

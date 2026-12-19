@@ -10,11 +10,13 @@ Markdown_Piece :: struct {
     text,link:string,
     font:Font,
     color:Color,
-    corner:i32,
+    corner,triangle:i32, // Triangle indices start at one.
+    image:bool,
 }
 Markdown_Layout :: struct {
     pieces:[dynamic]Markdown_Piece,
     line_y:[dynamic]i32,
+    triangles:[dynamic][3]Vec2,
     extent:Vec2,
     width,max_height:i32,
     scale:f32,
@@ -26,6 +28,7 @@ Markdown_Layout :: struct {
 markdown_layout_destroy :: proc(cache:^Markdown_Layout) {
     delete(cache.pieces)
     delete(cache.line_y)
+    delete(cache.triangles)
     cache^={}
 }
 
@@ -33,9 +36,9 @@ markdown_box :: proc(cache:^Markdown_Layout,r:Rect,color:Color,corner:i32=0) {
     append(&cache.pieces,Markdown_Piece{rect=r,color=color,corner=corner})
 }
 
-markdown_label :: proc(c:^Context,cache:^Markdown_Layout,font:Font,text:string,pos:Vec2,color:Color,link:="",width:i32=0) {
+markdown_label :: proc(c:^Context,cache:^Markdown_Layout,font:Font,text:string,pos:Vec2,color:Color,link:="",width:i32=0,image:=false) {
     r:=Rect{pos.x,pos.y,width,c.text_height(font)}
-    append(&cache.pieces,Markdown_Piece{rect=r,text=text,font=font,color=color,link=link})
+    append(&cache.pieces,Markdown_Piece{rect=r,text=text,font=font,color=color,link=link,image=image})
 }
 
 // The caller owns the cache for the lifetime of the document, including
@@ -45,9 +48,11 @@ markdown_layout :: proc(c:^Context,cache:^Markdown_Layout,doc:Markdown_Document,
        cache.scale==scale && cache.fonts==fonts && cache.style==c.style { return }
     if cache.pieces.allocator.procedure==nil {
         cache.pieces=make([dynamic]Markdown_Piece,allocator=allocator)
+        cache.triangles=make([dynamic][3]Vec2,allocator=allocator)
         cache.line_y=make([dynamic]i32,allocator=allocator)
     }
     clear(&cache.pieces)
+    clear(&cache.triangles)
     resize(&cache.line_y,len(doc.lines))
     cache.lines=rawptr(raw_data(doc.lines))
     cache.width=width; cache.fonts=fonts; cache.style=c.style; cache.scale=scale
@@ -68,6 +73,7 @@ markdown_draw :: proc(c:^Context,cache:^Markdown_Layout,interactive:=false) -> (
     layout.extent.y=max(layout.extent.y,cache.extent.y)
     layout.next_row=layout.extent.y+c.style.spacing
     bounds:=clip(c)
+    tooltip:=""
     top:=bounds.y-body.y
     lo,hi:=0,len(cache.pieces)
     for lo<hi {
@@ -79,14 +85,53 @@ markdown_draw :: proc(c:^Context,cache:^Markdown_Layout,interactive:=false) -> (
         if r.y>=top+bounds.h { break }
         if r.y+r.h<=top { continue }
         r.x+=body.x; r.y+=body.y
-        if item.text!="" {
+        if item.triangle!=0 {
+            if r.x>=bounds.x+bounds.w || r.x+r.w<=bounds.x { continue }
+            points:=cache.triangles[item.triangle-1]
+            for &point in points { point+=Vec2{body.x,body.y} }
+            append(&c.commands,Draw_Item{Command_Triangle{points,item.color},bounds})
+        } else if item.text!="" {
             draw_text(c,item.font,item.text,{r.x,r.y},item.color)
-            if interactive && item.link!="" {
-                if hot(c,r) { hovered=item.link }
+            if item.link!="" {
+                if hot(c,r) {
+                    tooltip=item.link
+                    if interactive && !item.image { hovered=item.link }
+                }
+                if !interactive || item.image { continue }
                 if released_over(c,r) && contains(r,c.press_point) && c.press_root==c.root { clicked=item.link }
             }
         } else if item.corner>0 { draw_surface(c,r,item.color,item.corner) }
         else { draw_rect(c,r,item.color) }
     }
+    if tooltip!="" { markdown_tooltip(c,cache.fonts,tooltip,bounds) }
     return
+}
+
+// Paint last, inside the reader's clip, without contributing to scroll bounds.
+markdown_tooltip :: proc(c:^Context,fonts:Markdown_Fonts,path:string,bounds:Rect) {
+    font:=fonts.code
+    line:=c.text_height(font)+2
+    if bounds.w<40 || bounds.h<line+10 { return }
+    limit:=min(520,bounds.w-18)
+    // Short paths need no wrapping. Bound per-frame work on huge data URLs.
+    end:=min(len(path),4096)
+    for end>0 && end<len(path) && path[end]&0xc0==0x80 { end-=1 }
+    single:=[1]Text_Line{{0,end}}
+    rows:=single[:]
+    w:=c.text_width(font,path[:end])
+    if w>limit {
+        rows=text_lines(c,path[:end],limit,font,fit=fonts.fit)
+        rows=rows[:min(len(rows),int((bounds.h-10)/line))]
+        w=limit
+    }
+    w=min(w+18,bounds.w)
+    h:=i32(len(rows))*line+10
+    x:=clamp(c.mouse_pos.x+10,bounds.x,bounds.x+bounds.w-w)
+    y:=c.mouse_pos.y+18
+    if y+h>bounds.y+bounds.h { y=max(bounds.y,c.mouse_pos.y-10-h) }
+    draw_surface(c,{x,y,w,h},c.style.colors[.BORDER],5)
+    draw_surface(c,{x+1,y+1,w-2,h-2},c.style.colors[.BASE],4)
+    for row,i in rows {
+        draw_text(c,font,path[row.start:row.end],{x+9,y+5+i32(i)*line},c.style.colors[.TEXT])
+    }
 }
