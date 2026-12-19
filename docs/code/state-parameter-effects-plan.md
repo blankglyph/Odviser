@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phase 0 is complete. See [measurements and correctness checks](testing/state-effects-baseline.md) and [how to compare two builds](../../tools/state_bench/README.md#parameter-analysis-baseline-and-paired-comparisons).
+Phases 0 and 1 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 2 will follow local aliases.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -78,7 +78,7 @@ For each family, add positive, negative and ambiguous fixtures before enabling r
 
 ## Measurement protocol
 
-Run from the branch root on Linux. Create one immutable input directory and reuse its absolute path across checkouts. The commands below run the existing single-build checks. Use [paired comparisons](../../tools/state_bench/README.md#parameter-analysis-baseline-and-paired-comparisons) for phase reports. Parameter measurements start when the query API lands.
+Run from the branch root on Linux. Create one immutable input directory and reuse its absolute path across checkouts. The commands below run the existing single-build checks. Use [paired comparisons](../../tools/state_bench/README.md#parameter-analysis-baseline-and-paired-comparisons) for phase reports. Add `--parameters` to the engine runner to collect the current phase’s parameter measurements.
 
 ```sh
 mkdir -p build/state-bench
