@@ -172,7 +172,7 @@ set :: proc() {
 
     def test_compare_fixture_end_to_end(self):
         args = argparse.Namespace(project=ROOT / "tests/fixtures/state_effects",
-                                  repeat=1, queries=True, coverage=True)
+                                  repeat=1, queries=True, coverage=True, parameters=True)
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp, "pairs.jsonl")
             with log.open("w", encoding="utf-8") as out, contextlib.redirect_stdout(io.StringIO()):
@@ -181,7 +181,34 @@ set :: proc() {
             self.assertEqual(rows[0]["equivalence"]["sites"], 22)
             self.assertTrue((log.parent / rows[0]["equivalence"]["snapshot"]).is_file())
             self.assertEqual([r["workload"] for r in rows if "summary" in r], ["project", "project-queries"])
-            self.assertEqual(rows[-1]["coverage"], rows[-2]["coverage"])
+            coverage = [r["coverage"] for r in rows if "coverage" in r]
+            self.assertEqual(coverage[0], coverage[1])
+            self.assertEqual(rows[-1]["formals"], 22)
+            self.assertEqual(rows[-1]["lookups"], 200)
+            self.assertGreater(rows[-1]["bytes_per_formal"], 0)
+            self.assertIn("parameter_p95_us", rows[-1]["parameter_medians"])
+
+    def test_parameter_summary_and_reference_uses(self):
+        root = ROOT / "tests/fixtures/state_parameters"
+        for target, left in (("linux_amd64", False), ("windows_amd64", True)):
+            flags = [f"-target:{target}", f"-define:LEFT={str(left).lower()}"]
+            subprocess.run(["odin", "check", root, "-no-entry-point", *flags], cwd=ROOT, check=True)
+            log = self.bench(root, "--parameters", *flags)
+            self.assertIn("formals=29 uses=33 stores=13 addresses=3 unresolved=6", log)
+            self.assertIn("direct=13 read_only=12 unknown=4", log)
+            self.assertIn("Write.items[].value deferred", log)
+            self.assertIn("Read_Write.link^.value", log)
+            self.assertIn("Address.value unknown=Call", log)
+            self.assertIn("select_target[0] a "+("Direct" if left else "Read_Only"), log)
+            self.assertNotIn("scalar[0]", log)
+        log = self.bench(root, "--parameter-timing")
+        self.assertEqual(len(log.splitlines()), 1)
+        self.assertIn("lookups=200", log)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "main.odin").write_text("package probe\nf :: proc(x:int) { _ = x }\n")
+            log = self.bench(tmp, "--parameter-timing")
+            self.assertIn("formals=0", log)
+            self.assertIn("lookups=0", log)
 
     def test_generated_graphs(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,6 +6,7 @@ import ast "core:odin/ast"
 // target are the identities. A pointer expression alone is never a store.
 State_Value :: struct {
     typ:State_Type,
+    steps:[]State_Parameter_Step,
     root:State_Root,
     offset:int,
     path:string,
@@ -19,21 +20,27 @@ State_Reader :: struct {
     locals:[dynamic]State_Value,
     conditional,deferred:bool,
     returns:int,
+    first_parameter:int,
+    reason:State_Parameter_Reason,
 }
 
 state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
     append(&r.b.gaps,State_Gap{entry=r.entry,source=location(node),reason=reason})
 }
 
-state_local :: proc(r:^State_Reader,name:string) -> (State_Value,bool) {
+state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil) -> (State_Value,bool) {
     if name=="" { return {},false }
     for i:=len(r.locals)-1; i>=0; i-=1 {
         v:=r.locals[i]
         if v.path==name { return v,true }
         if v.using_fields {
             member:=state_member(r.b,v.typ.record,name)
-            if member.uncertain { return {},true }
+            if member.uncertain {
+                if use!=nil { state_parameter_incomplete(r,use) }
+                return {},true
+            }
             if member.target.owner!=nil {
+                state_parameter_field(r,&v,member)
                 v.typ=member.typ; v.target=member.target
                 v.path=cat(v.path,".",member.route)
                 return v,true
@@ -109,7 +116,7 @@ state_choice :: proc(r:^State_Reader,expr,left,right:^ast.Expr,emit:bool,depth:i
 state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Value {
     if x==nil { return {} }
     if depth>64 {
-        if emit { state_gap(r,x,"Expression nesting limit") }
+        if emit { state_gap(r,x,"Expression nesting limit"); state_parameter_incomplete(r,x) }
         return {}
     }
     b:=r.b; expr:=ast.unparen_expr(x)
@@ -119,7 +126,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         // An unrelated project declaration named Context is not a substitute.
         return {typ=state_decl_type(b,b.context_record),root=.Context,path="context",token=n}
     case ^ast.Ident:
-        if v,local:=state_local(r,n.name); local { v.token=n; return v }
+        if v,local:=state_local(r,n.name,n if emit else nil); local { v.token=n; return v }
         key:=Catalog_Name{r.entry.package_path,n.name}
         if d,ok:=b.names[key]; ok {
             if d==nil {
@@ -142,15 +149,19 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         if emit && v.typ.pointers>0 { state_record_site(r,v,.Read) }
         m:=state_member(b,v.typ.record,n.field.name)
         if m.target.owner==nil || m.uncertain {
-            if emit { state_gap(r,n.field,"Unresolved or ambiguous field") }
+            if emit {
+                state_gap(r,n.field,"Unresolved or ambiguous field")
+                v.token=n.field
+                state_parameter_use(r,v,.Read,.Unresolved)
+            }
             return {}
         }
-        if emit { v.path=cat(v.path,".",m.route) }
+        if emit { state_parameter_field(r,&v,m); v.path=cat(v.path,".",m.route) }
         v.typ=m.typ; v.target=m.target; v.token=n.field
         return v
     case ^ast.Deref_Expr:
         v:=state_value(r,n.expr,emit,depth+1)
-        if emit { state_record_site(r,v,.Read); v.path=cat(v.path,"^") }
+        if emit { state_record_site(r,v,.Read); state_parameter_step(r,&v,{kind=.Dereference}); v.path=cat(v.path,"^") }
         if v.typ.pointers>0 { v.typ.pointers-=1 } else { v.typ={} }
         v.target={}; v.token=n; v.indirect=true
         return v
@@ -159,16 +170,18 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         if emit {
             state_record_site(r,v,.Read)
             state_walk(r,n.low); state_walk(r,n.high)
+            state_parameter_step(r,&v,{kind=.Slice})
             v.path=cat(v.path,"[:]")
         }
         // Keep the receiver's binding, but a slice no longer contains its
         // elements inline. The receiver read was already emitted above.
-        return {typ={element=v.typ.element},root=v.root,offset=v.offset,path=v.path}
+        return {typ={element=v.typ.element,is_slice=true},root=v.root,offset=v.offset,path=v.path,steps=v.steps}
     case ^ast.Index_Expr:
         v:=state_value(r,n.expr,emit,depth+1)
         if emit {
             state_record_site(r,v,.Read)
             state_walk(r,n.index)
+            state_parameter_step(r,&v,{kind=.Element})
             v.path=cat(v.path,"[]")
         }
         v.typ=v.typ.element^ if v.typ.element!=nil else State_Type{}
@@ -177,7 +190,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
     case ^ast.Unary_Expr:
         if n.op.text=="&" {
             v:=state_value(r,n.expr,emit,depth+1)
-            if emit { state_record_site(r,v,.Address) }
+            if emit { state_parameter_use(r,v,.Address); state_record_site(r,v,.Address) }
             v.typ.pointers+=1; v.target={}; v.token=nil
             return v
         }
@@ -196,6 +209,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         if callee==nil { return {} }
         typ:State_Type
         args:=n.args
+        reason:=State_Parameter_Reason.Call
         // Odin parses (^pkg.Type)(raw) as a call with a type callee.
         #partial switch _ in callee.derived {
         case ^ast.Pointer_Type,^ast.Multi_Pointer_Type:
@@ -210,6 +224,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
                     switch name {
                     case "type_of","size_of","align_of","offset_of","offset_of_member","typeid_of":
                         return {} // compile-time operands, not runtime reads
+                    case "len","cap": reason=.None
                     case "make","new":
                         if len(args)>0 {
                             typ=state_type(b,r.entry,args[0])
@@ -221,17 +236,17 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
             }
             if emit { state_walk(r,n.expr) }
         }
-        if emit { for arg in args { state_walk(r,arg) } }
+        if emit { for arg in args { state_parameter_walk(r,arg,reason) } }
         return {typ=typ,root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
     case ^ast.Comp_Lit:
         v:=State_Value{typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n.type),offset=n.pos.offset}
         if emit { state_literal(r,n,v) }
         return v
     case ^ast.Type_Cast:
-        if emit { state_walk(r,n.expr) }
+        if emit { state_parameter_walk(r,n.expr,.Unsupported) }
         return {typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
     case ^ast.Type_Assertion:
-        if emit { state_walk(r,n.expr) }
+        if emit { state_parameter_walk(r,n.expr,.Unsupported) }
         return {typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
     case:
         if emit { state_walk(r,expr) }

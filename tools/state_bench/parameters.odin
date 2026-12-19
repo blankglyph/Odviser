@@ -1,0 +1,82 @@
+// Collect detailed counters in a separate process. The normal index timing
+// uses the same code as the desktop without per-use timers or a tracker here.
+package main
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:slice"
+import "core:time"
+import e "../../src/engine"
+
+parameter_report :: proc(c:^e.Catalog,details:bool) {
+    tracker:mem.Tracking_Allocator
+    mem.tracking_allocator_init(&tracker,context.allocator)
+    defer mem.tracking_allocator_destroy(&tracker)
+    profile:=e.State_Parameter_Profile{storage=mem.tracking_allocator(&tracker)}
+    idx:=e.build_state_index(c,{parameter_profile=&profile})
+    if !idx.ready { fmt.eprintln("State index unavailable"); os.exit(2) }
+
+    labels:[e.State_Parameter_Effect]int
+    reasons:[e.State_Parameter_Reason]int
+    uses,stores,unresolved,addresses:=0,0,0,0
+    for &p in idx.parameters {
+        labels[p.effect]+=1
+        uses+=len(p.uses)
+        for u in p.uses {
+            if u.kind==.Address { addresses+=1 }
+            if u.reason!=.None { reasons[u.reason]+=1; unresolved+=1 }
+            else if u.kind==.Write || u.kind==.Read_Write { stores+=1 }
+        }
+    }
+    // Sort pointers, never the index's backing array.
+    ordered:=make([]^e.State_Parameter,len(idx.parameters))
+    for &p,i in idx.parameters { ordered[i]=&p }
+    slice.sort_by(ordered,proc(a,b:^e.State_Parameter)->bool {
+        if a.binding.file!=b.binding.file { return a.binding.file<b.binding.file }
+        return a.binding.offset<b.binding.offset
+    })
+    // Keep the generation's lookup table intact. Sample in source order.
+    samples:[200]i64
+    count:=len(idx.parameters)
+    if count>0 {
+        for &elapsed,i in samples {
+            p:=ordered[i*count/len(samples)]
+            tick:=time.tick_now()
+            result,status:=e.state_parameter_query(&idx,p.key)
+            elapsed=i64(time.tick_since(tick))
+            if status!=.Ready || result!=p { fmt.eprintln("Parameter lookup mismatch"); os.exit(2) }
+        }
+        slice.sort(samples[:])
+    }
+    bytes:=tracker.current_memory_allocated
+    fmt.printf("formals=%d uses=%d stores=%d addresses=%d unresolved=%d direct=%d read_only=%d unknown=%d ",
+        count,uses,stores,addresses,unresolved,labels[.Direct],labels[.Read_Only],labels[.Unknown])
+    fmt.printf("parameter_bytes=%d bytes_per_formal=%.2f collect_ms=%.3f publish_ms=%.3f lookups=%d parameter_p95_us=%.3f",
+        bytes,f64(bytes)/f64(max(count,1)),time.duration_milliseconds(profile.collect),
+        time.duration_milliseconds(profile.publish),len(samples) if count>0 else 0,f64(samples[189])/1000)
+    for n,reason in reasons { if reason!=.None { fmt.printf(" reason_%v=%d",reason,n) } }
+    fmt.println()
+    if !details { return }
+    for p in ordered {
+        d:=p.key.entry
+        fmt.printf("%s:%d:%d %s.%s[%d] %s %v\n",snapshot_path(c.root,p.binding.file),p.binding.line,p.binding.column,
+            d.package_name,d.name,p.key.position,d.file.src[p.binding.offset:p.binding.end_offset],p.effect)
+        for u in p.uses {
+            loc:=e.location(u.token)
+            fmt.printf("  %d:%d %v",loc.line,loc.column,u.kind)
+            for step in u.path {
+                switch step.kind {
+                case .Field: fmt.printf(".%s",step.field.field)
+                case .Dereference: fmt.print("^")
+                case .Element: fmt.print("[]")
+                case .Slice: fmt.print("[:]")
+                }
+            }
+            if u.reason!=.None { fmt.printf(" unknown=%v",u.reason) }
+            if u.conditional { fmt.print(" conditional") }
+            if u.deferred { fmt.print(" deferred") }
+            fmt.println()
+        }
+    }
+}

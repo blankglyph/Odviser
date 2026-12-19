@@ -1,4 +1,4 @@
-// Run with a source folder and optionally a target query, --gaps, --coverage or --queries.
+// Run with a source folder and an optional target query or report mode.
 // Cache checks use a private temporary directory.
 package main
 
@@ -12,7 +12,7 @@ import "core:time"
 import e "../../src/engine"
 
 usage :: proc() {
-    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --parameters | --parameter-timing] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
     os.exit(2)
 }
 
@@ -33,7 +33,11 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
             if !os.is_directory(path) { fmt.eprintln("Collection directory not found:",path); os.exit(2) }
             append(&cfg.collections,e.Collection{name,path})
         case:
-            if query!="" || arg=="" || strings.has_prefix(arg,"-") && arg!="--coverage" && arg!="--gaps" && arg!="--queries" && arg!="--snapshot" && arg!="--snapshot-cached" { usage() }
+            if query!="" || arg=="" { usage() }
+            switch arg {
+            case "--coverage","--gaps","--queries","--snapshot","--snapshot-cached","--parameters","--parameter-timing":
+            case: if strings.has_prefix(arg,"-") { usage() }
+            }
             query=arg
         }
     }
@@ -55,6 +59,10 @@ main :: proc() {
     catalog_ms:=time.duration_milliseconds(time.tick_since(start))
     if c.file_count==0 || c.cancelled {
         fmt.eprintln("No catalog to analyze"); os.exit(2)
+    }
+    if query=="--parameters" || query=="--parameter-timing" {
+        parameter_report(&c,query=="--parameters")
+        return
     }
     track:mem.Tracking_Allocator
     mem.tracking_allocator_init(&track,runtime.heap_allocator())

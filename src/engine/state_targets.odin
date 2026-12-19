@@ -8,12 +8,13 @@ State_Type :: struct {
     record:^Catalog_Entry,
     pointers:int,
     element,map_key:^State_Type,
-    fixed:bool,
+    fixed,is_slice,scalar:bool,
 }
 State_Member :: struct {
     target:State_Target,
     typ:State_Type,
     route:string,
+    via:[]State_Target,
     uncertain:bool,
 }
 State_Record :: struct {
@@ -47,6 +48,7 @@ state_decl_type :: proc(b:^State_Builder,d:^Catalog_Entry,depth:=0) -> State_Typ
     } else if d.kind==.Type || d.kind==.Constant {
         if d.value!=nil {
             #partial switch n in ast.unparen_expr(d.value).derived {
+            case ^ast.Enum_Type: t.scalar=true
             case ^ast.Struct_Type: t.record=d
             case ^ast.Distinct_Type:
                 if _,ok:=n.type.derived.(^ast.Struct_Type); ok { t.record=d }
@@ -62,7 +64,15 @@ state_type :: proc(b:^State_Builder,scope:^Catalog_Entry,x:^ast.Expr,depth:=0) -
     if x==nil || depth>64 { return {} }
     #partial switch n in ast.unparen_expr(x).derived {
     case ^ast.Ident,^ast.Selector_Expr:
-        return state_decl_type(b,state_symbol(b,scope,x),depth+1)
+        d:=state_symbol(b,scope,x)
+        if d==nil {
+            switch name_of(x) {
+            case "int","uint","uintptr","rune","byte","bool","string","typeid",
+                 "i8","i16","i32","i64","i128","u8","u16","u32","u64","u128",
+                 "f16","f32","f64","b8","b16","b32","b64": return {scalar=true}
+            }
+        }
+        return state_decl_type(b,d,depth+1)
     case ^ast.Helper_Type: return state_type(b,scope,n.type,depth+1)
     case ^ast.Pointer_Type:
         t:=state_type(b,scope,n.elem,depth+1); t.pointers+=1; return t
@@ -70,7 +80,7 @@ state_type :: proc(b:^State_Builder,scope:^Catalog_Entry,x:^ast.Expr,depth:=0) -
         t:=State_Type{element=new(State_Type)}
         elem:^ast.Expr
         #partial switch a in ast.unparen_expr(x).derived {
-        case ^ast.Array_Type: elem=a.elem; t.fixed=a.len!=nil
+        case ^ast.Array_Type: elem=a.elem; t.fixed=a.len!=nil; t.is_slice=a.len==nil
         case ^ast.Dynamic_Array_Type: elem=a.elem
         case ^ast.Fixed_Capacity_Dynamic_Array_Type: elem=a.elem; t.fixed=true
         case ^ast.Multi_Pointer_Type: elem=a.elem
@@ -152,6 +162,9 @@ state_member :: proc(b:^State_Builder,d:^Catalog_Entry,name:string,depth:=0) -> 
         if member.target.owner==nil { continue }
         if result.target.owner!=nil { return {uncertain=true} }
         result=member; result.route=cat(base.route,".",member.route)
+        result.via=make([]State_Target,len(member.via)+1)
+        result.via[0]=base.target
+        copy(result.via[1:],member.via)
     }
     b.promoted[key]=result
     return result

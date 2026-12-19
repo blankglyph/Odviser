@@ -30,10 +30,12 @@ State_Gap :: struct {
     entry:^Catalog_Entry, source:Source_Location, reason:string,
     destination:string, // unresolved assignment spelling, never a target identity
 }
-State_Options :: struct { include_tests,include_dependencies:bool, stop:^bool }
+State_Options :: struct { include_tests,include_dependencies:bool, stop:^bool, parameter_profile:^State_Parameter_Profile }
 State_Index :: struct {
     catalog:^Catalog,
     sites:[]State_Site,
+    parameters:[]State_Parameter,
+    by_parameter:map[State_Parameter_Key]int,
     by_target:map[State_Target][dynamic]int,
     by_entry:map[^Catalog_Entry][dynamic]int,
     replacements:map[^Catalog_Entry][dynamic]int,
@@ -150,6 +152,7 @@ state_parent_writes :: proc(index:^State_Index,owner:^Catalog_Entry) -> [dynamic
 
 State_Builder :: struct {
     c:^Catalog, options:State_Options,
+    parameters:[dynamic]State_Parameter_Draft,
     sites:[dynamic]State_Site, gaps:[dynamic]State_Gap,
     names:map[Catalog_Name]^Catalog_Entry,
     globals:map[State_Global_Name]^ast.Expr,
@@ -288,6 +291,8 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         if member.uncertain { index.promoted[target]={} }
         else if member.target.owner!=nil { index.promoted[target]=member.target }
     }
+    state_publish_parameters(&b,&index)
+    if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
     index.ready=true
     return index
 }

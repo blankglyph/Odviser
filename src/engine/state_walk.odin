@@ -3,7 +3,7 @@ package engine
 import ast "core:odin/ast"
 
 state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool) {
-    r:=State_Reader{b=b,entry=entry,conditional=conditional}
+    r:=State_Reader{b=b,entry=entry,conditional=conditional,first_parameter=len(b.parameters),reason=.Unsupported}
     #partial switch entry.kind {
     case .Type:
         if typ:=state_decl_type(b,entry); typ.record==entry { state_record(b,entry) }
@@ -20,18 +20,34 @@ state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool)
         }
         lit,ok:=entry.value.derived.(^ast.Proc_Lit)
         if !ok { state_gap(&r,entry.value,"Missing procedure signature"); return }
+        position:=0
+        incomplete:^ast.Node
         for list,i in ([2]^ast.Field_List{lit.type.params,lit.type.results}) {
             if list==nil { continue }
             for f in list.list {
                 typ:=state_type(b,entry,f.type)
+                if i==0 && len(f.names)==0 { position+=1 }
                 for name in f.names {
                     v:=state_binding(name,typ,.Parameter if i==0 else .Result)
+                    if i==0 { state_parameter_declare(&r,v,position); position+=1 }
                     v.using_fields=.Using in f.flags
                     append(&r.locals,v)
                 }
-                if .Using in f.flags && typ.record==nil { state_gap(&r,f,"Unknown using parameter type") }
+                if .Using in f.flags && typ.record==nil {
+                    state_gap(&r,f,"Unknown using parameter type")
+                    incomplete=f
+                }
             }
         }
+        if len(b.parameters)>r.first_parameter {
+            for d in b.c.diagnostics {
+                if !d.warning && d.source.file==entry.source.file && d.source.offset>=entry.source.offset && d.source.offset<entry.source.end_offset {
+                    incomplete=entry.body
+                    break
+                }
+            }
+        }
+        if incomplete!=nil { state_parameter_incomplete(&r,incomplete) }
         state_walk(&r,entry.body)
     }
 }
@@ -84,6 +100,7 @@ state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
         bindings[i].using_fields=n.is_using
         if n.is_using && typ.record==nil { state_gap(r,n,"Unknown using declaration type") }
     }
+    old:=r.reason; r.reason=.Alias; defer r.reason=old
     for rhs,i in n.values {
         if i<len(bindings) { state_rhs(r,rhs,bindings[i]) } else { state_walk(r,rhs) }
     }
@@ -107,9 +124,13 @@ state_assignment :: proc(r:^State_Reader,n:^ast.Assign_Stmt) {
         }
         rhs:^ast.Expr
         if len(n.lhs)==len(n.rhs) { rhs=n.rhs[i] }
+        state_parameter_use(r,v,kind)
         state_record_site(r,v,kind,rhs,n)
     }
+    old:=r.reason; defer r.reason=old
     for rhs,i in n.rhs {
+        r.reason=.Store
+        if len(n.rhs)==len(n.lhs) && name_of(n.lhs[i])=="_" { r.reason=.None }
         if _,literal:=ast.unparen_expr(rhs).derived.(^ast.Comp_Lit); literal && i<len(n.lhs) {
             destination:=state_value(r,n.lhs[i],false)
             destination.path=source_slice(r.entry.file,n.lhs[i])
@@ -128,9 +149,21 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
          ^ast.Struct_Type,^ast.Proc_Type,^ast.Enum_Type,^ast.Union_Type,^ast.Field:
         // The catalog indexes each nested procedure as its own declaration.
         return nil
+    case ^ast.Bad_Expr,^ast.Bad_Stmt:
+        state_parameter_incomplete(r,node)
+        return visitor
+    case ^ast.Selector_Call_Expr:
+        state_parameter_walk(r,n.expr,.Call)
+        state_walk(r,n.call)
+    case ^ast.Binary_Expr:
+        if n.op.text=="==" || n.op.text=="!=" {
+            state_parameter_walk(r,n.left,.None); state_parameter_walk(r,n.right,.None)
+        } else { return visitor }
     case ^ast.Ident,^ast.Implicit,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Call_Expr,
          ^ast.Comp_Lit,^ast.Unary_Expr,^ast.Type_Cast,^ast.Type_Assertion:
-        state_record_site(r,state_value(r,(^ast.Expr)(node),true),.Read)
+        v:=state_value(r,(^ast.Expr)(node),true)
+        state_parameter_use(r,v,.Read)
+        state_record_site(r,v,.Read)
     case ^ast.Field_Value:
         // A named call argument is a parameter label, not a lexical read.
         state_walk(r,n.value)
@@ -159,7 +192,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         state_scoped(r,n.body); state_scoped(r,n.post)
         resize(&r.locals,mark)
     case ^ast.Range_Stmt:
-        state_walk(r,n.init); state_walk(r,n.expr)
+        state_walk(r,n.init); state_parameter_walk(r,n.expr,.Range)
         container:=state_infer(r,n.expr)
         for x,i in n.vals {
             name:=x
@@ -171,7 +204,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         }
         state_scoped(r,n.body); resize(&r.locals,mark)
     case ^ast.Inline_Range_Stmt:
-        state_walk(r,n.expr)
+        state_parameter_walk(r,n.expr,.Range)
         for name in ([2]^ast.Expr{n.val0,n.val1}) {
             if name!=nil { append(&r.locals,state_binding(name,{},.Local)) }
         }
@@ -180,10 +213,10 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         state_walk(r,n.init); state_walk(r,n.cond); state_scoped(r,n.body)
         resize(&r.locals,mark)
     case ^ast.Type_Switch_Stmt:
-        if n.tag==nil || n.body==nil { state_gap(r,n,"Incomplete type switch"); return nil }
+        if n.tag==nil || n.body==nil { state_gap(r,n,"Incomplete type switch"); state_parameter_incomplete(r,n); return nil }
         tag,valid:=n.tag.derived.(^ast.Assign_Stmt)
         block,ok:=n.body.derived.(^ast.Block_Stmt)
-        if !valid || !ok { state_gap(r,n,"Unresolved type switch"); return nil }
+        if !valid || !ok { state_gap(r,n,"Unresolved type switch"); state_parameter_incomplete(r,n); return nil }
         for rhs in tag.rhs { state_walk(r,rhs) }
         for stmt in block.stmts {
             arm,is_case:=stmt.derived.(^ast.Case_Clause)
@@ -201,6 +234,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         resize(&r.locals,mark)
     case ^ast.Return_Stmt:
         r.returns+=1
+        old:=r.reason; r.reason=.Return; defer r.reason=old
         for x,i in n.results {
             if _,ok:=ast.unparen_expr(x).derived.(^ast.Comp_Lit); ok {
                 state_rhs(r,x,{typ=state_result_type(r.b,r.entry,i),root=.Temporary,path="return",offset=x.pos.offset})
@@ -221,7 +255,11 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
     case ^ast.Using_Stmt:
         for x in n.list {
             v:=state_value(r,x,true)
-            if v.typ.record==nil { state_gap(r,x,"Unknown using statement type"); continue }
+            if v.typ.record==nil {
+                state_gap(r,x,"Unknown using statement type")
+                state_parameter_use(r,v,.Read,.Unresolved)
+                continue
+            }
             v.using_fields=true
             append(&r.locals,v)
         }
