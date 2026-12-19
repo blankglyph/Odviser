@@ -1,6 +1,7 @@
 package main
 
 import "core:strings"
+import "core:mem"
 import e "../engine"
 import ui "../ui"
 
@@ -18,10 +19,15 @@ documentation_markdown :: proc(preview:^Documentation_Preview,value:string) -> u
     preview.buffer=source_buffer_new()
     allocator:=source_buffer_allocator(preview.buffer)
     preview.value=strings.clone(value,allocator)
-    preview.document=ui.markdown_parse(preview.value,allocator)
-    for &fence in preview.document.fences {
+    preview.document=highlighted_markdown(preview.value,allocator)
+    return preview.document
+}
+
+highlighted_markdown :: proc(value:string,allocator:mem.Allocator) -> ui.Markdown_Document {
+    document:=ui.markdown_parse(value,allocator)
+    for &fence in document.fences {
         if fence.start==fence.end || fence.language=="" { continue }
-        lines:=preview.document.lines[fence.start:fence.end]
+        lines:=document.lines[fence.start:fence.end]
         spans:=documentation_highlights(fence.language,lines)
         if len(spans)==0 { continue }
         fence.colors=make([][]ui.Markdown_Code_Span,len(spans),allocator)
@@ -31,7 +37,7 @@ documentation_markdown :: proc(preview:^Documentation_Preview,value:string) -> u
             fence.colors[i]=colors
         }
     }
-    return preview.document
+    return document
 }
 
 // Scan a whole fence so comments and strings can span lines. All source

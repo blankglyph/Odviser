@@ -75,7 +75,7 @@ restart_changed_index :: proc(a:^Editor) {
 }
 
 start_source_scan :: proc(a:^Editor,c:^e.Catalog) {
-    a.scan_job=e.start_job(.Scan,a.root,c.analysis_settings,sources=c.sources[:],imported_directories=c.imported_directories[:])
+    a.scan_job=e.start_job(.Scan,a.root,c.analysis_settings,collect_markdown=true,sources=c.sources[:],imported_directories=c.imported_directories[:])
 }
 
 // Registration precedes enumeration. An unrelated write can also signal a
@@ -87,6 +87,7 @@ index_snapshot_current :: proc(a:^Editor,job:^e.Job,handoff:bool) -> bool {
     if a.scan_job!=nil {
         if !e.job_done(a.scan_job) { return false }
         changed:=a.scan_job.changed_sources
+        if changed==0 && a.scan_job.collect_markdown { set_markdown_paths(a,a.scan_job.markdown_paths[:]) }
         stop_source_scan(a)
         if changed>0 { restart_changed_index(a); return false }
         scanned=true
@@ -96,6 +97,7 @@ index_snapshot_current :: proc(a:^Editor,job:^e.Job,handoff:bool) -> bool {
         return false
     }
     if !index_settings_current(a,job) { return false }
+    if a.catalog==nil && !scanned && job.collect_markdown { set_markdown_paths(a,job.markdown_paths[:]) }
     if e.guard_changed(&job.source_guard) || handoff && !scanned && job.source_guard.incomplete {
         start_source_scan(a,&job.catalog)
         a.scan_for_focus=focus

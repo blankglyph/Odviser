@@ -96,6 +96,7 @@ directory_header :: proc(a:^Editor) -> int {
 
 directory_item_type :: proc(node:^Catalog_Tree_Node) -> string {
     if node.row.kind==.Directory { return "Folder" }
+    if e.markdown_path(node.row.source_file) { return "Markdown" }
     switch node.foreign_file.language {
     case .C: return "C header" if strings.has_suffix(node.row.label,".h") else "C source"
     case .ASM: return "Assembly"
@@ -107,6 +108,7 @@ directory_item_type :: proc(node:^Catalog_Tree_Node) -> string {
 
 directory_item_details :: proc(node:^Catalog_Tree_Node) -> string {
     if node.row.exclusion!=.None { return "Excluded" }
+    if e.markdown_path(node.row.source_file) { return "Read-only" }
     count:=node.visible_count
     noun:="item" if node.row.kind==.Directory else "symbol"
     return fmt.tprintf("%d %s%s",count,noun,"" if count==1 else "s")
@@ -161,7 +163,7 @@ directory_view_ui :: proc(a:^Editor) {
             ui.list_row_background(ctx,rect,false,ctx.focus_id==id)
             if ui.hot(ctx,rect) { a.source_links.hovered=true }
         }
-        catalog_tree_icon(ctx,item.kind,{rect.x+4,rect.y+7,18,18},excluded)
+        catalog_tree_icon(ctx,item.kind,{rect.x+4,rect.y+7,18,18},excluded,item.source_file)
         columns_rect:=rect
         columns_rect.w=max(0,i32(a.graph_workspace.width)-2*ctx.style.padding)
         name,kind,details:=directory_columns(ctx,columns_rect)

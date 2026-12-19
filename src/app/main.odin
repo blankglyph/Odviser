@@ -104,6 +104,8 @@ Editor_Workspace :: struct {
     documentation_focus,documentation_editing:bool,
     documentation_id:ui.Id,
     documentation_preview:Documentation_Preview,
+    markdown_paths:[]string,
+    markdown_inventory:^Source_Buffer,
     catalog_click_key:string,
     catalog_browse_key,catalog_browse_directory:string,
     catalog_expanded:Catalog_Tree_Expansion,
@@ -534,7 +536,7 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     if err!="" { set_status(a,"%s",err); return }
     cache:=editor_index_cache_path(a)
     a.persistence.index_failed=cache=="" && a.local_root!=""
-    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,index_asm=true,index_ld=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
+    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,index_asm=true,index_ld=true,collect_markdown=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker
@@ -547,6 +549,7 @@ refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     a.mode_views={}; clear(&a.navigation)
     source_history_clear(&a.source_history)
     invalidate_catalog_tree_cache(&a.catalog_tree_cache)
+    set_markdown_paths(a,nil)
     a.catalog=nil; a.entry_key=""; a.catalog_selected_index=-1; a.catalog_click_key=""; a.catalog_reset_scroll=true
     a.source_location={}; clear_source_text(a); set_source_view_content(a,{})
     a.source_links.ready=false; a.source_links.catalog=nil

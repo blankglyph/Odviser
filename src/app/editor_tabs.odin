@@ -137,6 +137,7 @@ editor_tab_caption :: proc(a:^Editor) -> (string,Editor_Tab_Symbol) {
         content:=&a.source_view_content
         if content.title!="" {
             if kind,ok:=content.declaration_kind.?; ok { return content.title,kind }
+            if e.markdown_path(content.file) { return content.title,ui.Icon.MARKDOWN }
             return content.title,Catalog_Tree_Kind.File
         }
         if a.explorer_selected_path!="" { return filepath.base(a.explorer_selected_path),a.explorer_selected_kind }

@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:hash"
 import "core:mem"
 import "core:strings"
+import ui "../ui"
 
 // Source text, its display lines and highlight spans live in reference-counted
 // buffers. The current Source view, the opened file text and every Back/Forward
@@ -14,6 +15,7 @@ Source_Buffer :: struct {
     refs:int,
     // A whole-file document shares the text of the file buffer that read it.
     parent:^Source_Buffer,
+    markdown_layout:^ui.Markdown_Layout,
 }
 
 source_buffer_new :: proc(parent:^Source_Buffer=nil) -> ^Source_Buffer {
@@ -38,6 +40,7 @@ source_buffer_release :: proc(slot:^^Source_Buffer) {
         b.refs-=1
         if b.refs>0 { return }
         parent:=b.parent
+        if b.markdown_layout!=nil { ui.markdown_layout_destroy(b.markdown_layout) }
         destroy_arena(&b.arena)
         free(b,runtime.heap_allocator())
         b=parent // Drop the reference this buffer held on its text owner.

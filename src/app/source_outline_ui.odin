@@ -15,7 +15,8 @@ source_outline_container :: proc(a:^Editor) -> ^ui.Container {
 
 source_outline_ui :: proc(a:^Editor) {
     ctx:=&a.ui; content:=a.source_view_content; outline:=&a.source_outline
-    row(ctx,22); ui.heading(ctx,"Symbol outline")
+    markdown:=e.markdown_path(content.file)
+    row(ctx,22); ui.heading(ctx,"Heading outline" if markdown else "Symbol outline")
     if !content.available { row(ctx,50); ui.text(ctx,"Select a file in Source view to browse its symbols."); return }
     if outline.excluded { row(ctx,26); ui.text(ctx,outline.error); return }
     if !content.whole_file {
@@ -24,7 +25,7 @@ source_outline_ui :: proc(a:^Editor) {
         return
     }
     row(ctx,22); ui.label(ctx,fit_text(filepath.base(content.file),a.right_width-24,16))
-    row(ctx,22); ui.label(ctx,fmt.tprintf("%d symbols / Click to jump",len(outline.symbols)))
+    row(ctx,22); ui.label(ctx,fmt.tprintf("%d %s / Click to jump",len(outline.symbols),"headings" if markdown else "symbols"))
     if outline.error!="" { row(ctx,42); ui.text(ctx,outline.error if c_source_path(content.file) || e.asm_source_path(content.file) || e.ld_source_path(content.file) else "Some symbols may be missing: source has syntax errors.") }
     can_expand,can_collapse:=false,false
     for symbol in outline.symbols {
@@ -43,14 +44,15 @@ source_outline_ui :: proc(a:^Editor) {
     cnt.scroll.x=0
     ui.layout_set_next(ctx,area,false); ui.begin_panel(ctx,"Symbols")
     defer { ui.end_panel(ctx); cnt.content_size={max(0,cnt.body.w-ctx.style.padding*2),i32(max(1,len(visible)))*SOURCE_OUTLINE_ROW_HEIGHT} }
-    if len(visible)==0 { row(ctx,26); ui.label(ctx,"No symbols in this file"); return }
+    if len(visible)==0 { row(ctx,26); ui.label(ctx,"No headings in this file" if markdown else "No symbols in this file"); return }
     layout:=ui.get_layout(ctx).body
     first:=max(0,int((cnt.scroll.y-ctx.style.padding)/SOURCE_OUTLINE_ROW_HEIGHT))
     last:=min(len(visible),first+int(cnt.body.h/SOURCE_OUTLINE_ROW_HEIGHT)+3)
     for position in first..<last {
         index:=visible[position]; symbol:=&outline.symbols[index]
         rect:=ui.Rect{cnt.body.x,layout.y+i32(position)*SOURCE_OUTLINE_ROW_HEIGHT,cnt.body.w,SOURCE_OUTLINE_ROW_HEIGHT}
-        indent:=i32(CATALOG_TREE_INDENT) if symbol.parent>=0 else 0
+        indent:=i32(0)
+        for parent:=symbol.parent; parent>=0; parent=outline.symbols[parent].parent { indent+=CATALOG_TREE_INDENT }
         disclosure:=ui.Rect{layout.x+indent,rect.y,CATALOG_TREE_DISCLOSURE_WIDTH,rect.h}
         icon:=ui.Rect{disclosure.x+disclosure.w,rect.y+(rect.h-16)/2,16,16}
 
@@ -65,7 +67,7 @@ source_outline_ui :: proc(a:^Editor) {
             target.w=max(0,rect.x+rect.w-target.x)
         }
         if ui.button_pressed(ctx,jump_id,target) { source_outline_jump(a,index) }
-        if a.popup==.None && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,target) {
+        if !markdown && a.popup==.None && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,target) {
             source_outline_jump(a,index)
             request_documentation_menu(a)
         }
@@ -78,7 +80,8 @@ source_outline_ui :: proc(a:^Editor) {
             ui.draw_icon(ctx,arrow,disclosure,ctx.style.colors[.TEXT])
         }
         glyph:=catalog_symbol_icon(symbol.catalog_kind)
-        ui.draw_icon(ctx,glyph.icon,icon,glyph.color)
+        if markdown { ui.draw_control_text(ctx,"#",icon,.ACCENT,{.ALIGN_CENTER}) }
+        else { ui.draw_icon(ctx,glyph.icon,icon,glyph.color) }
         line:=fmt.tprintf("%d",symbol.source.line)
         line_x:=rect.x+rect.w-ctx.style.padding-ctx.text_width(ctx.style.font,line)
         ui.draw_text(ctx,ctx.style.font,line,{line_x,rect.y+(rect.h-ctx.text_height(ctx.style.font))/2},ctx.style.colors[.SECONDARY_TEXT])
@@ -102,7 +105,7 @@ source_file_inspector :: proc(a:^Editor) {
     row(ctx,22); ui.label(ctx,fmt.tprintf("%d lines / Read-only source",content.last_line))
     if outline.selected>0 && outline.selected<=len(outline.symbols) {
         symbol:=&outline.symbols[outline.selected-1]
-        row(ctx,22); ui.heading(ctx,"Selected symbol")
+        row(ctx,22); ui.heading(ctx,"Selected heading" if e.markdown_path(content.file) else "Selected symbol")
         row(ctx,26); ui.label(ctx,fit_text(symbol.name,a.right_width-24,16))
         row(ctx,22); ui.label(ctx,fmt.tprintf("%s / line %d",symbol.kind,symbol.source.line))
         row(ctx,100); ui.text(ctx,symbol.detail)

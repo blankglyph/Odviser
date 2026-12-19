@@ -303,6 +303,9 @@ catalog_tree_build_hierarchy :: proc(a:^Editor,cache:^Catalog_Tree_Cache) {
 catalog_tree_project_matches :: proc(a:^Editor,cache:^Catalog_Tree_Cache,filtering:bool) {
     for &node in cache.nodes {
         node.visible=node.physical && !filtering
+        if node.row.kind==.File && e.markdown_path(node.row.label) {
+            node.visible=!filtering || markdown_tree_matches(a,node.row.label)
+        }
         node.first_match=0; node.visible_count=0
     }
     foreign_tree_project(a,cache,filtering)

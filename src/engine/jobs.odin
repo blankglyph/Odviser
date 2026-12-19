@@ -25,6 +25,9 @@ Job :: struct {
     exit_code: int,
     output, error_output: strings.Builder,
     catalog: Catalog,
+    // Optional Explorer inventory. Never part of Catalog or source verification.
+    collect_markdown:bool,
+    markdown_paths:[dynamic]string,
     diagnostics: [dynamic]Diagnostic,
     mappings: []Source_Map,
     launch_after_build: bool,
@@ -40,10 +43,11 @@ Job :: struct {
     imported_directories: []string,
     changed_sources: int,
 }
-start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil,owner:=Project_Root{},index_c:=false,index_asm:=false,index_ld:=false) -> ^Job {
+start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil,owner:=Project_Root{},index_c:=false,index_asm:=false,index_ld:=false,collect_markdown:=false) -> ^Job {
     context.allocator=runtime.default_context().allocator
     j:=new(Job); mem.dynamic_arena_init(&j.arena)
     previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&j.arena)
+    j.collect_markdown=collect_markdown
     j.index_c=index_c; j.index_asm=index_asm; j.index_ld=index_ld; j.owner=owner; j.kind=kind; j.root=strings.clone(root); j.launch_after_build=run_after_build
     if kind==.Index { j.index_progress.stage=.Discover }
     j.config=resolved_config(j.root,config)

@@ -9,6 +9,8 @@ import ui "../ui"
 // revisiting a large file doesn't copy or tokenize it again.
 Source_Document :: struct {
     source_view_content:Source_Content,
+    markdown:ui.Markdown_Document,
+    markdown_raw:bool,
     source_view_lines:[]string,
     source_view_highlights:[][]Source_Highlight_Span,
 }
@@ -104,6 +106,7 @@ source_history_move :: proc(a:^Editor,step:int) {
         a.source_links.ready=false
         source_outline_rebuild(a)
     }
+    a.markdown_raw=p.document.markdown_raw
     a.source_view_selection=p.selection
     a.source_memory={}
     forget_view_selection(a)

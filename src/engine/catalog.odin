@@ -431,9 +431,14 @@ Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded,read_
 // are not parsed: record is set, and file is a placeholder holding path, package
 // name, and source text.
 Catalog_Parsed_File :: struct { fullpath:string, size,modified:i64, hash:u64, file:^ast.File, record:^Index_File_Record, ok,read,syntax_ready,test_tag:bool, syntax:[]Entry_Syntax }
-// Collect assembly and linker scripts during discovery, even in directories
-// without an Odin package. Keep them out of Odin parsing and cache records.
-catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]string,name:string,directory:bool,size,modified:i64) {
+markdown_path :: proc(name:string) -> bool {
+    return len(name)>=3 && strings.equal_fold(name[len(name)-3:],".md") ||
+           len(name)>=9 && strings.equal_fold(name[len(name)-9:],".markdown")
+}
+
+// Collect non-Odin paths even in directories without an Odin package.
+// Only the editor's project walk supplies a Markdown destination.
+catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]string,name:string,directory:bool,size,modified:i64,markdown_paths:^[dynamic]string) {
     if directory {
         if children!=nil && name!="." && name!=".." && !catalog_skip_directory(name) {
             append(children,canonical_path(join_path(pkg.path,name)))
@@ -446,6 +451,8 @@ catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]st
     } else if strings.has_suffix(name,".odin") {
         append(&pkg.files,Catalog_Parsed_File{fullpath=join_path(pkg.path,name),size=size,modified=modified})
         pkg.found=true
+    } else if markdown_paths!=nil && markdown_path(name) {
+        append(markdown_paths,join_path(pkg.path,name))
     }
 }
 
@@ -454,12 +461,14 @@ discover_catalog_packages :: proc(s:^Index_State) -> (wave:[dynamic]Catalog_Pack
     roots:[dynamic]string; append(&roots,c.root)
     for root in s.config.library_roots { append(&roots,canonical_path(root)) }
     for base in roots {
+        markdown_paths:^[dynamic]string
+        if base==c.root && s.job!=nil && s.job.collect_markdown { markdown_paths=&s.job.markdown_paths }
         dirs:[dynamic]string; append(&dirs,base)
         for i:=0; i<len(dirs); i+=1 {
             if index_cancelled(s) { return }
             path:=dirs[i]; if s.seen[path] { continue }; s.seen[path]=true
             first_child:=len(dirs)
-            pkg:=analysis_catalog_directory(s,path,&dirs,explicit_root=i==0)
+            pkg:=analysis_catalog_directory(s,path,&dirs,explicit_root=i==0,markdown_paths=markdown_paths)
             // Only the explicit directory walk requires each directory to
             // exist. Import resolution also probes optional package paths.
             if pkg.read_failed && c.unreadable_source=="" { c.unreadable_source=path }

@@ -157,3 +157,58 @@ markdown_code_wraps_before_coloring_and_scrolls_through_a_span :: proc(t:^testin
     } }
     testing.expect(t,tail && last && cnt.scroll.y>0)
 }
+
+@test
+markdown_reuses_geometry_across_frames_and_clips_scrolled_links :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    value:=strings.concatenate({"# Top\n",strings.repeat("wrapped paragraph with \t**bold** and inline `code`\n",200,context.temp_allocator),
+        "![Image](picture.png) [Bottom](guide.md)"},context.temp_allocator)
+    doc:=markdown_parse(value)
+    cache:Markdown_Layout
+    defer markdown_layout_destroy(&cache)
+    frame :: proc(c:^Context,cache:^Markdown_Layout,doc:Markdown_Document,width:i32) {
+        begin(c)
+        _=begin_window(c,"Read",{0,0,width,120},{.NO_TITLE})
+        markdown_layout(c,cache,doc,{code=5},width-36,1,context.allocator)
+        _,_=markdown_draw(c,cache,true)
+        finish_controls(c)
+    }
+    frame(&c,&cache,doc,440)
+    height:=cache.extent.y
+    testing.expect(t,height>4000 && len(c.commands)<50 && len(cache.pieces)>200)
+    cnt:=get_container(&c,"Read")
+    cnt.scroll.y=height
+    // A cache hit must do no measuring at all, even after a long scroll.
+    c.text_width=nil
+    frame(&c,&cache,doc,440)
+    found:=false
+    for item in c.commands { if text,ok:=item.variant.(Command_Text); ok && text.str=="Bottom" { found=true } }
+    testing.expect(t,found && len(c.commands)<50)
+    for item in cache.pieces {
+        if item.text=="Bottom" { testing.expect_value(t,item.link,"guide.md") }
+        if item.text=="Image" { testing.expect_value(t,item.link,"") }
+    }
+    c.text_width=test_width
+    frame(&c,&cache,doc,180)
+    testing.expect(t,cache.extent.y>height)
+}
+
+@test
+markdown_native_fit_respects_graphemes_and_partial_first_rows :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    // Deliberately return a byte count inside the second grapheme.
+    fit :: proc(_:Font,s:string,width:i32) -> int { return min(len(s),int(width)) }
+    value:="A猫B"
+    rows:=text_lines(&c,value,3,first_width=0,fit=fit)
+    if testing.expect_value(t,len(rows),4) {
+        testing.expect_value(t,rows[0],Text_Line{0,0})
+        testing.expect_value(t,rows[1],Text_Line{0,1})
+        testing.expect_value(t,rows[2],Text_Line{1,4})
+        testing.expect_value(t,rows[3],Text_Line{4,5})
+    }
+    long:=strings.repeat("a",400,context.temp_allocator)
+    rows=text_lines(&c,long,350,fit=fit)
+    if testing.expect_value(t,len(rows),2) { testing.expect_value(t,rows[0].end,350) }
+}

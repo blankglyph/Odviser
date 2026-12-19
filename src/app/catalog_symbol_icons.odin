@@ -47,6 +47,11 @@ draw_catalog_glyph :: proc(glyph:Catalog_Glyph,origin:gfx.Vector2,size:f32) {
         box(b,{1,5,14,9})
         if glyph.color==FOLDER_GLYPH.color { b.color={204,165,86,255} }
         box(b,{2,8,12,5})
+    case .MARKDOWN:
+        box(b,{1,2.5,14,11},false)
+        stroke(b,{{3.5,11},{3.5,5},{6,8.5},{8.5,5},{8.5,11}})
+        stroke(b,{{12,5},{12,10.5}})
+        stroke(b,{{10,8.5},{12,10.5},{14,8.5}})
     case .FILE:
         stroke(b,{{3.5,1.5},{9.5,1.5},{12.5,5.5},{12.5,14.5},{3.5,14.5},{3.5,1.5}})
         stroke(b,{{9.5,1.5},{9.5,5.5},{12.5,5.5}})

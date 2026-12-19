@@ -54,6 +54,7 @@ release_editor_workspace :: proc(a:^Editor) {
     e.destroy_job(a.index_job)
     e.destroy_syntax_store(&a.syntax_store)
     clear_editor_history(a)
+    source_buffer_release(&a.markdown_inventory)
     source_buffer_release(&a.documentation_preview.buffer)
     release_source_state(a); delete(a.source_history.entries)
     destroy_source_outline(&a.source_outline); delete(a.source_links.targets)

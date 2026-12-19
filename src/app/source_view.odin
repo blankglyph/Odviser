@@ -50,7 +50,11 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
             document.source_view_content.file=strings.clone(content.file,allocator)
             document.source_view_content.title=strings.clone(content.title,allocator)
             if parent==nil { document.source_view_content.text=strings.clone(content.text,allocator) }
-            if e.ld_source_path(content.file) {
+            if e.markdown_path(content.file) {
+                text:=document.source_view_content.text
+                document.source_view_lines,document.source_view_highlights=source_token_lines(text,nil,allocator)
+                document.markdown=highlighted_markdown(text,allocator)
+            } else if e.ld_source_path(content.file) {
                 document.source_view_lines,document.source_view_highlights=ld_highlight_lines(e.ld_source(a.catalog,content.file),document.source_view_content.text,allocator)
             } else if e.asm_source_path(content.file) {
                 document.source_view_lines,document.source_view_highlights=asm_highlight_lines(e.asm_source(a.catalog,content.file),document.source_view_content.text,allocator)
@@ -70,7 +74,7 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
         source_buffer_release(&a.source_document_buffer); a.source_document_buffer=next
         a.source_view_width=0; a.source_view_measured=false
         a.source_find.dirty=true
-        if content.available { source_view_measure(a) }
+        if content.available && !e.markdown_path(content.file) { source_view_measure(a) }
     }
     a.source_view_reset_scroll=true; a.source_view_start_line=0; a.source_view_reveal_offset=0
     if !same_source { a.source_view_target_line=0; source_outline_rebuild(a) }
@@ -99,6 +103,7 @@ source_view_measure :: proc(a:^Editor) {
 }
 
 ensure_source_links :: proc(a:^Editor) {
+    if e.markdown_path(a.source_view_content.file) { return }
     links:=&a.source_links
     if a.catalog!=nil && (!a.catalog.syntax_pending || a.catalog.syntax_store!=nil) && (!links.ready || links.catalog!=a.catalog || links.include_inactive!=a.show_inactive) {
         if links.targets==nil { links.targets=make(map[int]Source_Definition,runtime.default_context().allocator) }
@@ -114,6 +119,13 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     a.source_links.hovered=false
     if a.view_mode!=.Source { return }
     if directory_view_active(a) { directory_view_ui(a); return }
+    markdown:=a.source_view_content.available && e.markdown_path(a.source_view_content.file)
+    if markdown && !a.markdown_raw {
+        if shortcuts && a.popup==.None && ((gfx.key_pressed(.F) && gfx.key_press_modifiers(.F).ctrl) ||
+            (gfx.key_pressed(.F3) && a.source_find.query.length>0)) {
+            markdown_switch_mode(a,true)
+        } else { markdown_source_ui(a); return }
+    }
     source_view_measure(a)
     ctx:=&a.ui; content:=a.source_view_content
     font:=ui.Font(SOURCE_VIEW_FONT_TAG)
@@ -187,12 +199,12 @@ source_view_ui :: proc(a:^Editor,shortcuts:=true) {
     ui.draw_rect(ctx,{body.x+gutter-1,body.y,1,body.h},ctx.style.colors[.BORDER])
     code_clip:=ui.Rect{body.x+gutter,body.y,max(0,body.w-gutter),body.h}
     interactive:=a.popup==.None && a.splitter==.None && ctx.autoscroll.target==nil && ctx.scrollbar.id==0
-    definitions:=interactive && a.definition_links_enabled
+    definitions:=interactive && !markdown && a.definition_links_enabled
     ctrl_click:=.CTRL in ctx.key_down_bits || .LEFT in ctx.mouse_pressed_bits && gfx.mouse_press_modifiers(.LEFT).ctrl
     memory_input:=interactive && memory_active && !ctrl_click
     links:=&a.source_links
-    context_click:=interactive && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,body)
-    select_click:=interactive && !memory_active && content.whole_file && ui.released_over(ctx,body) && ui.contains(body,ctx.press_point)
+    context_click:=interactive && !markdown && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,body)
+    select_click:=interactive && !markdown && !memory_active && content.whole_file && ui.released_over(ctx,body) && ui.contains(body,ctx.press_point)
     symbol_offset,symbol_line,symbol_word:= -1,0,""
     if definitions || context_click { ensure_source_links(a) }
     marks:[]Source_Memory_Mark

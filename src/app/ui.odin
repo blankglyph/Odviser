@@ -96,7 +96,7 @@ render_controls :: proc(commands:[]ui.Draw_Item) {
                 dy:=half/2 if cmd.id==.ARROW_DOWN else -half/2
                 tip:=center+gfx.Vector2{0,dy}
                 gfx.stroke_path({center+gfx.Vector2{-half,-dy},tip,center+gfx.Vector2{half,-dy}},2,c)
-            case .PROCEDURE,.OVERLOAD,.IMPORT,.TYPE,.CONSTANT,.GLOBAL,.FOREIGN,.FILE,.FOLDER,.UNRESOLVED:
+            case .PROCEDURE,.OVERLOAD,.IMPORT,.TYPE,.CONSTANT,.GLOBAL,.FOREIGN,.FILE,.MARKDOWN,.FOLDER,.UNRESOLVED:
                 size:=f32(min(r.w,r.h))
                 draw_catalog_glyph({cmd.id,cmd.color},center-gfx.Vector2{size/2,size/2},size)
             }
@@ -302,15 +302,32 @@ graph_header :: proc(a:^Editor) {
             history_step:=source_history_buttons(a)
             find_options:=ui.Options{.ALIGN_CENTER}
             if !content.available { find_options+={.NO_INTERACT} }
-            if a.source_find.open { find_options+={.PRIMARY} }
-            if .SUBMIT in ui.button(ctx,"Find",opt=find_options) {
+            if a.source_find.open && (!e.markdown_path(content.file) || a.markdown_raw) { find_options+={.PRIMARY} }
+            find_clicked:=.SUBMIT in ui.button(ctx,"Find",opt=find_options)
+            markdown:=content.available && e.markdown_path(content.file)
+            if find_clicked && !markdown {
                 a.source_find.open=!a.source_find.open
                 a.source_find.focus=a.source_find.open
             }
             if content.available {
                 relative,ok:=e.relative_path(a.root,content.file,context.temp_allocator); if !ok { relative=content.file }
-                ui.label(ctx,fit_text(fmt.tprintf("%s  /  %s",relative,content.title),max(0,r.width-216),16))
+                caption:=relative if markdown else fmt.tprintf("%s  /  %s",relative,content.title)
+                ui.label(ctx,fit_text(caption,max(0,r.width-216),16))
             } else { ui.label(ctx,"Choose a file or declaration in the Explorer") }
+            if markdown {
+                ui.layout_row(ctx,{62,62,78,-1},24)
+                read:=ui.tab_button(ctx,"Read",!a.markdown_raw)
+                raw:=ui.tab_button(ctx,"Raw",a.markdown_raw)
+                reload:=button(ctx,"Reload")
+                ui.end_window(ctx)
+                if history_step!=0 { source_history_move(a,history_step) }
+                else if reload { reload_markdown(a) }
+                else if find_clicked {
+                    markdown_switch_mode(a,true)
+                    a.source_find.open=!a.source_find.open; a.source_find.focus=a.source_find.open
+                } else if read || raw { markdown_switch_mode(a,raw) }
+                return
+            }
             label :: "Definition links"
             links:=24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label)
             if source_memory_available(a) {
@@ -944,7 +961,10 @@ bottom_panel :: proc(a:^Editor,w,h:f32) {
         content:=selected_source_content(a)
         if content.available { text=content.text; base_line=content.first_line-1 }
     }
-    lines:=strings.split(text,"\n",context.temp_allocator)
+    lines:=a.source_view_lines
+    if a.view_mode!=.Source || a.source_tab!=0 || !a.source_view_content.available {
+        lines=strings.split(text,"\n",context.temp_allocator)
+    }
     extent:=ui.Vec2{0,max(0,i32(len(lines))*pitch-ctx.style.spacing)}
     cnt.content_size=extent
     ui.begin_panel(ctx,name); defer { ui.end_panel(ctx); cnt.content_size=extent }
