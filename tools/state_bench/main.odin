@@ -1,5 +1,5 @@
 // Run with a source folder and optionally a target query, --gaps, --coverage or --queries.
-// No project metadata or caches are read or written by this driver.
+// Cache checks use a private temporary directory.
 package main
 
 import "base:runtime"
@@ -12,7 +12,7 @@ import "core:time"
 import e "../../src/engine"
 
 usage :: proc() {
-    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
     os.exit(2)
 }
 
@@ -33,7 +33,7 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
             if !os.is_directory(path) { fmt.eprintln("Collection directory not found:",path); os.exit(2) }
             append(&cfg.collections,e.Collection{name,path})
         case:
-            if query!="" || arg=="" || strings.has_prefix(arg,"-") && arg!="--coverage" && arg!="--gaps" && arg!="--queries" { usage() }
+            if query!="" || arg=="" || strings.has_prefix(arg,"-") && arg!="--coverage" && arg!="--gaps" && arg!="--queries" && arg!="--snapshot" && arg!="--snapshot-cached" { usage() }
             query=arg
         }
     }
@@ -48,7 +48,10 @@ main :: proc() {
     root:=e.absolute_path(os.args[1])
     cfg,query:=settings(root,os.args[2:])
     start:=time.tick_now()
-    c:=e.build_catalog(root,&cfg)
+    c:e.Catalog
+    if query=="--snapshot-cached" {
+        if !cached_catalog(root,&cfg,&c) { fmt.eprintln("No deferred cache hit"); os.exit(2) }
+    } else { c=e.build_catalog(root,&cfg) }
     catalog_ms:=time.duration_milliseconds(time.tick_since(start))
     if c.file_count==0 || c.cancelled {
         fmt.eprintln("No catalog to analyze"); os.exit(2)
@@ -66,6 +69,11 @@ main :: proc() {
         idx=e.build_state_index(&c)
     }
     build_ms:=time.duration_milliseconds(time.tick_since(begin))
+    if query=="--snapshot" || query=="--snapshot-cached" {
+        if !idx.ready { fmt.eprintln("State index unavailable"); os.exit(2) }
+        print_snapshot(&idx)
+        return
+    }
     // Sample the same 200 source-ordered sites on repeated runs. Include the
     // on-demand parent query and free its temporary output between samples.
     keys:[dynamic]e.State_Target

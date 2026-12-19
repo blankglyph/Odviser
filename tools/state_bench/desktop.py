@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 
+import pairs
 from run import ROOT, fingerprint, snapshot
 
 
@@ -33,10 +34,14 @@ def measure_desktop(exe, project, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repeat", type=int, default=5)
+    parser.add_argument("--repeat", type=int, help="measured runs (default 5, 7 pairs with --compare)")
     parser.add_argument("--project", type=Path, default=ROOT / "src",
                         help="Odviser source root containing engine/jobs.odin")
+    pairs.arguments(parser)
     args = parser.parse_args()
+    exes = pairs.binaries(parser, args)
+    if args.repeat is None:
+        args.repeat = 7 if exes else 5
     if args.repeat < 1 or not (args.project / "engine/jobs.odin").is_file():
         parser.error("Choose an Odviser source tree and a positive repeat count")
     build = ROOT / "build/state-bench"
@@ -46,6 +51,20 @@ def main():
         project.mkdir()
         snapshot(args.project, project)
         dataset = fingerprint(project)
+        if exes:
+            path = build / f"desktop-pairs-{time.time_ns()}.jsonl"
+            print(path, flush=True)
+            with path.open("x", encoding="utf-8") as out:
+                pairs.header(out, exes, args, renderer="software", scope="active project", target="host")
+                for mode in ("ready", "cached", "preload"):
+                    def measure(exe):
+                        row = measure_desktop(exe, project, mode)
+                        if (row["builds"], row["queries"], row["syntax_pending"]) != (1, 2, mode == "cached"):
+                            raise ValueError(f"Unexpected State lifecycle: {row}")
+                        return row
+                    pairs.measure_pairs(out, exes, mode, dataset, args.repeat, measure,
+                                        ("first_paint_ms", "reused_paint_ms", "source_p95_ms", "results_p95_ms"))
+            return
         exe = Path(tmp) / ("paint.exe" if os.name == "nt" else "paint")
         subprocess.run(["odin", "test", "src/app", "-o:speed", "-keep-executable", f"-out:{exe}",
                         "-define:ODVISER_STATE_BENCH=true", "-define:ODIN_TEST_NAMES=state_desktop_benchmark"],

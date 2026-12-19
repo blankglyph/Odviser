@@ -1,9 +1,18 @@
 """Exercise the State benchmark's public options without using any project cache."""
+import argparse
+import contextlib
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+
+import effects
+import pairs
+import run
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -92,6 +101,107 @@ set :: proc() {
             self.assertNotIn("Missing collection", log)
             self.assertIn("selectors=1 resolved=1 unresolved=0 ", log)
             self.assertFalse(Path(tmp, ".odviser").exists())
+
+    def test_snapshot_identity_and_real_cache_hit(self):
+        for project in ("state_access", "state_query", "state_effects"):
+            root = ROOT / "tests/fixtures" / project
+            for target in ("linux_amd64", "windows_amd64"):
+                option = f"-target:{target}"
+                subprocess.run(["odin", "check", root, "-no-entry-point", option], cwd=ROOT, check=True)
+                cold = self.bench(root, "--snapshot", option)
+                self.assertEqual(cold, self.bench(root, "--snapshot-cached", option))
+                self.assertNotIn(str(root), cold)
+                self.assertNotIn("%!", cold)
+            if project == "state_query":
+                self.assertRegex(cold, r'query "model/model.odin:\d+:model.Task" "state" Ready 3 1')
+                self.assertRegex(cold, r'group "calls.odin:\d+:state_query.wake_sleepers" 1 0 \[2\]')
+                self.assertIn('Whole_Value Resolved "=" "{}"', cold)
+                self.assertIn('"never" Ready 0 0', cold)
+            if project == "state_effects":
+                self.assertIn('"health" Ready 8 4', cold)
+                self.assertIn('"p.health" "" true true "=" "1"', cold)
+
+    def test_frozen_direct_results(self):
+        source = ROOT / "tests/fixtures/state_effects/main.odin"
+        golden = Path(__file__).with_name("fixtures") / "state_effects.txt"
+        # Compare independently of checkout path and Git's newline settings.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, source.name).write_bytes(source.read_text(encoding="utf-8").encode())
+            expected = golden.read_text(encoding="utf-8")
+            for mode in ("--snapshot", "--snapshot-cached"):
+                self.assertEqual(self.bench(tmp, mode), expected)
+
+    def test_snapshot_distinguishes_equal_counts_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            captures = []
+            for name in ("a", "b"):
+                source = Path(tmp, name)
+                source.mkdir()
+                (source / "testcase.odin").write_text(
+                    "package probe\nT :: struct { x: int }\n"
+                    "set :: proc(a, b: ^T, u: ^Missing) { "+name+".x = 1; u.x = 2 }\n",
+                    encoding="utf-8")
+                captures.append(self.bench(source, "--snapshot"))
+                self.assertIn("possible 0 Possible", captures[-1])
+                self.assertIn("Unresolved or ambiguous field", captures[-1])
+                self.assertNotIn("%!", captures[-1])
+                self.assertEqual(captures[-1], self.bench(source, "--snapshot-cached"))
+                self.assertFalse((source / ".odviser").exists())
+            self.assertNotEqual(*captures)
+            self.assertEqual(captures[0].count("\nsite "), captures[1].count("\nsite "))
+            paths = [Path(tmp, name+".txt") for name in ("base", "other")]
+            for path, text in zip(paths, captures):
+                path.write_text(text, encoding="utf-8")
+            with mock.patch.object(run, "invoke_file", side_effect=[({}, paths[i]) for i in (0, 0, 1)]):
+                with self.assertRaisesRegex(ValueError, "candidate --snapshot differs at line"):
+                    run.check_snapshots(["a", "b"], None, None, [], Path(tmp, "baseline.txt.gz"))
+
+    def test_paired_deltas_keep_order_and_exclude_warmups(self):
+        sequence = []
+        def measure(side):
+            sequence.append(side)
+            return {"ms": 5000 if len(sequence) <= 4 else 10 + side*2}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()):
+            pairs.measure_pairs(out, [0, 1], "tiny", {}, 3, measure, ("ms",))
+        self.assertEqual(sequence, [0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
+        rows = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([row["warmup"] for row in rows[:-1]], [True, True, False, False, False])
+        self.assertEqual(rows[-1]["summary"]["ms"],
+                         dict(baseline=10, candidate=12, delta=2, q1=2, q3=2))
+
+    def test_compare_fixture_end_to_end(self):
+        args = argparse.Namespace(project=ROOT / "tests/fixtures/state_effects",
+                                  repeat=1, queries=True, coverage=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp, "pairs.jsonl")
+            with log.open("w", encoding="utf-8") as out, contextlib.redirect_stdout(io.StringIO()):
+                run.compare([self.exe, self.exe], args, [], out)
+            rows = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(rows[0]["equivalence"]["sites"], 22)
+            self.assertTrue((log.parent / rows[0]["equivalence"]["snapshot"]).is_file())
+            self.assertEqual([r["workload"] for r in rows if "summary" in r], ["project", "project-queries"])
+            self.assertEqual(rows[-1]["coverage"], rows[-2]["coverage"])
+
+    def test_generated_graphs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for shape, count, far, hops in (("chain", 5, "step_3", 4), ("cycle", 5, "step_1", 4),
+                                            ("diamond", 13, "step_3", 8), ("fanout", 6, "root", 2)):
+                for writes in (False, True):
+                    source = Path(tmp, f"{shape}-{writes}")
+                    expected = effects.generate_effects(source, shape, 4, writes, seed=42)
+                    self.assertEqual(len(expected), count)
+                    self.assertEqual(expected[far]["hops"], hops if writes else None)
+                    self.assertEqual(expected["leaf"]["label"], "Direct" if writes else "Read_Only")
+                    self.assertEqual(expected[far]["label"], "Indirect" if writes else "Read_Only")
+                    self.assertEqual(json.loads((source / "expected.json").read_text())["expected"], expected)
+                    subprocess.run(["odin", "check", source, "-no-entry-point"], cwd=ROOT, check=True)
+                    capture = self.bench(source, "--snapshot")
+                    self.assertEqual(capture.count("\nsite "), 1)
+                    self.assertIn('"health" Ready '+("1 1" if writes else "0 1"), capture)
+                    duplicate = source.with_name(source.name+"-again")
+                    effects.generate_effects(duplicate, shape, 4, writes, seed=42)
+                    self.assertEqual((source / "graph.odin").read_bytes(), (duplicate / "graph.odin").read_bytes())
 
 
 if __name__ == "__main__":

@@ -52,3 +52,60 @@ Run `python3 tools/state_bench/desktop.py --repeat 5` from the repository root. 
 The test starts after the catalog is available. It measures from pointer input through presentation of the first result, including the 60 Hz frame cap. It repeats with a second State tab sharing the index. Three modes cover attached syntax, a cached catalog awaiting syntax, and attached syntax with Memory preload running. The preload run uses the existing Memory service without its disk cache. State never starts that service itself.
 
 The Source and results frame samples measure CPU time before presentation for 20 idle frames. The test checks that idle frames add no State queries or builds. The JSONL file in `build/state-bench/` includes the dataset fingerprint, timing samples, syntax status and whether Memory was pending when results appeared.
+
+## Parameter analysis baseline and paired comparisons
+
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md)
+
+Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
+
+### Prepare artifacts on Linux
+
+From the repository root, freeze the input once. Keep it outside the source being measured. The desktop test opens a disposable copy because the editor creates a local workspace. The following commands assume a fresh output directory. Keep the phase 0 binaries when building a later candidate.
+
+```sh
+base="$PWD/build/state-bench/effects-0"
+mkdir -p "$base"
+git archive 72554f4 src | tar -x -C "$base"
+out="$base"
+odin build tools/state_bench -o:speed -out:"$out/engine"
+preview=$(mktemp -d)
+cp -R "$base/src" "$preview/source"
+SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
+ODVISER_STATE_SNAPSHOT="$preview/source" ODVISER_STATE_MODE=ready \
+odin test src/app -o:speed -keep-executable -out:"$out/desktop" \
+  -define:ODVISER_STATE_BENCH=true -define:ODIN_TEST_NAMES=state_desktop_benchmark
+```
+
+For a later phase, set `out` to a fresh directory, create it and repeat the build commands from that revision. Keep `base` pointing at the original absolute path. For a comparison against the preceding phase, change the first executable and revision label while keeping the frozen project.
+
+```sh
+candidate="$base"  # use the same executable twice to measure variation
+revision=72554f4
+python3 tools/state_bench/run.py --project "$base/src" --repeat 10 --queries --coverage \
+  --compare "$base/engine" "$candidate/engine" --revisions 72554f4 "$revision"
+python3 tools/state_bench/desktop.py --project "$base/src" --repeat 7 \
+  --compare "$base/desktop" "$candidate/desktop" --revisions 72554f4 "$revision"
+```
+
+Each runner prints its JSONL path under `build/state-bench/`. The header records the local Odin version, supplied revision labels, executable hashes, host and settings. Each pair records the input fingerprint and execution order (0 is baseline, 1 is candidate). Two warm-up pairs per workload remain in the log and are excluded from summaries. Each measured pair starts two fresh processes in alternating order. For each metric the summary gives separate medians plus the median and inclusive quartiles of candidate minus baseline **within each pair**. A positive time delta means slower. For queries the input to this calculation is each process's p95 over 200 lookups. A single pair is useful only for smoke testing.
+
+### Compare direct behavior
+
+Before timing each engine workload, the runner compares both binaries on the same source with fresh and cached catalogs. It stores the baseline as a gzip text file beside the log. On mismatch it saves the first differing capture and reports its first differing line. Capture files include source expressions and must be handled like the original project. Run checks manually with the following commands.
+
+```sh
+"$base/engine" tests/fixtures/state_effects --snapshot
+"$base/engine" tests/fixtures/state_effects --snapshot-cached
+```
+
+The cached mode primes a private temporary cache, requires deferred syntax and attaches it before analysis. Both modes produce the same line format. Project files use relative paths, Odin collection files use the `odin/` prefix and other external paths keep their canonical identity. Rows cover diagnostic IDs, sites with source offsets and binding roots, selected targets, direct and replacement hits, possible destinations, procedure groups and package initializers. Queries include unused project fields. Their count can exceed the number of targets with a direct site.
+
+### Generate call graphs
+
+```sh
+python3 tools/state_bench/effects.py build/chain-10000 chain 10000
+python3 tools/state_bench/effects.py build/cycle-read cycle 100 --seed 42 --read-only
+```
+
+Choose an empty output directory. Size counts wrappers for `chain`, successive split/join layers for `diamond`, recursive members for `cycle`, and outgoing arms for `fanout`. Each wrapper introduces a local pointer alias. The generator writes `graph.odin` and `expected.json`. The latter contains each procedure's callees, expected label for argument zero, path and shortest distance to the writing leaf. A seed shuffles declaration order. Use `--read-only` to remove the only store. The current analyzer reports direct sites. Future parameter queries can check their results against the generated answers.

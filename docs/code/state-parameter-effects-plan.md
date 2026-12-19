@@ -1,6 +1,8 @@
 # State Explorer implementation plan for parameter mutations
 
-**Proposed for `codex/state-explorer` · Starting revision `72554f4`**
+**Branch `codex/state-explorer` · Starting revision `72554f4`**
+
+Phase 0 is complete. See [measurements and correctness checks](testing/state-effects-baseline.md) and [how to compare two builds](../../tools/state_bench/README.md#parameter-analysis-baseline-and-paired-comparisons).
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -76,7 +78,7 @@ For each family, add positive, negative and ambiguous fixtures before enabling r
 
 ## Measurement protocol
 
-Run from the branch root on Linux. Create one immutable input directory and reuse its absolute path across checkouts. The commands below use today's runners. Paired execution and the parameter-specific measurements are phase deliverables.
+Run from the branch root on Linux. Create one immutable input directory and reuse its absolute path across checkouts. The commands below run the existing single-build checks. Use [paired comparisons](../../tools/state_bench/README.md#parameter-analysis-baseline-and-paired-comparisons) for phase reports. Parameter measurements start when the query API lands.
 
 ```sh
 mkdir -p build/state-bench
@@ -110,4 +112,4 @@ For the new UI, aim to show the first label within one frame of the first State 
 
 If a phase crosses a threshold, repeat the paired run, isolate the expensive stage and record a decision before proceeding. Prefer compact summaries, capped evidence and lazy expansion. A limit must produce an explicit incomplete result.
 
-An exploratory prototype on this source snapshot measured **132.5 → 153.4 ms** median State build time, **+0.46 MiB** retained and roughly **+12 MiB** process peak over 20 pairs. It covered simple aliases and argument propagation. It did not validate read-only inference or time the new UI. Establish the official baseline in phase 0 using the [State benchmark protocol](../../tools/state_bench/README.md).
+An exploratory prototype on this source snapshot measured **132.5 → 153.4 ms** median State build time, **+0.46 MiB** retained and roughly **+12 MiB** process peak over 20 pairs. It covered simple aliases and argument propagation. It did not validate read-only inference or time the new UI. Use the [phase 0 measurements](testing/state-effects-baseline.md) as the baseline for subsequent comparisons.
