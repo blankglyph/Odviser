@@ -17,6 +17,7 @@ odin build tools/state_bench -o:speed -out:build/state-query
 ./build/state-query src --parameter-timing
 ./build/state-query src --profile
 ./build/state-query src --audit-read-only
+./build/state-query src --check-readonly
 ```
 
 Use the same target, defines and collections as the code under review. The host target is the default. Pass a separate `-define:NAME=VALUE` or `-collection:NAME=PATH` for each setting. Relative collection paths start at the source folder. For example, use `-collection:os=shared` for an OdinOs root containing `shared/abi`.
@@ -62,6 +63,40 @@ Use `'--parameter-trace:package.procedure[position]'` to expand one example of e
 The result concerns access through that input in the selected build scope. Another argument or a global may reference the same storage. The desktop continues to show direct field and global queries.
 
 A line marked `via_alias` gives a path relative to the original input. For example, in the [alias fixture](../../tests/fixtures/state_aliases/main.odin), `copy_inline` changes only a local field and a local array. In `copy_slice`, the slice still shares storage with the caller. Its write appears as `Read_Write.data[:][] via_alias`. A branch may give several inputs evidence at the same source location. Forwarding an alias to an unmodeled call gives `unknown=Call` at the argument. An unsupported return or store gives `Return` or `Store`. A tracking bound gives `Limit`.
+
+### Check read-only contracts
+
+Put `// odviser:readonly a, b` in the declaration's attached documentation. The names refer to inputs of that procedure, including grouped inputs. You can also use separate lines. Keep the comment next to the declaration or its attributes. Detached comments, block comments, strings and comments inside the body do not declare contracts.
+
+```odin
+// odviser:readonly a, b
+pair :: proc(a, b: ^int) {
+    b^ = a^
+}
+```
+
+Here `a` verifies and `b` violates its contract. The solver always uses the inferred effects when analyzing callers. Even a verified helper can return an alias that a caller writes through later. The contract applies to writes through the named input during the call. Other arguments or globals may reach the same storage.
+
+| Status | How to interpret it |
+| --- | --- |
+| Verified | The input is inferred read-only in this scope. |
+| Violated | A direct or indirect write is possible. This takes precedence over an independent gap. |
+| Unverified | A gap, analysis limit, unresolved condition, incomplete source or missing body prevents verification. |
+| Invalid | Inspect the comment for malformed syntax, a duplicate, an unknown name, an unsupported input or a non-procedure declaration. |
+
+Open **View → Read-only contracts** to review active declarations. **Needs review** hides verified rows. Open a row to inspect its evidence, or press **Ctrl+Enter** to open the comment. **Uses** links back to the comment from a parameter tab. Refresh after edits. Restored contract tabs wait for **Check read-only contracts**.
+
+```sh
+# This fixture intentionally exits with status 1.
+./build/state-query tests/fixtures/state_contracts --check-readonly -target:linux_amd64
+./build/state-query tests/fixtures/state_contracts '--parameter-trace:state_contracts.indirect[0]'
+```
+
+The first command reports `contracts=10 verified=4 violated=5 unverified=1 invalid=0`. On `windows_amd64` the guarded write is active, so four verified become three and five violations become six. The report gives source locations and up to 32 call steps per example. The second command follows the indirect violation through `relay` to `store`.
+
+For CI, use `Odviser --check-readonly DIR` for the project configuration or `state-query DIR --check-readonly` with explicit build settings. Both use the default State scope with tests and dependencies off. A zero exit means the check ran and all recognized contracts verified, including the case of zero contracts. Parse failures in scope and unreadable input can hide declarations and fail the check. Run `odin check` separately for language and type errors. The [read-only audit](#inspect-build-cost-and-read-only-evidence) checks consistency of inferred results even without annotations.
+
+Odin's tooling parser can recover from errors and skip a declaration, even in source accepted by the compiler. If an active file contains the marker and the parser reports errors there, the list is partial and the CLI check fails. Inferred read-only inputs in that file stay **Unverified**. This conservative check can also flag the marker in a string in a file with parser errors.
 
 ### Follow calls to a field
 
@@ -162,6 +197,19 @@ The Source and results frame samples measure CPU time before presentation for 20
 
 Add `--parameters` to `desktop.py` to time the first parameter label, second parameter tab and first uncached explanation on a ready index. These samples use the candidate alone after the direct comparisons. On Phase 9 builds the test also opens **Through calls** on `engine.Node.inputs`, returns to direct sites, reopens the cached results, and selects a second route from one input. The three extra measurements are `field_first_ms`, `field_cached_ms` and `field_open_ms`. The project must contain the frozen `engine.body_input` procedure and `engine.Node.inputs` field. The driver also creates a shuffled 10,000-call chain, checks that just 32 hops appear initially and extends that explanation by one page. Two warm-ups per workload are excluded from medians and quartiles.
 
+### Desktop contract review
+
+Use the [optimized desktop test](#prepare-artifacts-on-linux) and a disposable copy of the Linux fixture. With `ODVISER_STATE_MODE=cached` the test waits for cached syntax to attach.
+
+```sh
+sample=$(mktemp -d)
+cp tests/fixtures/state_contracts/main.odin "$sample/"
+SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software ODVISER_STATE_SNAPSHOT="$sample" \
+  ODVISER_STATE_MODE=ready ODVISER_STATE_INPUT=contracts build/state-bench/effects-10/desktop
+```
+
+The test times opening the list, filtering to six issues and selecting the indirect violation. It requires a single build and two queries, including 20 idle frames between filtering and selection. Set `ODVISER_STATE_CAPTURE` to a file prefix to save the list and the selected call chain in a separate run.
+
 ### Desktop smoke test on Odin core
 
 With the Odin version in the [Phase 8 report](../../docs/code/testing/state-effects-models.md), the opt-in desktop test follows `bytes.buffer_write_slice` into `buffer_write`, checks the modeled read of the byte source and opens the read-only result for `buffer_length`. Point the compiled test at a disposable source snapshot. The editor creates a workspace there. Use an absolute path for the screenshot prefix.
@@ -179,7 +227,7 @@ SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
 
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md) · [Phase 8 results](../../docs/code/testing/state-effects-models.md) · [Phase 9 results](../../docs/code/testing/state-effects-witnesses.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md) · [Phase 8 results](../../docs/code/testing/state-effects-models.md) · [Phase 9 results](../../docs/code/testing/state-effects-witnesses.md) · [Phase 10 results](../../docs/code/testing/state-effects-contracts.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 

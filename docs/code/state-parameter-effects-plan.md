@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 9 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core. [Phase 7](testing/state-effects-returns.md) follows returned pointers and slices into the caller. [Phase 8](testing/state-effects-models.md) adds explicit read and write rules for selected Odin builtins and core library calls. [Phase 9](testing/state-effects-witnesses.md) finds multiple call paths to a selected field.
+Phases 0 through 10 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core. [Phase 7](testing/state-effects-returns.md) follows returned pointers and slices into the caller. [Phase 8](testing/state-effects-models.md) adds explicit read and write rules for selected Odin builtins and core library calls. [Phase 9](testing/state-effects-witnesses.md) finds multiple call paths to a selected field. [Phase 10](testing/state-effects-contracts.md) checks explicit read-only contracts against inferred effects.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -76,7 +76,7 @@ The [first two extensions](testing/state-effects-coverage.md) follow array and s
 - Profile preparation, the syntax walk, site sorting, storage for direct queries, parameter publication and call propagation separately. Reduce copying and retained storage while preserving direct results and the identities of steps in parameter paths.
 - Cross-check every inferred read-only input against the published sites, uses and outgoing calls. Add executable cases for both paths of short-circuit loop exits. Show uncertainty alongside known writes in the desktop.
 - Compare Phase 5 and the Phase 0 baseline on frozen inputs. Exercise the full Odin core library and review the desktop output on an external project. Keep the original Odviser budgets below separate from the larger stress workload.
-- See [the results and remaining limits](testing/state-effects-stabilization.md). Later phases cover library models and multiple examples per field. Explicit contracts remain a separate follow-up.
+- See [the results and remaining limits](testing/state-effects-stabilization.md). Later phases cover library models, multiple examples per field and explicit contracts.
 
 ### 7. Follow returned aliases
 
@@ -95,6 +95,12 @@ The [first two extensions](testing/state-effects-coverage.md) follow array and s
 - Find writes to the exact selected field even when the shortest indirect example targets another field. Keep separate call sites and terminal writes. Apply the existing rules for aliases, returned references, copies and modeled operations.
 - Run the search on the first **Through calls** request in a field tab. Bound exploration and mark limited results. Open the selected chain in an independent parameter tab. Preserve direct counts, global queries and parameter classifications.
 - Check exact routes, declaration identity, recursive and branching graphs, forced limits, scope changes and tab lifetime. Measure the first search, cached display and route selection separately from indexing. Compare with Phases 8 and 0 in [the Phase 9 report](testing/state-effects-witnesses.md).
+
+### 10. Check explicit read-only contracts
+
+- Recognize `// odviser:readonly a, b` in documentation attached to a procedure. Resolve each name in that declaration. Evaluate contracts after inference so an incorrect promise can never hide a write or an unresolved effect from a caller.
+- Report verified, violated, unverified and invalid contracts separately. Reuse the State index, active scope and parameter evidence. Support project review, jumping to the comment and a read-only CLI check that fails on issues.
+- Test both targets, direct and transitive writes, aliases, gaps, incorrect comments, scope changes, invalidation, exit codes and declaration order. Compare unannotated trees with Phases 9 and 0, then measure a dense set of contracts and the desktop review workflow. See [the Phase 10 report](testing/state-effects-contracts.md).
 
 ## Correctness gates for every phase
 

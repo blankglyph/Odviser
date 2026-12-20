@@ -260,6 +260,18 @@ For `copy(dst, src)` on integer slices, **Direct write** on `dst` shows **Write 
 
 In the parameter tab, choose **Uses**, **Direct write**, **Through calls** or **Unknown** to inspect the available evidence. The first page shows up to 32 steps. Select **Show next steps** to continue.
 
+To ask Odviser to check a read-only promise, put a line comment immediately above the procedure. List one or more named pointer or slice inputs.
+
+```odin
+// odviser:readonly values
+first :: proc(values: []int) -> int {
+    if len(values) == 0 { return 0 }
+    return values[0]
+}
+```
+
+Open **View → Read-only contracts** and select **Needs review**. A **Violated** row leads to a possible write. **Unverified** means the analysis could not rule out a write. **Invalid** points to a problem with the declaration or comment. Press **Ctrl+Enter** to open the comment in Source. A **Verified** result covers only access through the named input in the active scope. The [contract](tools/state_bench/README.md#check-read-only-contracts) leaves caller inference unchanged and has no effect on the Odin compiler.
+
 On a field tab, **Through calls** shows [up to eight examples per input](tools/state_bench/README.md#follow-calls-to-a-field) that end at the selected field declaration. If a helper writes both `flag` and `value`, you can follow the calls to either field. Each row identifies the first call and the final write. Click it or press **Enter** to open that exact path in a parameter tab. **Partial** means the search reached a limit. The direct writer count stays unchanged.
 
 Click a result or use **↑ / ↓** and **Enter** to preview its source. **Back** and **Forward** navigate the preview. **Ctrl+click** opens a separate Source tab. If a file changed, refresh the index before following the result. Saved tabs keep the project-relative declaration and member or parameter identity. Reopened searches wait for **Find state writers** or **Analyze parameter** before starting analysis.
@@ -326,7 +338,9 @@ Source maps associate compiler JSON diagnostics with graph/node IDs; clicking a 
 
 Settings accept a compiler executable, entry package, working directory, build target, Odin root, library folders, named collections, defines, and run arguments. Relative paths are relative to the project. Lists use `;`; collections use `name=path`, and defines use `NAME=value`. Run arguments are separate entries, so an argument containing spaces remains one argument. `ODVISER_COMPILER` sets the compiler default for newly created projects and acceptance fixtures. Cross-target builds require a suitable compiler/toolchain; running a binary requires a compatible host.
 
-The CLI supports `--index`, `--index-c`, `--explore`, and `--help`. The authoring commands below are suspended.
+The CLI supports `--index`, `--index-c`, `--check-readonly`, `--explore`, and `--help`. The authoring commands below are suspended.
+
+Run `./build/Odviser --check-readonly DIRECTORY` to check the project's read-only contracts without opening the editor. The command prints source locations, evidence and counts. It exits successfully when analysis succeeds and every recognized contract verifies. Check the count if you expect a particular number of contracts. A valid project with zero contracts also passes.
 
 For a mixed Odin and C project, run `./build/Odviser --index-c tests/fixtures/foreign_c` to try the read-only JSON report. It follows direct calls through foreign bindings and back to exported Odin procedures. The CLI and desktop both load libclang on demand. [C index configuration and report fields](docs/code/foreign-c-plan.md#run-the-headless-indexer)
 
@@ -337,6 +351,7 @@ Odviser --generate DIRECTORY   validate and generate
 Odviser --check DIRECTORY      generate and check
 Odviser --run DIRECTORY        generate, build, run
 Odviser --index DIRECTORY      print a tab-separated source catalog
+Odviser --check-readonly DIRECTORY   check read-only parameter contracts
 Odviser --index-c DIRECTORY [CONFIG.json]   print C symbols, bindings and calls as JSON
 Odviser --explore SOURCE                              explore using SOURCE/.odviser
 
