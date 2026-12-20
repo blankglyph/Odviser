@@ -16,6 +16,7 @@ import desktop
 import effects
 import pairs
 import run
+import unknowns
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -233,6 +234,39 @@ set :: proc() {
             log = self.bench(tmp, "--parameter-timing")
             self.assertIn("formals=0", log)
             self.assertIn("lookups=0", log)
+
+    def test_rank_unknown_inputs(self):
+        report = self.bench("tests/fixtures/state_ranges", "--parameters")
+        entries = unknowns.parse(report)
+        affected, sole, propagated = unknowns.rank(entries)
+        # mixed has a Call gap but a known write wins.
+        self.assertEqual(affected, {"Range": 3, "Call": 1, "Store": 3})
+        self.assertEqual(sole, affected)
+        self.assertEqual(propagated, 0)
+        calls = unknowns.parse(self.bench("tests/fixtures/state_calls", "--parameters"))
+        self.assertEqual(unknowns.rank(calls)[2], 2)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            unknowns.parse(report.splitlines()[0])
+        with self.assertRaisesRegex(ValueError, "identities"):
+            unknowns.changes(calls, entries)
+
+    def test_unknown_transitions(self):
+        report = """formals=2 unknown=2 direct=0 indirect=0 read_only=0
+a file:1:6 pkg.f[0] p Unknown
+  2:1 Read unknown=Range
+  3:1 Read unknown=Range
+  4:1 Read unknown=Call
+a file:1:9 pkg.f[1] q Unknown
+  unknown_hops=1
+"""
+        before = unknowns.parse(report)
+        self.assertEqual(unknowns.rank(before), ({"Range": 1, "Call": 1}, {}, 1))
+        after = unknowns.parse("""formals=2 unknown=1 direct=0 indirect=0 read_only=1
+a file:1:9 pkg.f[1] q Unknown
+  unknown_hops=1
+a file:1:6 pkg.f[0] p Read_Only
+""")
+        self.assertEqual(unknowns.changes(before, after), [("a file:1:6 pkg.f[0] p", "Unknown", "Read_Only")])
 
     def test_local_aliases_and_limits(self):
         root = ROOT / "tests/fixtures/state_aliases"

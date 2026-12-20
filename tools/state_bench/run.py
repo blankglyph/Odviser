@@ -233,6 +233,7 @@ def compare(exes, args, options, out, lines=0, label="project"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, default=ROOT / "src")
+    parser.add_argument("--project-only", action="store_true", help="skip generated 10k and 100k record controls")
     parser.add_argument("--repeat", type=int, help="measured runs (default 5, 10 pairs with --compare)")
     parser.add_argument("--target", help="project build target, e.g. linux_amd64")
     parser.add_argument("--define", action="append", default=[], metavar="NAME=VALUE")
@@ -251,6 +252,7 @@ def main():
     options = [f"-target:{args.target}"] if args.target else []
     options.extend(f"-define:{item}" for item in args.define)
     options.extend(f"-collection:{item}" for item in args.collection)
+    controls = () if args.project_only else (10000, 100000)
     build = ROOT / "build/state-bench"
     build.mkdir(parents=True, exist_ok=True)
     if exes:
@@ -260,7 +262,7 @@ def main():
             pairs.header(out, exes, args, options=options, target=args.target or "host",
                          scope="active project, tests and dependencies excluded")
             compare(exes, args, options, out)
-            for lines in (10000, 100000):
+            for lines in controls:
                 compare(exes, args, [], out, lines)
         return
     exe = build / ("state-bench.exe" if os.name == "nt" else "state-bench")
@@ -276,7 +278,7 @@ def main():
             metadata["options"] = options
         print(json.dumps(metadata), file=out)
         run(exe, args.project, 0, args.repeat, out, options, args.coverage, args.queries, args.parameters)
-        for lines in (10000, 100000):
+        for lines in controls:
             run(exe, args.project, lines, args.repeat, out, queries=args.queries, parameters=args.parameters)
 
 
