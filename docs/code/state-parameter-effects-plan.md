@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 7 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core. [Phase 7](testing/state-effects-returns.md) follows returned pointers and slices into the caller.
+Phases 0 through 8 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core. [Phase 7](testing/state-effects-returns.md) follows returned pointers and slices into the caller. [Phase 8](testing/state-effects-models.md) adds explicit read and write rules for selected Odin builtins and core library calls.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -83,6 +83,12 @@ The [first two extensions](testing/state-effects-coverage.md) follow array and s
 - Associate each supported pointer or slice result with its possible input paths. Project the paths into that invocation's result slots. Follow reads, writes, further calls and forwarded returns while keeping effects inside the helper independent.
 - Mark the helper **Returns alias** even when it is read-only. Link the caller's explanation back to a producing return. Keep unsupported escapes and exhausted analysis limits visible.
 - Test separate calls, swapped and ignored results, nested calls, local copies, shared storage, opaque targets, recursion and declaration order. Compare direct snapshots, review newly read-only inputs and measure against Phases 6 and 0. See [the Phase 7 report](testing/state-effects-returns.md).
+
+### 8. Model selected builtin and core library calls
+
+- Rank call gaps on Odviser and Odin core. Check operand semantics against the compiler's runtime and core sources. Resolve library calls by package identity and builtins by unshadowed name. Keep opaque operands and possible reference escapes uncertain.
+- Identify each modeled read or write at the operation token. Preserve ordinary field and global writer counts. Show the operation in the desktop and benchmark driver.
+- Verify named and positional arguments, copied and shared storage, shadowed names, nested calls, returned aliases and callbacks. Audit read-only changes, compare workloads with Phases 7 and 0 and record [the results](testing/state-effects-models.md).
 
 ## Correctness gates for every phase
 

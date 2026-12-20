@@ -145,6 +145,8 @@ state_model_runtime :: proc(t:^testing.T) {
     fx.fill(&b); testing.expect(t,dst==[4]int{4,8,8,8})
     fx.forward(&b,src[:]); fx.overlap(dst[:])
     testing.expect(t,dst==[4]int{4,4,3,2})
+    fx.sort(dst[:]); testing.expect(t,dst==[4]int{2,3,4,4})
+    fx.clear_data(&b); testing.expect(t,dst==[4]int{})
     fx.nested(dst[:],&b.counter); testing.expect(t,dst==[4]int{1,1,1,1} && b.counter==1)
     fx.capacity(&b); fx.grow(&b); fx.push(&b.items)
     testing.expect(t,cap(b.items)>=16 && len(b.items)==4 && b.items[3]==9)
@@ -155,4 +157,5 @@ state_model_runtime :: proc(t:^testing.T) {
     fx.copy_ptrs(targets[:],pointers[:])
     targets[0].counter=7
     testing.expect_value(t,pointers[0].counter,7)
+    fx.shallow(pointers[:]); testing.expect_value(t,b.counter,1)
 }

@@ -96,7 +96,20 @@ The desktop marks a known write **Partial** when another effect on the same inpu
 
 `for &row in rows { row.value += 1 }` writes to `rows[].value`. Passing `&row` to a writer gives an indirect mutation. A value binding in `for row in rows` copies the element. A slice or pointer inside that copy can still lead to a write. Selecting a range alias in State Explorer takes you to the loop binding. Unmodeled iterators, map ranges and ambiguous iterable expressions can still show a `Range` gap.
 
-For `append`, `clear`, `ordered_remove`, `unordered_remove` and `remove_range`, a recognized dynamic-array destination gives direct evidence at the builtin. A copied dynamic-array header can still share its backing storage. Clearing the copy changes only its length. Removing an element can overwrite the caller's data. A fixed-capacity array stores elements inline. Shadowed names, unsupported destinations and references passed as elements keep the ordinary call rules. A single operation can provide both header and backing evidence in the parameter report. Field and global writer counts still describe textual sites.
+For `append`, `clear`, removal, reserve and resize operations, a recognized dynamic-array destination gives direct evidence at the builtin. A copied dynamic-array header can still share its backing storage. Clearing the copy changes only its length. Removing an element can overwrite the caller's data. A fixed-capacity array stores elements inline. Shadowed names, unsupported destinations and references passed as elements keep the ordinary call rules. A single operation can provide both header and backing evidence in the parameter report. Field and global writer counts still describe textual sites.
+
+### Builtin and library calls
+
+Selected calls have explicit rules for individual operands. For example, `copy(dst, src)` on integer slices gives `Write[] model=builtin.copy` on the destination and `Read[] model=builtin.copy` on the source. For a slice of pointers, copying the elements can expose references through the destination. The source retains a call gap. A supplied callback such as the comparator in `slice.sort_by` also keeps the call uncertain.
+
+```sh
+odin run tools/state_bench -- tests/fixtures/state_models --parameters
+odin run tools/state_bench -- tests/fixtures/state_models '--parameter-trace:state_models.returned[0]'
+```
+
+The second command follows a returned subslice to `core:slice.reverse`. In the desktop, select the write row to visit the operation. The package name in the evidence stays the same when the import uses a different alias. The analyzer checks the declaration under the configured Odin root. Builtin rules require an unshadowed identifier.
+
+`model_reads` counts published read uses. `model_writes` counts writes and read-modify-write uses. These counters include effects through aliases, repeated operands and separate header and backing evidence. They can exceed the number of calls. See the [supported operations and limits](../../docs/code/testing/state-effects-models.md#supported-operations) and [implementation](../../src/engine/state_models.odin).
 
 ### Rank unknowns and review new read-only inputs
 
@@ -135,7 +148,7 @@ Add `--parameters` to `desktop.py` to time the first parameter label, second par
 
 ### Desktop smoke test on Odin core
 
-With the Odin version in the [Phase 6 report](../../docs/code/testing/state-effects-stabilization.md), the opt-in desktop test follows `bytes.buffer_write_slice` into `buffer_write`, opens the unresolved call and checks the read-only result for `buffer_length`. Point the compiled test at a disposable source snapshot. The editor creates a workspace there. Use an absolute path for the screenshot prefix.
+With the Odin version in the [Phase 8 report](../../docs/code/testing/state-effects-models.md), the opt-in desktop test follows `bytes.buffer_write_slice` into `buffer_write`, checks the modeled read of the byte source and opens the read-only result for `buffer_length`. Point the compiled test at a disposable source snapshot. The editor creates a workspace there. Use an absolute path for the screenshot prefix.
 
 ```sh
 mkdir -p build/state-bench
@@ -150,7 +163,7 @@ SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
 
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md) · [Phase 8 results](../../docs/code/testing/state-effects-models.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 

@@ -302,6 +302,76 @@ a file:1:6 pkg.f[0] p Read_Only
             self.assertIn("state_models.view[0] Return result=0", trace)
             self.assertIn("Read_Write via_alias model=core:slice.reverse", trace)
 
+    def test_operation_models_on_both_targets(self):
+        # One compiler-checked caller per operation. Keep expected operand
+        # directions independent of the analyzer's table and its counters.
+        source = ['package models', 'import "core:slice"', 'import "core:bytes"',
+                  'import "core:sync"', 'import "core:mem"']
+        expected = {}
+        read, write, update = "Read", "Write", "Read_Write"
+
+        def group(package, names, params, args, *kinds):
+            for operation in names.split():
+                proc = f"check_{package}_{operation}"
+                callee = operation if package == "builtin" else f"{package}.{operation}"
+                model = f"builtin.{operation}" if package == "builtin" else f"core:{callee}"
+                discard = ""
+                if kinds[0] == read and package in ("mem", "slice"):
+                    discard = "_,_=" if operation.startswith("linear_search") else "_="
+                source.append(f"{proc} :: proc({params}) {{ {discard}{callee}({args}) }}")
+                for pos, kind in enumerate(kinds):
+                    expected[f"models.{proc}[{pos}]"] = (kind, model)
+
+        group("builtin", "append append_elem append_elems ordered_remove unordered_remove",
+              "a:^[dynamic]int", "a,1", update)
+        group("builtin", "reserve non_zero_reserve resize non_zero_resize", "a:^[dynamic]int", "a,1", update)
+        group("builtin", "clear", "a:^[dynamic]int", "a", update)
+        group("builtin", "append_elem_string append_string", "a:^[dynamic]u8", 'a,"abc"', update)
+        group("builtin", "remove_range", "a:^[dynamic]int", "a,0,1", update)
+        group("builtin", "copy copy_slice", "a,b:[]int", "a,b", write, read)
+        group("builtin", "copy_from_string", "a:[]u8,s:string", "a,s", write)
+        group("builtin", "copy_from_string16", "a:[]u16,s:string16", "a,s", write)
+        group("slice", "sort reverse", "a:[]int", "a", update)
+        group("slice", "swap", "a:[]int", "a,0,1", update)
+        group("slice", "rotate_left rotate_right", "a:[]int", "a,1", update)
+        group("slice", "swap_between swap_with_slice", "a,b:[]int", "a,b", update, update)
+        group("slice", "fill", "a:[]int", "a,1", write)
+        group("slice", "zero", "a:[]int", "a", write)
+        group("slice", "equal simple_equal prefix_length suffix_length", "a,b:[]int", "a,b", read, read)
+        group("slice", "contains count linear_search linear_search_reverse", "a:[]int", "a,1", read)
+        group("slice", "is_sorted clone clone_to_dynamic", "a:[]int", "a", read)
+        group("bytes", "compare contains equal equal_fold has_prefix has_suffix index last_index count",
+              "a,b:[]byte", "a,b", read, read)
+        group("bytes", "index_byte last_index_byte", "a:[]byte", "a,1", read)
+        group("bytes", "rune_count clone", "a:[]byte", "a", read)
+        group("mem", "compare", "a,b:[]byte", "a,b", read, read)
+        group("sync", "mutex_lock mutex_unlock mutex_try_lock", "a:^sync.Mutex", "a", update)
+        group("sync", "atomic_load", "a:^int", "a", read)
+        group("sync", "atomic_load_explicit", "a:^int", "a,.Seq_Cst", read)
+        group("sync", "atomic_store", "a:^int", "a,1", write)
+        group("sync", "atomic_store_explicit", "a:^int", "a,1,.Seq_Cst", write)
+        group("sync", "atomic_add atomic_sub", "a:^int", "a,1", update)
+        group("sync", "atomic_add_explicit atomic_sub_explicit", "a:^int", "a,1,.Seq_Cst", update)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "main.odin").write_text("\n".join(source) + "\n")
+            for target in ("linux_amd64", "windows_amd64"):
+                option = f"-target:{target}"
+                subprocess.run(["odin", "check", tmp, "-no-entry-point", option], cwd=ROOT, check=True)
+                report = self.bench(tmp, "--parameters", option)
+                seen = set()
+                for line in report.splitlines()[1:]:
+                    if not line.startswith("  "):
+                        _, name, _, effect = line.split()
+                        kind, model = expected[name]
+                        self.assertEqual(effect, "Read_Only" if kind == read else "Direct", line)
+                    elif " model=" in line:
+                        # Dynamic array operations can supply both header and backing uses.
+                        actual = line.split()[1].rstrip("^[]")
+                        self.assertEqual((actual, line.split(" model=")[1]), (kind, model), name)
+                        seen.add(name)
+                self.assertEqual(seen, set(expected))
+
     def test_models_require_resolved_identity(self):
         # A project package named slice can provide the exact same signatures.
         with tempfile.TemporaryDirectory() as tmp:
