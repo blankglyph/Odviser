@@ -166,7 +166,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
     mark:=len(r.locals)
     #partial switch n in node.derived {
     case ^ast.Branch_Stmt:
-        state_alias_branch(r,n)
+        state_alias_branch(r,n,n.tok.text,n.label!=nil)
         return nil
     case ^ast.Comment_Group,^ast.Implicit_Selector_Expr,^ast.Proc_Lit,
          ^ast.Struct_Type,^ast.Proc_Type,^ast.Enum_Type,^ast.Union_Type,^ast.Field:
@@ -297,6 +297,10 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
             } else { state_walk(r,x) }
         }
         state_alias_exit(r)
+    case ^ast.Or_Branch_Expr:
+        state_walk(r,n.expr)
+        state_walk(r,n.label)
+        state_alias_branch(r,n,n.token.text,n.label!=nil)
     case ^ast.Or_Return_Expr:
         state_walk(r,n.expr)
         r.returns+=1

@@ -342,9 +342,9 @@ state_alias_exit :: proc(r:^State_Reader) {
     for &v in r.locals { v.alias=nil }
 }
 
-state_alias_branch :: proc(r:^State_Reader,n:^ast.Branch_Stmt) {
+state_alias_branch :: proc(r:^State_Reader,n:^ast.Node,token:string,labeled:bool) {
     if r.first_parameter==len(r.b.parameters) { return }
-    if n.label!=nil || n.tok.text=="fallthrough" {
+    if labeled || token=="fallthrough" {
         for v in r.locals {
             if v.alias!=nil { state_alias_link(r,v.alias,nil,{token=n,reason=.Unsupported,via_alias=true}) }
         }
@@ -352,11 +352,12 @@ state_alias_branch :: proc(r:^State_Reader,n:^ast.Branch_Stmt) {
     }
     loop:=&r.flow.loop
     exits:=&loop.breaks
-    if n.tok.text=="continue" { exits=&loop.continues }
+    if token=="continue" || token=="or_continue" { exits=&loop.continues }
     else if r.flow.cases!=nil { exits=&r.flow.cases.after }
     if exits^==nil { exits^=make([]^State_Alias,len(loop.header),r.b.aliases) }
     for &v,i in exits^ { v=state_alias_merge(r,v,r.locals[i].alias,n) }
-    state_alias_exit(r)
+    // The success path of an or_break/or_continue keeps the current bindings.
+    if token=="break" || token=="continue" { state_alias_exit(r) }
 }
 
 state_alias_loop_end :: proc(r:^State_Reader,at:^ast.Node,outer:State_Alias_Loop,post:^ast.Stmt=nil) {

@@ -114,3 +114,45 @@ field_slot :: proc(p: ^Node) {
     tmp = p^
     slot^^.value = 14
 }
+
+// A short-circuit exit can bypass the last assignment in a loop.
+short_break :: proc(p: ^Node, ok: bool) {
+    local: Node
+    q := &local
+    for _ in 0..<1 {
+        q = p
+        ok or_break
+        q = &local
+    }
+    q.value += 1
+}
+short_continue :: proc(p: ^Node, ok: bool) {
+    local: Node
+    q := &local
+    for _ in 0..<1 {
+        q = p
+        ok or_continue
+        q = &local
+    }
+    q.value += 1
+}
+short_fallthrough :: proc(p: ^Node, ok: bool) {
+    local: Node
+    q := &local
+    for _ in 0..<1 {
+        q = p
+        ok or_break
+        q.value += 1
+        q = &local
+    }
+}
+short_replaced :: proc(p: ^Node, ok: bool) {
+    local: Node
+    q := p
+    for _ in 0..<1 {
+        q = &local
+        ok or_break
+    }
+    q = &local
+    q.value += 1
+}

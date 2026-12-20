@@ -24,6 +24,10 @@ check_alias_inputs :: proc(t:^testing.T,c:^e.Catalog) {
         {"ternary",{.Direct,.Direct},"value","q.value +=",.None},
         {"cases",{.Read_Only,.Direct,.Direct},"value","q.value =",.None},
         {"loop",{.Direct,.Direct,.Direct},"value","x.value +=",.None},
+        {"short_break",{.Direct},"value","q.value +=",.None},
+        {"short_continue",{.Direct},"value","q.value +=",.None},
+        {"short_fallthrough",{.Direct},"value","q.value +=",.None},
+        {"short_replaced",{.Read_Only},"","",.None},
         {"back",{.Direct,.Direct},"value","q.value =",.None},
         {"late",{.Direct},"value","q.value +=",.None},
         {"nested",{.Read_Only},"","",.None},
@@ -68,7 +72,7 @@ check_alias_inputs :: proc(t:^testing.T,c:^e.Catalog) {
                     testing.expectf(t,start>=0 && at>=start && at<start+len(x.anchor),"%s[%d] store offset %d",x.name,i,at)
                     testing.expect_value(t,u.via_alias,x.name!="mixed")
                     testing.expect_value(t,u.deferred,x.name=="late")
-                    testing.expect_value(t,u.conditional,x.name=="loop" || x.name=="post" || x.name=="early")
+                    testing.expect_value(t,u.conditional,x.name=="loop" || x.name=="post" || x.name=="early" || x.name=="short_fallthrough")
                 }
             }
             if x.name=="chain" || x.name=="slice_alias" { testing.expect_value(t,addresses,1) }
@@ -150,4 +154,20 @@ state_alias_runtime_controls :: proc(t:^testing.T) {
     fx.pin(&a,&b)
     fx.field_slot(&a)
     testing.expect(t,a.value==13 && b.value==12 && c.value==14)
+}
+
+@test
+state_short_circuit_runtime :: proc(t:^testing.T) {
+    a:fx.Node
+    fx.short_break(&a,false)
+    testing.expect_value(t,a.value,1)
+    fx.short_continue(&a,false)
+    testing.expect_value(t,a.value,2)
+    fx.short_fallthrough(&a,true)
+    testing.expect_value(t,a.value,3)
+    fx.short_break(&a,true)
+    fx.short_continue(&a,true)
+    fx.short_fallthrough(&a,false)
+    fx.short_replaced(&a,false)
+    testing.expect_value(t,a.value,3)
 }
