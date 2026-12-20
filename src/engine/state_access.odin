@@ -34,18 +34,20 @@ state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
 state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil) -> (State_Value,bool) {
     if name=="" { return {},false }
     for i:=len(r.locals)-1; i>=0; i-=1 {
-        v:=r.locals[i]
-        if v.path==name {
+        local:=&r.locals[i]
+        if local.path==name {
+            v:=local^
             if use!=nil && r.deferred { v.alias=state_alias_watch(r,v,use) }
             return v,true
         }
-        if v.using_fields {
-            member:=state_member(r.b,v.typ.record,name)
+        if local.using_fields {
+            member:=state_member(r.b,local.typ.record,name)
             if member.uncertain {
                 if use!=nil { state_parameter_incomplete(r,use) }
                 return {},true
             }
             if member.target.owner!=nil {
+                v:=local^
                 state_parameter_field(r,&v,member)
                 v.typ=member.typ; v.target=member.target
                 v.path=cat(v.path,".",member.route)
@@ -74,12 +76,14 @@ state_record_site :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,v
     if kind==.Write || kind==.Read_Write { replaced=state_inline_record(v.typ) }
     if replaced!=nil { state_record(r.b,replaced) }
     if v.target.owner==nil && !v.indirect && replaced==nil { return }
-    append(&r.b.sites,State_Site{
+    site:=new(State_Site)
+    site^={
         entry=r.entry,source=location(v.token),target=v.target,kind=kind,
         root=v.root,root_offset=v.offset,path=v.path,replaced=replaced,
         assignment=assignment,value=value,
         conditional=r.conditional,deferred=r.deferred,
-    })
+    }
+    append(&r.b.sites,site)
 }
 
 state_infer :: proc(r:^State_Reader,x:^ast.Expr,depth:=0) -> State_Type {

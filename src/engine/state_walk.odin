@@ -14,6 +14,9 @@ state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool)
         state_record_site(&r,v,.Initialize,entry.value)
         state_rhs(&r,entry.value,v)
     case .Procedure:
+        // Each body starts with an empty scope. Reuse only the capacity.
+        r.locals=b.locals
+        defer { clear(&r.locals); b.locals=r.locals }
         if entry.value==nil || entry.body==nil {
             state_gap(&r,entry.value,"Missing procedure body")
             return
@@ -86,7 +89,8 @@ state_when_arm :: proc(r:^State_Reader,stmt:^ast.Stmt) {
 
 state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
     // Initializers see the previous bindings, even for simultaneous shadows.
-    bindings:=make([]State_Value,len(n.names))
+    one:[1]State_Value
+    bindings:=one[:] if len(n.names)==1 else make([]State_Value,len(n.names))
     for x,i in n.names {
         typ:=state_type(r.b,r.entry,n.type)
         if n.type==nil && i<len(n.values) { typ=state_infer(r,n.values[i]) }

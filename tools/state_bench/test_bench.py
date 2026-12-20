@@ -268,13 +268,30 @@ a file:1:6 pkg.f[0] p Read_Only
 """)
         self.assertEqual(unknowns.changes(before, after), [("a file:1:6 pkg.f[0] p", "Unknown", "Read_Only")])
 
+    def test_profile_and_read_only_audit(self):
+        root = ROOT / "tests/fixtures/state_calls"
+        profile = dict(field.split("=") for field in self.bench(root, "--profile").split())
+        self.assertEqual(set(profile), {"state_ms", "prepare_ms", "scan_ms", "sort_ms",
+                                        "direct_ms", "publish_ms", "propagate_ms"})
+        self.assertTrue(all(float(value) >= 0 for value in profile.values()))
+        for fixture in ("state_aliases", "state_calls", "state_parameters", "state_ranges", "state_mutators"):
+            source = ROOT / "tests/fixtures" / fixture
+            audit = dict(field.split("=") for field in self.bench(source, "--audit-read-only").split())
+            report = dict(field.split("=") for field in self.bench(source, "--parameter-timing").split())
+            self.assertEqual(audit["read_only"], report["read_only"])
+            self.assertGreater(int(audit["read_only"]), 0)
+            self.assertEqual(audit["contradictions"], "0")
+            if fixture == "state_calls":
+                self.assertGreater(int(audit["calls"]), 0)
+                self.assertGreater(int(audit["local_copies"]), 0)
+
     def test_local_aliases_and_limits(self):
         root = ROOT / "tests/fixtures/state_aliases"
         for target in ("linux_amd64", "windows_amd64"):
             flag = f"-target:{target}"
             subprocess.run(["odin", "check", root, "-no-entry-point", flag], cwd=ROOT, check=True)
             log = self.bench(root, "--parameters", flag)
-            self.assertIn("direct=28 read_only=8 unknown=6", log)
+            self.assertIn("direct=31 read_only=9 unknown=6", log)
             self.assertIn("Read_Write.data[:][] via_alias", log)
             self.assertIn("Read via_alias unknown=Call", log)
             self.assertIn("largest_set=16 limited_inputs=1", log)

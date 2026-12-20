@@ -213,3 +213,33 @@ change :: proc(a:^Node) { a.count += 1 }
     p,ready:=e.state_parameter_query(&all,key)
     testing.expect(t,ready==.Ready && p.effect==.Direct)
 }
+
+@test
+state_published_paths_and_site_groups :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"parameter-publishing")
+    testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),`package probe
+Leaf :: struct { n:int }
+Pair :: struct { left, right:Leaf }
+first :: proc(p:^Pair) { p.left.n=1 }
+second :: proc(q:^Pair) { q.left.n=2; q.right.n=3; q.left.n=4 }
+`)==nil)
+    c:=e.build_catalog(root,&e.Config{})
+    profile:e.State_Build_Profile
+    idx:=e.build_state_index(&c,{build_profile=&profile})
+    first:=state_fixture_entry(&c,"probe","first")
+    second:=state_fixture_entry(&c,"probe","second")
+    a,_:=e.state_parameter_query(&idx,{first,0})
+    b,_:=e.state_parameter_query(&idx,{second,0})
+    if !testing.expect(t,idx.ready && a!=nil && b!=nil && len(a.uses)==1 && len(b.uses)==3) { return }
+    testing.expect(t,raw_data(a.uses[0].path)==raw_data(b.uses[0].path))
+    for u,i in b.uses { testing.expect_value(t,parameter_path(u),"right.n" if i==1 else "left.n") }
+    ids:=e.state_accesses(&idx,{state_fixture_entry(&c,"probe","Leaf"),"n"})
+    if !testing.expect(t,len(ids)==4 && len(idx.by_entry[first])==1 && len(idx.by_entry[second])==3) { return }
+    paths:=[4]string{"p.left.n","q.left.n","q.right.n","q.left.n"}
+    for id,i in ids {
+        testing.expect_value(t,id,idx.by_entry[first][0] if i==0 else idx.by_entry[second][i-1])
+        testing.expect_value(t,idx.sites[id].path,paths[i])
+    }
+}

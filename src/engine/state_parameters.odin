@@ -154,39 +154,27 @@ state_parameter_walk :: proc(r:^State_Reader,node:^ast.Node,reason:State_Paramet
     r.reason=old
 }
 
-// Repeated uses of the same field or element can share their immutable
-// path. A small lookback bounds work even in generated procedures with
-// thousands of distinct paths. Compare identities and crossings, not text.
-state_recent_path :: proc(uses:[]State_Parameter_Use,path:[]State_Parameter_Step) -> []State_Parameter_Step {
-    if len(path)==0 { return nil }
-    for i:=len(uses)-1; i>=max(0,len(uses)-4); i-=1 {
-        if slice.equal(uses[i].path,path) { return uses[i].path }
-    }
-    return nil
-}
-
 // Publish compact immutable arrays. Only tokens and field identities borrow
 // catalog storage. No slices into the reader's scratch arena survive.
-state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
+state_publish_parameters :: proc(b:^State_Builder,index:^State_Index,scratch:runtime.Allocator) {
     if len(b.parameters)==0 { return }
     profile:=b.options.parameter_profile
     start:time.Tick
     if profile!=nil { start=time.tick_now() }
     defer if profile!=nil { profile.publish+=time.tick_since(start) }
-    total,steps:=0,0
+    total:=0
     index.parameter_path_limit=b.options.alias_depth
     for &draft in b.parameters {
         if state_stopping(b) { return }
         total+=len(draft.uses)
-        for u,i in draft.uses {
-            if state_recent_path(draft.uses[:i],u.path)==nil { steps+=len(u.path) }
-        }
     }
     context.allocator=profile.storage if profile!=nil && profile.storage.procedure!=nil else context.allocator
     index.parameters=make([]State_Parameter,len(b.parameters))
     index.by_parameter=make(map[State_Parameter_Key]int,len(b.parameters))
     uses:=make([]State_Parameter_Use,total)
-    paths:=make([]State_Parameter_Step,steps)
+    // The most recent path ending at each step is a candidate across
+    // procedures. Compare the entire path, including reference crossings.
+    recent:=make(map[State_Parameter_Step][]State_Parameter_Step,allocator=scratch)
     for &draft,i in b.parameters {
         if i%256==0 && state_stopping(b) { return }
         p:=&index.parameters[i]
@@ -194,15 +182,12 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
         p^={key=draft.key,binding=draft.binding,effect=.Read_Only,uses=uses[:len(draft.uses)]}
         uses=uses[len(draft.uses):]
         copy(p.uses,draft.uses[:])
-        for &u,j in p.uses {
-            if earlier:=state_recent_path(p.uses[:j],u.path); earlier!=nil {
-                u.path=earlier
-                continue
-            }
-            n:=len(u.path)
-            copy(paths[:n],u.path)
-            u.path=paths[:n]
-            paths=paths[n:]
+        for &u in p.uses {
+            if len(u.path)==0 { u.path=nil; continue }
+            last:=u.path[len(u.path)-1]
+            _,previous,_,_:=map_entry(&recent,last)
+            if !slice.equal(previous^,u.path) { previous^=slice.clone(u.path) }
+            u.path=previous^
         }
     }
 }

@@ -12,7 +12,7 @@ import "core:time"
 import e "../../src/engine"
 
 usage :: proc() {
-    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --parameters | --parameter-timing | --parameter-trace:package.proc[position]] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --profile | --audit-read-only | --parameters | --parameter-timing | --parameter-trace:package.proc[position]] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
     os.exit(2)
 }
 
@@ -38,7 +38,7 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
         case:
             if query!="" || arg=="" { usage() }
             switch arg {
-            case "--coverage","--gaps","--queries","--snapshot","--snapshot-cached","--parameters","--parameter-timing":
+            case "--coverage","--gaps","--queries","--snapshot","--snapshot-cached","--profile","--audit-read-only","--parameters","--parameter-timing":
             case: if strings.has_prefix(arg,"-") { usage() }
             }
             query=arg
@@ -78,12 +78,23 @@ main :: proc() {
     blocks:=mem.tracking_allocator(&track)
     mem.dynamic_arena_init(&storage,blocks,blocks); defer mem.dynamic_arena_destroy(&storage)
     idx:e.State_Index
+    profile:e.State_Build_Profile
+    options:e.State_Options
+    if query=="--profile" { options.build_profile=&profile }
     begin:=time.tick_now()
     {
         context.allocator=mem.dynamic_arena_allocator(&storage)
-        idx=e.build_state_index(&c)
+        idx=e.build_state_index(&c,options)
     }
     build_ms:=time.duration_milliseconds(time.tick_since(begin))
+    if query=="--audit-read-only" { audit_read_only(&idx); return }
+    if query=="--profile" {
+        if !idx.ready { fmt.eprintln("State index unavailable"); os.exit(2) }
+        ms :: time.duration_milliseconds
+        fmt.printf("state_ms=%.3f prepare_ms=%.3f scan_ms=%.3f sort_ms=%.3f direct_ms=%.3f publish_ms=%.3f propagate_ms=%.3f\n",
+            build_ms,ms(profile.prepare),ms(profile.scan),ms(profile.sort),ms(profile.direct),ms(profile.publish),ms(profile.propagate))
+        return
+    }
     if query=="--snapshot" || query=="--snapshot-cached" {
         if !idx.ready { fmt.eprintln("State index unavailable"); os.exit(2) }
         print_snapshot(&idx)

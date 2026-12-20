@@ -150,3 +150,45 @@ parameter_trace :: proc(c:^e.Catalog,name:string) {
     }
     if !found { fmt.eprintln("Parameter not found:",name); os.exit(2) }
 }
+
+// Check the published conclusions without running the propagation solver
+// again. Cross-check direct sites, local evidence and each outgoing edge.
+// This catches contradictory evidence, not omissions in the syntax walk.
+audit_read_only :: proc(idx:^e.State_Index) {
+    if !idx.ready { fmt.eprintln("State index unavailable"); os.exit(2) }
+    inputs,unused,uses,calls,local,failures:=0,0,0,0,0,0
+    for &p in idx.parameters {
+        if p.effect!=.Read_Only { continue }
+        inputs+=1
+        if len(p.uses)==0 { unused+=1 }
+        problem:=""
+        if p.direct!=0 || p.indirect.use!=0 { problem="mutation witness" }
+        for proof in p.proof { if proof.use!=0 { problem="write or unresolved proof" } }
+        for id in idx.by_entry[p.key.entry] {
+            s:=&idx.sites[id]
+            if s.root==.Parameter && s.root_offset==p.binding.offset && (s.kind==.Write || s.kind==.Read_Write) {
+                problem="direct store in the site index"
+            }
+        }
+        for u in p.uses {
+            uses+=1
+            if u.reason!=.None || u.kind==.Write || u.kind==.Read_Write { problem="write or unresolved use" }
+            if u.call==0 { continue }
+            calls+=1
+            callee:=&idx.parameters[idx.calls[u.call-1].callee]
+            if callee.effect==.Read_Only { continue }
+            // Only a write confined to a local copy can be discarded.
+            if u.projection==.Local && callee.proof[.Slot].use!=0 &&
+               callee.proof[.Shared].use==0 && callee.proof[.Unknown].use==0 {
+                local+=1
+            } else { problem="unaccounted callee effect" }
+        }
+        if problem!="" {
+            failures+=1
+            fmt.eprintf("%s:%d %s[%d] %s\n",p.binding.file,p.binding.line,p.key.entry.name,p.key.position,problem)
+        }
+    }
+    fmt.printf("read_only=%d unused=%d uses=%d calls=%d local_copies=%d contradictions=%d\n",
+        inputs,unused,uses,calls,local,failures)
+    if failures!=0 { os.exit(1) }
+}

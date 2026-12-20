@@ -5,6 +5,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 import "core:sync"
+import "core:time"
 import ast "core:odin/ast"
 
 // A State index borrows one fully attached catalog generation. Build into a
@@ -30,9 +31,16 @@ State_Gap :: struct {
     entry:^Catalog_Entry, source:Source_Location, reason:string,
     destination:string, // unresolved assignment spelling, never a target identity
 }
+// Optional stage timings for the benchmark driver. Keep the per-use timers
+// disabled when profiling the cost of a normal State build.
+State_Build_Profile :: struct {
+    prepare,scan,sort,direct,publish,propagate:time.Duration,
+}
+
 State_Options :: struct {
     include_tests,include_dependencies:bool,
     stop:^bool,
+    build_profile:^State_Build_Profile,
     parameter_profile:^State_Parameter_Profile,
     alias_limit,alias_depth:int, // zero selects the default bounds
 }
@@ -43,9 +51,9 @@ State_Index :: struct {
     calls:[]State_Parameter_Call,
     parameter_path_limit:int,
     by_parameter:map[State_Parameter_Key]int,
-    by_target:map[State_Target][dynamic]int,
-    by_entry:map[^Catalog_Entry][dynamic]int,
-    replacements:map[^Catalog_Entry][dynamic]int,
+    by_target:map[State_Target][]int,
+    by_entry:map[^Catalog_Entry][]int,
+    replacements:map[^Catalog_Entry][]int,
     parents:map[^Catalog_Entry][dynamic]^Catalog_Entry,
     aliases:map[^Catalog_Entry]^Catalog_Entry,
     promoted:map[State_Target]State_Target,
@@ -163,7 +171,8 @@ State_Builder :: struct {
     arguments:[dynamic]State_Argument,
     alias_arena:mem.Dynamic_Arena,
     aliases:runtime.Allocator,
-    sites:[dynamic]State_Site, gaps:[dynamic]State_Gap,
+    locals:[dynamic]State_Value,
+    sites:[dynamic]^State_Site, gaps:[dynamic]State_Gap,
     names:map[Catalog_Name]^Catalog_Entry,
     globals:map[State_Global_Name]^ast.Expr,
     types:map[^Catalog_Entry]State_Type,
@@ -193,6 +202,22 @@ state_global_names :: proc(b:^State_Builder,file:^ast.File,stmt:^ast.Stmt) {
     }
 }
 
+// Grow the site lists in scratch. Publish exactly one packed ID array per
+// lookup table so the generation arena never retains superseded capacities.
+state_site_lists :: proc(groups:map[$K][dynamic]int) -> map[K][]int {
+    count:=0
+    for _,ids in groups { count+=len(ids) }
+    packed:=make([]int,count)
+    result:=make(map[K][]int,len(groups))
+    for key,ids in groups {
+        n:=len(ids)
+        copy(packed[:n],ids[:])
+        result[key]=packed[:n]
+        packed=packed[n:]
+    }
+    return result
+}
+
 build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
     index:=State_Index{catalog=c,scope={include_tests=options.include_tests,include_dependencies=options.include_dependencies}}
     if c==nil || c.syntax_pending || c.syntax_stale || c.cancelled {
@@ -201,6 +226,9 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         index.gaps[0].reason="Catalog syntax unavailable"
         return index
     }
+    profile:=options.build_profile
+    tick:time.Tick
+    if profile!=nil { tick=time.tick_now() }
     out:=context.allocator
     scratch:mem.Dynamic_Arena
     mem.dynamic_arena_init(&scratch,runtime.heap_allocator(),runtime.heap_allocator())
@@ -235,6 +263,7 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         }
     }
     b.context_record=b.names[{import_destination(&c.analysis_settings,"","base:runtime"),"Context"}]
+    if profile!=nil { profile.prepare=time.tick_since(tick); tick=time.tick_now() }
     scope:=Projection_Options{include_dependencies=options.include_dependencies,include_tests=options.include_tests}
     for &entry in c.entries {
         if state_stopping(&b) { break }
@@ -243,11 +272,14 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         if choice!=.No { state_scan_entry(&b,&entry,choice==.Unknown) }
     }
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
-    slice.sort_by(b.sites[:],proc(a,b:State_Site)->bool {
+    if profile!=nil { profile.scan=time.tick_since(tick); tick=time.tick_now() }
+    // Order pointers in scratch, then copy each complete site only once.
+    slice.sort_by(b.sites[:],proc(a,b:^State_Site)->bool {
         if a.source.file!=b.source.file { return a.source.file<b.source.file }
         if a.source.offset!=b.source.offset { return a.source.offset<b.source.offset }
         return a.source.end_offset<b.source.end_offset
     })
+    if profile!=nil { profile.sort=time.tick_since(tick); tick=time.tick_now() }
     context.allocator=out
     index.scope.target=c.build_target
     index.scope.defines=c.build_defines
@@ -260,22 +292,30 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         index.unresolved_destinations+=1
     }
     index.incomplete=len(index.gaps)>0
-    index.sites=slice.clone(b.sites[:])
-    for &s,i in index.sites {
+    index.sites=make([]State_Site,len(b.sites))
+    context.allocator=mem.dynamic_arena_allocator(&scratch)
+    entries,replacements:map[^Catalog_Entry][dynamic]int
+    targets:map[State_Target][dynamic]int
+    for s,i in b.sites {
         if i%512==0 && state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
-        s.path=strings.clone(s.path)
-        _,ids,_,_:=map_entry(&index.by_entry,s.entry); append(ids,i)
+        index.sites[i]=s^
+        index.sites[i].path=strings.clone(s.path,out)
+        _,ids,_,_:=map_entry(&entries,s.entry); append(ids,i)
         if s.target.owner!=nil {
-            _,sites,_,_:=map_entry(&index.by_target,s.target); append(sites,i)
+            _,sites,_,_:=map_entry(&targets,s.target); append(sites,i)
         } else if s.replaced==nil && (s.kind==.Write || s.kind==.Read_Write) {
             // An indirect store such as p^ = 1 has no declared destination
             // until the origin of p is established.
             index.unbound_stores+=1
         }
         if s.replaced!=nil {
-            _,sites,_,_:=map_entry(&index.replacements,s.replaced); append(sites,i)
+            _,sites,_,_:=map_entry(&replacements,s.replaced); append(sites,i)
         }
     }
+    context.allocator=out
+    index.by_entry=state_site_lists(entries)
+    index.by_target=state_site_lists(targets)
+    index.replacements=state_site_lists(replacements)
     // Only retain declaration identities for this generation. Dependency
     // declarations can have accesses in project code even with bodies excluded.
     for &d in c.entries {
@@ -308,9 +348,12 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         if member.uncertain { index.promoted[target]={} }
         else if member.target.owner!=nil { index.promoted[target]=member.target }
     }
-    state_publish_parameters(&b,&index)
+    if profile!=nil { profile.direct=time.tick_since(tick); tick=time.tick_now() }
+    state_publish_parameters(&b,&index,mem.dynamic_arena_allocator(&scratch))
+    if profile!=nil { profile.publish=time.tick_since(tick); tick=time.tick_now() }
     if !state_stopping(&b) { state_propagate_calls(&b,&index,mem.dynamic_arena_allocator(&scratch)) }
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
+    if profile!=nil { profile.propagate=time.tick_since(tick) }
     index.ready=true
     return index
 }
