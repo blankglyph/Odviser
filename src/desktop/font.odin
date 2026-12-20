@@ -107,3 +107,15 @@ draw_text :: proc(f:Font,s:string,p:Vector2,height:f32,c:Color) {
         _=ttf.DrawRendererText(run.text,x,y)
     }
 }
+
+// Ask the shaper for a UTF-8 prefix in one pass. A width of zero means
+// unbounded to SDL, whereas the Markdown wrapper needs an empty first row.
+measure_prefix :: proc(f:Font,s:string,height:f32,width:i32) -> int {
+    if width<=0 || s=="" { return 0 }
+    size:=font_size(f,height)
+    if size==nil { return -1 }
+    length:uint
+    pixels:=max(1,i32(f32(width)*state.scale))
+    if !ttf.MeasureString(size.font,raw_data(s),uint(len(s)),pixels,nil,&length) { return -1 }
+    return int(length)
+}

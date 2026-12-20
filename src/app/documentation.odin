@@ -60,6 +60,7 @@ outline_documentation_target :: proc(symbols:[]Source_Outline_Symbol,index:int) 
 
 selected_documentation_target :: proc(a:^Editor) -> Documentation_Target {
     if a.view_mode==.Source && a.source_view_content.whole_file {
+        if e.markdown_path(a.source_view_content.file) { return {} }
         outline:=&a.source_outline
         if outline.selected>0 { return outline_documentation_target(outline.symbols[:],outline.selected-1) }
         // Local bindings have definition links but deliberately stay out of Outline.
@@ -165,10 +166,9 @@ documentation_panel :: proc(a:^Editor) {
         if value=="" {
             ui.text(ctx,"No documentation. Project metadata is unavailable." if a.protected_project else "Choose Edit to document this symbol in Markdown.")
         } else {
-            ui.markdown(ctx,documentation_markdown(&a.documentation_preview,value),{
-                title=ui.Font(TITLE_FONT_TAG),subtitle=ui.Font(SUBTITLE_FONT_TAG),code=ui.Font(SOURCE_VIEW_FONT_TAG),
-                italic=ui.Font(ITALIC_FONT_TAG),bold_italic=ui.Font(BOLD_ITALIC_FONT_TAG),
-            })
+            doc:=documentation_markdown(&a.documentation_preview,value)
+            layout:=cached_markdown_layout(ctx,a.documentation_preview.buffer,doc,ui.get_layout(ctx).body.w,ui.get_layout(ctx).container)
+            _,_=ui.markdown_draw(ctx,layout)
         }
         ui.end_panel(ctx)
     }

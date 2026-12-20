@@ -32,7 +32,7 @@ source_exclusion :: proc(rules:Analysis_Exclusions,root,path:string,directory:=f
 // Shared by discovery, explicit package loads, import traversal and change
 // detection. Excluded directories are never enumerated. File placeholders
 // carry no AST, declarations, source bytes, or memory-analysis inputs.
-analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic]string,explicit_root:=false) -> Catalog_Package_Files {
+analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic]string,explicit_root:=false,markdown_paths:^[dynamic]string=nil) -> Catalog_Package_Files {
     // The recursive walk skips links. Direct package probes (including a
     // previous source's directory during verification) bypass that walk.
     if children==nil || explicit_root {
@@ -46,8 +46,18 @@ analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic
         return {path=path,excluded=true}
     }
     guard_directory(s.guard,path,project_root=path==s.catalog.root)
-    pkg:=read_catalog_directory(path,children,s.job)
+    start:=len(markdown_paths) if markdown_paths!=nil else 0
+    pkg:=read_catalog_directory(path,children,s.job,markdown_paths)
     if len(s.config.exclusions.paths)==0 && !s.config.exclusions.tests { return pkg }
+    if markdown_paths!=nil {
+        kept:=start
+        for file in markdown_paths^[start:] {
+            if source_exclusion(s.config.exclusions,s.catalog.root,file,false,s.catalog.test_scope)==.None {
+                markdown_paths^[kept]=file; kept+=1
+            }
+        }
+        resize(markdown_paths,kept)
+    }
     kept:=0
     for file in pkg.files {
         if why:=source_exclusion(s.config.exclusions,s.catalog.root,file.fullpath,false,s.catalog.test_scope); why!=.None {

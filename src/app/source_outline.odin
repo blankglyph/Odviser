@@ -85,6 +85,10 @@ source_outline_rebuild :: proc(a:^Editor) {
         mem.dynamic_arena_init(&outline.arena,block_allocator=allocator,array_allocator=allocator); outline.initialized=true
     }
     content:=a.source_view_content
+    if e.markdown_path(content.file) {
+        markdown_outline(a,mem.dynamic_arena_allocator(&outline.arena))
+        return
+    }
     if e.ld_source_path(content.file) {
         outline.symbols,outline.error=ld_outline_symbols(a.catalog,e.ld_source(a.catalog,content.file),content.text,mem.dynamic_arena_allocator(&outline.arena))
         return
@@ -109,7 +113,11 @@ source_outline_set_all_collapsed :: proc(outline:^Source_Outline,collapsed:bool)
 source_outline_visible :: proc(outline:^Source_Outline) -> [dynamic]int {
     rows:=make([dynamic]int,allocator=context.temp_allocator)
     for symbol,index in outline.symbols {
-        if symbol.parent>=0 && outline.symbols[symbol.parent].collapsed { continue }
+        hidden:=false
+        for parent:=symbol.parent; parent>=0; parent=outline.symbols[parent].parent {
+            if outline.symbols[parent].collapsed { hidden=true; break }
+        }
+        if hidden { continue }
         append(&rows,index)
     }
     return rows
@@ -136,7 +144,16 @@ source_outline_jump :: proc(a:^Editor,index:int,reveal:=true) {
         if symbol.parent>=0 { a.source_outline.symbols[symbol.parent].collapsed=false }
         return
     }
-    if e.ld_source_path(symbol.source.file) || e.asm_source_path(symbol.source.file) || e.c_source(a.catalog,symbol.source.file)!=nil {
+    if e.markdown_path(symbol.source.file) {
+        for parent:=symbol.parent; parent>=0; parent=a.source_outline.symbols[parent].parent {
+            a.source_outline.symbols[parent].collapsed=false
+        }
+        a.source_view_target_line=symbol.source.line
+        a.source_view_start_line=symbol.source.line-1
+        a.source_view_reset_scroll=true
+        a.source_location=symbol.source
+        source_preview(a,a.source_view_start_line)
+    } else if e.ld_source_path(symbol.source.file) || e.asm_source_path(symbol.source.file) || e.c_source(a.catalog,symbol.source.file)!=nil {
         source_reveal_location(a,symbol.source)
     } else {
         source_memory_focus(a,symbol.source.offset)

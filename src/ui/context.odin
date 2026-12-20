@@ -11,7 +11,7 @@ Frame_Index :: int
 Vec2 :: [2]i32
 Rect :: struct { x, y, w, h: i32 }
 Color :: struct { r, g, b, a: u8 }
-Icon :: enum { NONE, CLOSE, CHECK, COLLAPSED, EXPANDED, PROCEDURE, OVERLOAD, IMPORT, TYPE, CONSTANT, GLOBAL, FOREIGN, RADIO_OFF, RADIO_ON, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, SEARCH, BRAND, MEMORY, FILE, FOLDER, UNRESOLVED, PLUS }
+Icon :: enum { NONE, CLOSE, CHECK, COLLAPSED, EXPANDED, PROCEDURE, OVERLOAD, IMPORT, TYPE, CONSTANT, GLOBAL, FOREIGN, RADIO_OFF, RADIO_ON, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, SEARCH, BRAND, MEMORY, FILE, FOLDER, UNRESOLVED, PLUS, MARKDOWN }
 Role :: enum { TEXT, TITLE_TEXT, WINDOW_BG, TITLE_BG, PANEL_BG, BORDER, BUTTON, BUTTON_HOVER, BUTTON_FOCUS, BASE, BASE_HOVER, BASE_FOCUS, SCROLL_BASE, SCROLL_THUMB, SCROLL_HOVER, SELECTION_BG, DISABLED_TEXT, DISABLED_BG, ACCENT, SPLITTER_BG, SPLITTER_LINE, SECONDARY_TEXT, CHROME, ON_ACCENT, ACCENT_HOVER }
 Options :: bit_set[enum { ALIGN_CENTER, NO_FRAME, NO_TITLE, NO_CLOSE, NO_RESIZE, NO_SCROLL, NO_INTERACT, SELECTED, FLAT, PRIMARY }]
 Result :: bit_set[enum { CHANGE, SUBMIT }]
@@ -29,7 +29,9 @@ Command_Rect :: struct { rect: Rect, color: Color, corner:i32 }
 Command_Text :: struct { font: Font, str: string, pos: Vec2, color: Color }
 Command_Icon :: struct { id: Icon, rect: Rect, color: Color }
 Command_Wire :: struct { from, to: [2]f32, width: f32, color: Color, dashed:bool }
-Command :: union { Command_Rect, Command_Text, Command_Icon, Command_Wire }
+Command_Triangle :: struct { points: [3]Vec2, color: Color }
+Command_Image :: struct { texture:rawptr, rect:Rect }
+Command :: union { Command_Rect, Command_Text, Command_Icon, Command_Wire, Command_Triangle, Command_Image }
 Draw_Item :: struct { variant: Command, clip: Rect }
 
 Container :: struct {

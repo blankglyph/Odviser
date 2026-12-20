@@ -31,6 +31,8 @@ Odviser has also been tested with [Odin `dev-2026-11`](https://github.com/odin-l
 
 Use the matching `core`, `base`, and `vendor` collections. Put the chosen release's `odin` on `PATH` and run `odin version` to verify it before building. The compiler's normal platform prerequisites must also be installed. The Windows build copies SDL3 and SDL3_ttf from that installation into `build` alongside the executable.
 
+For extended Mermaid diagrams, install Rust 1.95 or later with Cargo. The build scripts compile the pinned renderer in `tools/mermaid` and link it into the executable. The first build downloads crate sources and can take several extra minutes. The finished application works offline without Rust or a browser. With no Cargo on PATH the scripts warn and build the basic diagram reader. To choose that smaller build explicitly, use `./build.sh --basic-markdown` or `./build.ps1 -BasicMarkdown`.
+
 Windows, from PowerShell:
 
 ```powershell
@@ -219,11 +221,28 @@ In **Visual Code**, check **Compact** beside **Reset layout** to narrow cards an
 
 **Source** shows the current selection as read-only, monospaced text. Select a filename in the Explorer to read the entire file; use its left arrow to expand or collapse the declaration list. Select a declaration to read only its complete definition, including a procedure's signature and body. Opening Source from a selected graph element shows that element's original code, including after visiting Relationships. The gutter always uses the original file's line numbers, and vertical and horizontal scrollbars reveal long source text. Returning to a graph restores its layout and camera when the selection is unchanged. Selecting another declaration in Source opens that declaration's graph instead of restoring a previously selected node.
 
+Double-click a project `.md` or `.markdown` file in **Source Explorer** to open it in **Read** mode. Search by filename or set the package filter to `Markdown`. Use **Outline** to jump between headings, **Raw** to see line numbers, and **Reload** to read changes from disk. **Find** or **Ctrl+F** switches to Raw for text search.
+
+Hover over a link or an image label to see its destination. Click a relative link to open another project document or indexed source file. **Ctrl+click** opens a new tab. Heading links such as `#build-and-launch` and source line links such as `main.odin#L12` also work. Images and external links stay as text. Odviser collects document paths during project discovery and reads their contents only when opened. Markdown files contribute no declarations, relationships, or Memory results.
+
 To describe how a symbol works, right-click its declaration in **Source**, the **Source Explorer**, or the file's **Outline** and choose **Add documentation**. The **Documentation** tab opens in the bottom panel with the Markdown editor focused. Click **Read** to preview your draft, then **Edit** to return to the original Markdown. Use **Save** or **Ctrl+S** to save. Clear the text and save to remove it.
 
-Read mode renders headings, bold and italic text, strikethrough, inline and fenced code, lists, checklists, block quotes, horizontal rules and pipe tables. For example, use `## Parameters` above a table and `## Example` above a fenced code block. Links and images show their labels and destinations as text. The reader leaves HTML as text and never fetches external content.
+Read mode renders headings, bold and italic text, strikethrough, inline and fenced code, lists, checklists, block quotes, horizontal rules and pipe tables. For example, use `## Parameters` above a table and `## Example` above a fenced code block. The reader leaves HTML as text and never fetches external content.
 
-For syntax highlighting, put a language identifier after the opening backticks or tildes, as in `~~~odin`. Read mode recognizes Odin (`odin`), NASM (`asm`, `nasm`), C (`c`, `h`), linker scripts (`ld`), Python (`python`, `py`), JSON (`json`), and shell (`bash`, `sh`). Identifiers are case-insensitive. Missing or unknown identifiers leave the code in plain monospace.
+For syntax highlighting, put a language identifier after the opening backticks or tildes, as in `~~~odin`. Read mode recognizes Odin (`odin`), NASM (`asm`, `nasm`), C (`c`, `h`), linker scripts (`ld`), Python (`python`, `py`), JSON (`json`), and shell (`bash`, `sh`). Identifiers are case-insensitive. Unknown identifiers leave the code in plain monospace.
+
+Use a `mermaid` fence for diagrams in project files and symbol documentation. The basic reader draws simple flowcharts, sequence diagrams with participant notes, pie charts and single-series bar and line charts. It also recognizes untagged fences with familiar diagram headers. Use a `text` fence to show code verbatim.
+
+The full build also renders state, class and entity relationship diagrams, flowcharts with loops or subgraphs, sequences with activations, multi-series charts, timelines, Gantt charts, mind maps, packet layouts and other [diagram examples](tools/mermaid/tests/diagrams.md). Extended previews appear as you scroll into view. Odviser keeps the source visible if a diagram is invalid, unsupported or over the rendering limits. Use **Raw** to inspect the original Markdown at any time.
+
+```mermaid
+flowchart TD
+    Entry["Enter interrupt"] --> Check{"Which vector?"}
+    Check -->|Timer| Timer["Check deadlines"]
+    Check -->|Device| Device["Acknowledge device"]
+    Timer --> Dispatch["Dispatch next task"]
+    Device --> Dispatch
+```
 
 Leave **Documentation** open to read each symbol's description as you navigate. A procedure, type, constant, global, or import has the same description in its excerpt and in the full file. Select a field or enum member in **Outline** to give it its own description. Documentation stays in the project's local `.odviser` folder, separate from Inspector notes and source comments. It works in read-only exploration and never changes the source file.
 
@@ -240,6 +259,8 @@ For [NASM assembly](docs/code/foreign-asm-plan.md), open the project root contai
 Open a [linker script](docs/code/linker-scripts.md) in Source to browse entry points, output sections, memory regions, program headers and named assignments. Click a name inside `ENTRY(...)` to open its definition in assembly or Odin. If several programs share the same entry name, choose a file in the sidebar. The package filter `LD` narrows Explorer to linker scripts. Use **View → Refresh index** after changing `.ld` files.
 
 With [libclang installed](docs/code/foreign-c-plan.md#browse-c-in-the-desktop-app), open a local C function in Explorer to see its complete file, syntax highlighting and function outline. Follow an Odin call to its foreign declaration, then choose **Open C definition** or **Open C declaration** in the sidebar. In C, click a direct call to follow it to a C function or an exported Odin procedure. Select a C function in Outline and choose **Show Odin bindings** to find its Odin aliases. **Ctrl+click** opens a destination in another tab. Use **View → Refresh index** after changing C sources, headers or compiler settings. Visual Code, Relationships, Call Paths and Memory still analyze Odin only.
+
+Odviser [finds C include paths automatically](docs/code/foreign-c-plan.md#automatic-header-discovery). It prefers an existing compilation database or compiler flags file. When a header is missing from an unconfigured project, Odviser checks local sources, the installed compiler, SDKs and package metadata before trying conventional directories. Explorer reports ambiguous matches. Indexing never runs the project's build.
 
 Middle-click and release in any scrollable panel, including the Explorer file tree, Source, Outline, Inspector, and Output. Move the pointer away from the marker to scroll faster, or back to it to pause. Scrolling stays in the panel where you clicked and follows either direction when the panel has both scrollbars. Click again or press **Esc** to stop.
 

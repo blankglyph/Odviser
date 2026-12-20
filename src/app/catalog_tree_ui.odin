@@ -51,9 +51,10 @@ catalog_tree_container :: proc(a:^Editor) -> ^ui.Container {
     return ui.get_container(&a.ui,"Source tree")
 }
 
-catalog_tree_icon :: proc(ctx:^ui.Context,kind:Catalog_Tree_Kind,r:ui.Rect,excluded:=false) {
+catalog_tree_icon :: proc(ctx:^ui.Context,kind:Catalog_Tree_Kind,r:ui.Rect,excluded:=false,path:="") {
     if kind==.Declaration { return }
     glyph:=FOLDER_GLYPH if kind==.Directory else FILE_GLYPH
+    if kind==.File && e.markdown_path(path) { glyph={.MARKDOWN,ctx.style.colors[.ACCENT]} }
     if excluded { glyph.color=ctx.style.colors[.DISABLED_TEXT] }
     ui.draw_icon(ctx,glyph.icon,r,glyph.color)
 }
@@ -328,7 +329,7 @@ catalog_tree_ui :: proc(a:^Editor) {
             // A release over the row ends the drag without opening it.
             if a.drag_catalog && a.drag_key==entry.key && ui.released_over(ctx,rect) { a.drag_catalog=false }
         } else {
-            catalog_tree_icon(ctx,item.kind,icon,item.exclusion!=.None)
+            catalog_tree_icon(ctx,item.kind,icon,item.exclusion!=.None,item.source_file)
             if item.exclusion!=.None { label=fmt.tprintf("%s  (excluded)",label) }
             if clicked {
                 if disclosure_clicked { toggle_catalog_tree_branch(expanded,item) }

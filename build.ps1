@@ -1,4 +1,4 @@
-param([switch]$Release, [switch]$Debug, [switch]$Test, [switch]$Verbose, [switch]$Package)
+param([switch]$Release, [switch]$Debug, [switch]$Test, [switch]$Verbose, [switch]$Package, [switch]$BasicMarkdown)
 $ErrorActionPreference = 'Stop'
 if ($Release -and $Debug) { throw 'Choose either -Release or -Debug' }
 if ($Package -and $Debug) { throw 'Use -Package without -Debug to build the optimized distribution' }
@@ -33,6 +33,17 @@ try {
     # The executable users launch must be optimized, including a plain build.
     # Keep unoptimized troubleshooting builds separate from that executable.
     $taskFlags = @('-o:speed')
+    $diagramFlags = @()
+    if (!$BasicMarkdown -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        Write-Host 'Building the offline Mermaid renderer...'
+        & cargo build --locked --manifest-path tools/mermaid/Cargo.toml --target-dir build/mermaid --release
+        if ($LASTEXITCODE -ne 0) { throw 'Mermaid renderer build failed' }
+        Copy-Item -LiteralPath tools/mermaid/NOTICES.txt -Destination (Join-Path $notices 'Mermaid.txt')
+        $diagramFlags = @('-define:ODVISER_MERMAID=true')
+        $taskFlags += $diagramFlags
+    } elseif (!$BasicMarkdown) {
+        Write-Warning 'Cargo unavailable. Building with basic Markdown diagrams only.'
+    }
     $taskOutput = 'build/Odviser.exe'
     $taskMode = 'optimized'
     if ($Debug) {
@@ -66,8 +77,12 @@ try {
         & odin test tests '-out:build/acceptance.exe'
         if ($LASTEXITCODE -ne 0) { throw 'Acceptance tests failed' }
         Write-Host 'Running app tests...'
-        & odin test src/app '-out:build/app-tests.exe'
+        & odin test src/app '-out:build/app-tests.exe' @diagramFlags
         if ($LASTEXITCODE -ne 0) { throw 'App tests failed' }
+        if ($diagramFlags.Count) {
+            & cargo test --locked --manifest-path tools/mermaid/Cargo.toml --target-dir build/mermaid --release
+            if ($LASTEXITCODE -ne 0) { throw 'Mermaid renderer tests failed' }
+        }
         foreach ($testPackage in 'ui','desktop') {
             Write-Host "Running $testPackage tests..."
             & odin test "src/$testPackage" "-out:build/$testPackage-tests.exe"
@@ -85,6 +100,7 @@ try {
         Copy-Item -LiteralPath 'build/SDL3.dll','build/SDL3_ttf.dll','LICENSE' -Destination $packageFiles
         $packageLicenses = New-Item -ItemType Directory -Path (Join-Path $packageFiles 'licenses')
         $noticeNames = @('SDL3.txt', 'NotoSans.txt') + @($ttfNotices | Select-Object -ExpandProperty Name)
+        if ($diagramFlags.Count) { $noticeNames += 'Mermaid.txt' }
         $noticePaths = $noticeNames | ForEach-Object { Join-Path $notices $_ }
         Copy-Item -LiteralPath $noticePaths -Destination $packageLicenses
         $demo = New-Item -ItemType Directory -Path (Join-Path $packageFiles 'examples/demo') -Force

@@ -17,3 +17,6 @@ __pycache__/
 /docs/benchmarks/
 /docs/reports/
 /docs/research/
+
+# Cargo builds invoked directly in the Mermaid adapter.
+/tools/mermaid/target/

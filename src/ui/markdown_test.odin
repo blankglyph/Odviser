@@ -20,8 +20,8 @@ markdown_inline_preserves_identifiers_and_literal_code :: proc(t:^testing.T) {
     check(t,"***both*** ~~old~~ _new_",{{"both",{.Strong,.Italic}},{" ",{}},{"old",{.Strike}},{" ",{}},{"new",{.Italic}}})
     check(t,"**[]int**",{{"[",{.Strong}},{"]int",{.Strong}}})
     check(t,"`**name**` and ``a`b``",{{"**name**",{.Code}},{" and ",{}},{"a`b",{.Code}}})
-    check(t,"[API](guide(2).md)",{{"API",{.Link}},{"(guide(2).md)",{.Address}}})
-    check(t,"![Diagram](local.png)",{{"Diagram",{.Link}},{"(local.png)",{.Address}}})
+    check(t,"[API](guide(2).md)",{{"API",{.Link}}})
+    check(t,"![Diagram](local.png)",{{"Diagram",{.Link,.Image}}})
     check(t,"\\*literal\\*",{{"*literal",{}},{"*",{}}})
     check(t,"**unfinished",{{"**",{}},{"unfinished",{}}})
     check(t,"unclosed `code",{{"unclosed `code",{}}})
@@ -156,4 +156,100 @@ markdown_code_wraps_before_coloring_and_scrolls_through_a_span :: proc(t:^testin
         if text.color==second { tail=true }
     } }
     testing.expect(t,tail && last && cnt.scroll.y>0)
+}
+
+@test
+markdown_reuses_geometry_across_frames_and_clips_scrolled_links :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    value:=strings.concatenate({"# Top\n",strings.repeat("wrapped paragraph with \t**bold** and inline `code`\n",200,context.temp_allocator),
+        "![Image](picture.png) [Bottom](guide.md)"},context.temp_allocator)
+    doc:=markdown_parse(value)
+    cache:Markdown_Layout
+    defer markdown_layout_destroy(&cache)
+    frame :: proc(c:^Context,cache:^Markdown_Layout,doc:Markdown_Document,width:i32) {
+        begin(c)
+        _=begin_window(c,"Read",{0,0,width,120},{.NO_TITLE})
+        markdown_layout(c,cache,doc,{code=5},width-36,1,context.allocator)
+        _,_=markdown_draw(c,cache,true)
+        finish_controls(c)
+    }
+    frame(&c,&cache,doc,440)
+    height:=cache.extent.y
+    testing.expect(t,height>4000 && len(c.commands)<50 && len(cache.pieces)>200)
+    cnt:=get_container(&c,"Read")
+    cnt.scroll.y=height
+    // A cache hit must do no measuring at all, even after a long scroll.
+    c.text_width=nil
+    frame(&c,&cache,doc,440)
+    found:=false
+    for item in c.commands { if text,ok:=item.variant.(Command_Text); ok && text.str=="Bottom" { found=true } }
+    testing.expect(t,found && len(c.commands)<50)
+    for item in cache.pieces {
+        if item.text=="Bottom" { testing.expect_value(t,item.link,"guide.md") }
+        if item.text=="Image" { testing.expect(t,item.image && item.link=="picture.png") }
+    }
+    c.text_width=test_width
+    frame(&c,&cache,doc,180)
+    testing.expect(t,cache.extent.y>height)
+}
+
+@test
+markdown_native_fit_respects_graphemes_and_partial_first_rows :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    // Deliberately return a byte count inside the second grapheme.
+    fit :: proc(_:Font,s:string,width:i32) -> int { return min(len(s),int(width)) }
+    value:="A猫B"
+    rows:=text_lines(&c,value,3,first_width=0,fit=fit)
+    if testing.expect_value(t,len(rows),4) {
+        testing.expect_value(t,rows[0],Text_Line{0,0})
+        testing.expect_value(t,rows[1],Text_Line{0,1})
+        testing.expect_value(t,rows[2],Text_Line{1,4})
+        testing.expect_value(t,rows[3],Text_Line{4,5})
+    }
+    long:=strings.repeat("a",400,context.temp_allocator)
+    rows=text_lines(&c,long,350,fit=fit)
+    if testing.expect_value(t,len(rows),2) { testing.expect_value(t,rows[0].end,350) }
+}
+
+@test
+markdown_targets_only_draw_on_hover_and_images_never_navigate :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    cache:Markdown_Layout
+    defer markdown_layout_destroy(&cache)
+    doc:=markdown_parse("Use [`invoke`](../../../arch/x86_64/syscall.asm) now. ![CPU](graph.png)")
+    markdown_layout(&c,&cache,doc,{code=5},440,1,context.allocator)
+    frame :: proc(c:^Context,cache:^Markdown_Layout) -> (hover,click:string) {
+        begin(c)
+        _=begin_window(c,"Read",{0,0,480,120},{.NO_TITLE,.NO_SCROLL})
+        hover,click=markdown_draw(c,cache,true)
+        finish_controls(c)
+        return
+    }
+    lookup :: proc(c:^Context,s:string) -> (pos:Vec2) {
+        for item in c.commands {
+            if text,ok:=item.variant.(Command_Text); ok && text.str==s { return text.pos }
+        }
+        return
+    }
+    path:="../../../arch/x86_64/syscall.asm"
+    _,_=frame(&c,&cache)
+    link,img:=lookup(&c,"invoke"),lookup(&c,"CPU")
+    testing.expect(t,link.x>0 && img.x>link.x && link.y==img.y)
+    testing.expect(t,lookup(&c,path).x==0 && lookup(&c,"graph.png").x==0)
+    for pos,i in ([2]Vec2{link,img}) {
+        p:=pos+Vec2{2,2}
+        input_mouse_move(&c,p.x,p.y)
+        input_mouse_down(&c,p.x,p.y,.LEFT); input_mouse_up(&c,p.x,p.y,.LEFT)
+        hovered,clicked:=frame(&c,&cache)
+        target:=path if i==0 else "graph.png"
+        testing.expect(t,lookup(&c,target).y>pos.y)
+        testing.expect_value(t,hovered,path if i==0 else "")
+        testing.expect_value(t,clicked,hovered)
+    }
+    input_mouse_move(&c,460,90)
+    hover,click:=frame(&c,&cache)
+    testing.expect(t,hover=="" && click=="" && lookup(&c,"graph.png").x==0)
 }

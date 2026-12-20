@@ -220,7 +220,7 @@ build_catalog_tree_nodes :: proc(a:^Editor,matches:[]int,filtering:bool,reveal:V
     directory_nodes:=make(map[string]int)
     file_nodes:=make(map[string]int)
     package_entries:=make(map[string]int)
-    if len(matches)>0 || !filtering || reveal.entry_key!="" {
+    if len(matches)>0 || !filtering || reveal.entry_key!="" || len(a.markdown_paths)>0 {
         for &entry,index in a.catalog.entries {
             if entry.kind==.Package && catalog_visible(a,&entry) { package_entries[catalog_tree_path_key(.Directory,entry.package_path)]=index }
         }
@@ -310,6 +310,13 @@ build_catalog_tree_nodes :: proc(a:^Editor,matches:[]int,filtering:bool,reveal:V
     }
     if reveal_entry>=0 && reveal_node>=0 && a.catalog.entries[reveal_entry].kind==.Package {
         reveal_node=nodes[reveal_node].parent
+    }
+    for path in a.markdown_paths {
+        if !a.include_tests && e.source_is_test(path,project_root,a.catalog.test_scope) { continue }
+        if filtering && !markdown_tree_matches(a,filepath.base(path)) { continue }
+        parent:=catalog_tree_add_package_path(a,&nodes,&indices,&project_index,&dependencies_index,project_root,filepath.dir(path),true)
+        catalog_tree_add_node(&nodes,&indices,parent,{kind=.File,key=catalog_tree_path_key(.File,path),
+            label=filepath.base(path),source_file=path,entry_index= -1})
     }
     foreign_tree_nodes(a,&nodes,&indices,&project_index,&dependencies_index,project_root,filtering,complete)
     if reveal.kind==.Container && reveal.path!="" {

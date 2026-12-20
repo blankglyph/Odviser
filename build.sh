@@ -5,6 +5,7 @@ task_mode=release
 task_test=false
 task_verbose=false
 task_package=false
+task_mermaid=true
 task_explicit_release=false
 for task_argument in "$@"; do
     case "$task_argument" in
@@ -13,6 +14,7 @@ for task_argument in "$@"; do
         test|--test) task_test=true ;;
         verbose|--verbose) task_verbose=true ;;
         package|--package) task_package=true ;;
+        --basic-markdown) task_mermaid=false ;;
         *) printf 'Unknown build option: %s\n' "$task_argument" >&2; exit 2 ;;
     esac
 done
@@ -41,13 +43,23 @@ printf '%s\n' 'Preparing build files...'
 mkdir -p build/temp build/licenses
 export TMPDIR="$PWD/build/temp"
 cp src/desktop/fonts/OFL.txt build/licenses/NotoSans.txt
+if [ "$task_mermaid" = true ]; then
+    if command -v cargo >/dev/null 2>&1; then
+        printf '%s\n' 'Building the offline Mermaid renderer...'
+        cargo build --locked --manifest-path tools/mermaid/Cargo.toml --target-dir build/mermaid --release
+        cp tools/mermaid/NOTICES.txt build/licenses/Mermaid.txt
+    else
+        printf '%s\n' 'Cargo unavailable. Building with basic Markdown diagrams only.' >&2
+        task_mermaid=false
+    fi
+fi
 task_output=build/Odviser
 task_flags=-o:speed
 if [ "$task_mode" = debug ]; then
     task_output=build/Odviser-debug
     task_flags=-debug
 fi
-set -- "$task_flags"
+set -- "$task_flags" "-define:ODVISER_MERMAID=$task_mermaid"
 if [ "$task_verbose" = true ]; then
     set -- "$@" -show-debug-messages
 fi
@@ -62,9 +74,12 @@ if [ "$task_package" = true ]; then
     mkdir -p "$task_package_dir"
     task_output="$task_package_dir/Odviser"
     task_mode='portable Linux x64'
-    set -- "$@" -target:linux_amd64 -define:ODVISER_PORTABLE=true '-extra-linker-flags:-Wl,-rpath,$ORIGIN/lib'
+    set -- "$@" -target:linux_amd64 -define:ODVISER_PORTABLE=true '-extra-linker-flags:-Wl,-s,-rpath,$ORIGIN/lib'
 else
     set -- "$@" "-define:ODVISER_HOME=$PWD"
+    if [ "$task_mermaid" = true ] && [ "$task_mode" = release ] && [ "$(uname -s)" = Linux ]; then
+        set -- "$@" '-extra-linker-flags:-Wl,-s'
+    fi
 fi
 printf 'Compiling and linking %s (%s)...\n' "$task_output" "$task_mode"
 odin build src/app "-out:$task_output" "$@"
@@ -74,7 +89,10 @@ if [ "$task_test" = true ]; then
     printf '%s\n' 'Running acceptance tests...'
     odin test tests -out:build/acceptance-tests
     printf '%s\n' 'Running app tests...'
-    odin test src/app -out:build/app-tests
+    odin test src/app -out:build/app-tests "-define:ODVISER_MERMAID=$task_mermaid"
+    if [ "$task_mermaid" = true ]; then
+        cargo test --locked --manifest-path tools/mermaid/Cargo.toml --target-dir build/mermaid --release
+    fi
     printf '%s\n' 'Running ui tests...'
     odin test src/ui -out:build/ui-tests
     printf '%s\n' 'Running desktop tests...'
@@ -109,6 +127,9 @@ if [ "$task_package" = true ]; then
 
     task_sdl_root=$(odin root)/vendor/sdl3
     cp LICENSE "$task_package_dir/"
+    if [ "$task_mermaid" = true ]; then
+        cp build/licenses/Mermaid.txt "$task_package_dir/licenses/"
+    fi
     cp src/desktop/fonts/OFL.txt "$task_package_dir/licenses/NotoSans.txt"
     cp "$task_sdl_root/LICENSE.txt" "$task_package_dir/licenses/SDL3.txt"
     cp "$task_sdl_root/ttf"/LICENSE*.txt "$task_package_dir/licenses/"

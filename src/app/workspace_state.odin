@@ -28,6 +28,7 @@ Workspace_Tab_State :: struct {
     compact_packages:bool `json:"compact_packages,omitempty"`,
     source_file:string,
     source_whole_file:bool,
+    markdown_raw:bool `json:"markdown_raw,omitempty"`,
     source_location:e.Source_Location,
     source_target,source_pane,source_line:int,
     outline_symbol:string,
@@ -141,13 +142,14 @@ capture_workspace_tab :: proc(a:^Editor,i:int,active_bookmark:^Nav_Location) -> 
     outline_kind:Maybe(e.Catalog_Kind)
     if selected:=page.source_outline.selected; selected>0 && selected<=len(page.source_outline.symbols) {
         symbol:=&page.source_outline.symbols[selected-1]
-        outline_symbol=symbol.name; outline_kind=symbol.catalog_kind
+        outline_symbol=symbol.name
+        if !e.markdown_path(page.source_view_content.file) { outline_kind=symbol.catalog_kind }
     }
     saved:=Workspace_Tab_State{
         title=title,map_kind=tab.map_kind,
         graph=graph,selection=selection,navigation=page.navigation,mode_views=page.mode_views,
         visual_code_unavailable=page.visual_code_selection_unavailable,
-        source_file=page.source_view_content.file,source_whole_file=page.source_view_content.whole_file,
+        markdown_raw=page.markdown_raw,source_file=page.source_view_content.file,source_whole_file=page.source_view_content.whole_file,
         source_location=page.source_location,source_target=page.source_view_target_line,outline_symbol=outline_symbol,
         outline_symbol_kind=outline_kind,outline_file_caption=page.source_view_content.whole_file,
         source_line=page.source_scroll,
@@ -454,6 +456,7 @@ restore_workspace_tab :: proc(a:^Editor,saved:^Workspace_Tab_State) {
                 open_source(a,location)
             }
             if !a.source_view_content.available { a.persistence.workspace_source_skipped=true }
+            if e.markdown_path(file) { a.markdown_raw=saved.markdown_raw }
             a.source_view_reset_scroll=false
             kind,known:=saved.outline_symbol_kind.?
             procedure:=known && (kind==.Procedure || kind==.Foreign) && saved.outline_symbol!=""

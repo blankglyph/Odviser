@@ -200,6 +200,118 @@ void api(void) {}
     testing.expectf(t,!fixed.incomplete && len(fixed.functions)==2,"%v",fixed.diagnostics[:])
 }
 
+@test
+foreign_c_automatic_includes :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"foreign-c-search")
+    odin:=test_root(t,"foreign-c-odin")
+    sdk:=test_root(t,"foreign-c-sdk")
+    for dir in ([]string{e.join_path(root,"headers/pkg"),e.join_path(odin,"vendor/dependency/src"),e.join_path(sdk,"include")}) {
+        testing.expect(t,os.make_directory_all(dir)==nil)
+    }
+    cache_test_write(t,root,"main.odin","package demo\n")
+    cache_test_write(t,root,"a.c",`#warning keep_this_once
+#define API <pkg/odv_api.h>
+#include API
+int use_api(void) {return local_api();}
+`)
+    cache_test_write(t,root,"headers/pkg/odv_api.h",`#include <odv_vendor.h>
+static int local_api(void) {return SDK_VALUE;}
+`)
+    cache_test_write(t,odin,"vendor/dependency/src/odv_vendor.h","#include <odv_sdk.h>\n")
+    cache_test_write(t,sdk,"include/odv_sdk.h","#define SDK_VALUE 42\n")
+    cache_test_write(t,root,"b.c",`#if __has_include(<odv_vendor.h>)
+#error include path leaked from a.c
+#endif
+int other(void) {return 1;}
+`)
+    config:=e.Config{odin_root=odin}
+    append(&config.library_roots,sdk)
+    c:=e.build_catalog(root,&config)
+    job:e.Job
+    index:=e.build_c_index(&c,job=&job)
+    if !require_c_scan(t,&index) { return }
+    if !testing.expectf(t,!index.incomplete && len(index.units)==2,"%v",index.diagnostics[:]) { return }
+    testing.expect(t,len(index.diagnostics)==1 && index.diagnostics[0].warning && strings.contains(index.diagnostics[0].message,"keep_this_once"))
+    testing.expect(t,len(index.units[0].arguments)==8 && len(index.units[1].arguments)==2)
+    testing.expect(t,len(index.units[0].includes)==1 && strings.has_suffix(index.units[0].includes[0],"/headers/pkg/odv_api.h"))
+    testing.expect(t,len(index.navigation.files)==3 && len(index.functions)==3)
+    testing.expect(t,len(index.calls)==1 && index.calls[0].target.status==.Resolved)
+    testing.expect(t,!os.exists(e.join_path(root,"odviser-c.json")) && !os.exists(e.join_path(root,"compile_commands.json")))
+}
+
+@test
+foreign_c_external_sdk_flags :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    home:=test_root(t,"foreign-c-flags")
+    root:=e.join_path(home,"project")
+    testing.expect(t,os.make_directory_all(root)==nil)
+    testing.expect(t,os.make_directory_all(e.join_path(home,"external sdk"))==nil)
+    cache_test_write(t,home,"external sdk/odv_api.h","#define VALUE 17\n")
+    cache_test_write(t,root,"unit.c",`#include <odv_api.h>
+#if VALUE != EXPECTED
+#error wrong SDK
+#endif
+int use_sdk(void) {return VALUE;}
+`)
+    cache_test_write(t,root,"compile_flags.txt","-std=c11\r\n-I\r\n../external sdk\r\n\r\n-DEXPECTED=17\r\n")
+    c:=e.build_catalog(root,&e.Config{})
+    index:=e.build_c_index(&c)
+    if !require_c_scan(t,&index) { return }
+    if !testing.expectf(t,!index.incomplete && len(index.units)==1,"%v",index.diagnostics[:]) { return }
+    testing.expect(t,index.units[0].parsed && len(index.units[0].includes)==0 && len(index.functions)==1)
+    cache_test_write(t,root,"compile_flags.txt","-Xclang\n-load\nplugin.so\n")
+    invalid:=e.build_c_index(&c)
+    testing.expect(t,invalid.incomplete && len(invalid.units)==0 && len(invalid.diagnostics)>0)
+}
+
+@test
+foreign_c_ambiguous_and_explicit_includes :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"foreign-c-ambiguous")
+    for dir in ([]string{"a","b","build"}) { testing.expect(t,os.make_directory_all(e.join_path(root,dir))==nil) }
+    cache_test_write(t,root,"main.odin","package demo\n")
+    cache_test_write(t,root,"unit.c","#include <odv_variant.h>\nint test(void) {return VARIANT;}\n")
+    cache_test_write(t,root,"a/odv_variant.h","#define VARIANT 1\n")
+    cache_test_write(t,root,"b/odv_variant.h","#error wrong variant\n")
+    c:=e.build_catalog(root,&e.Config{})
+    ambiguous:=e.build_c_index(&c)
+    if !require_c_scan(t,&ambiguous) { return }
+    testing.expect(t,ambiguous.incomplete && len(ambiguous.diagnostics)==1 && strings.contains(ambiguous.diagnostics[0].message,"multiple matching"))
+    configured:=e.build_c_index(&c,{include_dirs=[]string{"a"}})
+    testing.expect(t,!configured.incomplete && len(configured.units)==1 && len(configured.units[0].arguments)==4)
+    excluded:=e.build_catalog(root,&e.Config{exclusions={paths=[]string{"b"}}})
+    selected:=e.build_c_index(&excluded)
+    testing.expect(t,!selected.incomplete && len(selected.units)==1 && selected.units[0].parsed)
+    missing:=e.build_c_index(&excluded,{include_dirs=[]string{"build"}})
+    testing.expect(t,missing.incomplete)
+    cache_test_write(t,root,"compile_flags.txt","-Ib\n")
+    override:=e.build_c_index(&c,{include_dirs=[]string{"a"}})
+    testing.expect(t,!override.incomplete && len(override.units)==1 && override.units[0].parsed)
+
+    cache_test_write(t,root,"build/compile_commands.json",`[{"directory":"build","file":"../unit.c","arguments":["never-run","-I../a","../unit.c"]}]`)
+    from_build:=e.build_c_index(&c)
+    testing.expect(t,!from_build.incomplete && len(from_build.units)==1 && from_build.units[0].parsed)
+    cache_test_write(t,root,"compile_commands.json",`[{"directory":".","file":"unit.c","arguments":["never-run","unit.c"]}]`)
+    from_root:=e.build_c_index(&excluded)
+    testing.expect(t,from_root.incomplete && len(from_root.units)==1 && len(from_root.units[0].arguments)==2)
+    explicit:=e.build_c_index(&c,{database="build/compile_commands.json"})
+    testing.expect(t,!explicit.incomplete && len(explicit.units)==1 && explicit.units[0].parsed)
+}
+
+@test
+foreign_c_missing_header_diagnostics :: proc(t:^testing.T) {
+    testing.expect(t,e.c_missing_header("'pkg/a.h' file not found")=="pkg/a.h")
+    testing.expect(t,e.c_missing_header(`'a.h' file not found with <angled> include; use "quotes" instead`)=="a.h")
+    for message in ([]string{"'../a.h' file not found","'/tmp/a.h' file not found","'dir/../a.h' file not found",
+        "'C:\\tmp\\a.h' file not found","'unrelated.txt' file not found","unknown type name 'x'"}) {
+        testing.expect(t,e.c_missing_header(message)=="")
+    }
+}
+
 // Keep the boundary tests available on machines without libclang. Here the
 // C side consists entirely of copied index records, as after disposal.
 @test

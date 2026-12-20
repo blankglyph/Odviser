@@ -77,6 +77,7 @@ explorer_menu_items :: proc(a:^Editor,read_only:bool) -> []Explorer_Menu_Item {
             append(&items,{label="Document symbol",action=.Documentation,enabled=found && !a.protected_project})
         }
     }
+    if a.explorer_context_kind==.File && e.markdown_path(a.explorer_context_path) { return items[:] }
     why:=explorer_context_exclusion(a)
     label:="Exclude from analysis"
     switch why {

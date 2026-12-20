@@ -4,7 +4,7 @@ import win "core:sys/windows"
 
 // WIN32_FIND_DATA already contains everything indexing needs. A general os.File_Info
 // also opens every child to query its inode, including non-source assets.
-read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job) -> (pkg:Catalog_Package_Files) {
+read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job,markdown_paths:^[dynamic]string=nil) -> (pkg:Catalog_Package_Files) {
     pkg.path=path
     data:win.WIN32_FIND_DATAW
     handle:=win.FindFirstFileW(win.utf8_to_wstring(join_path(path,"*")),&data)
@@ -21,7 +21,7 @@ read_catalog_directory :: proc(path:string,children:^[dynamic]string,job:^Job) -
             name_buffer:[1024]u8
             name:=win.wstring_to_utf8(name_buffer[:],cstring16(raw_data(data.cFileName[:])))
             size:=i64(data.nFileSizeHigh)<<32 | i64(data.nFileSizeLow)
-            catalog_directory_entry(&pkg,children,name,attributes & win.FILE_ATTRIBUTE_DIRECTORY!=0,size,win.FILETIME_as_unix_nanoseconds(data.ftLastWriteTime))
+            catalog_directory_entry(&pkg,children,name,attributes & win.FILE_ATTRIBUTE_DIRECTORY!=0,size,win.FILETIME_as_unix_nanoseconds(data.ftLastWriteTime),markdown_paths)
         }
         if !win.FindNextFileW(handle,&data) {
             pkg.read_failed=win.GetLastError()!=win.ERROR_NO_MORE_FILES

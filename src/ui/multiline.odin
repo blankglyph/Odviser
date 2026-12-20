@@ -7,7 +7,9 @@ import "core:unicode/utf8"
 // inserts a newline or divides a grapheme, including inside a long word.
 Text_Line :: struct { start,end:int }
 
-text_lines :: proc(c:^Context,value:string,width:i32,font:Maybe(Font)=nil,first_width:i32= -1) -> []Text_Line {
+Text_Fit :: #type proc(font:Font,text:string,width:i32) -> int
+
+text_lines :: proc(c:^Context,value:string,width:i32,font:Maybe(Font)=nil,first_width:i32= -1,fit:Text_Fit=nil) -> []Text_Line {
     face:=font.? or_else c.style.font
     lines:=make([dynamic]Text_Line,allocator=context.temp_allocator)
     boundaries:=make([dynamic]int,allocator=context.temp_allocator)
@@ -22,15 +24,34 @@ text_lines :: proc(c:^Context,value:string,width:i32,font:Maybe(Font)=nil,first_
             // A styled run can start partway through a row of Markdown.
             partial:=len(lines)==0 && first_width>=0 && first_width<width
             available:=first_width if partial else width
-            lo,hi:=first,min(last,first+64)
-            for hi<last && c.text_width(face,paragraph[boundaries[first]:boundaries[hi]])<=available {
-                lo=hi; hi=min(last,first+2*(hi-first))
+            lo:=first
+            if fit!=nil {
+                // Bound the shaping work for very long lines, then round
+                // the fitted byte count down to a whole grapheme.
+                hi:=min(last,first+160)
+                for hi>first {
+                    prefix:=paragraph[boundaries[first]:boundaries[hi]]
+                    n:=fit(face,prefix,available)
+                    if n<0 { lo= -1; break }
+                    if n<len(prefix) || hi==last {
+                        for lo<hi && boundaries[lo+1]-boundaries[first]<=n { lo+=1 }
+                        break
+                    }
+                    hi=min(last,first+2*(hi-first))
+                }
             }
-            if c.text_width(face,paragraph[boundaries[first]:boundaries[hi]])<=available { lo=hi }
-            for hi-lo>1 {
-                mid:=(lo+hi)/2
-                if c.text_width(face,paragraph[boundaries[first]:boundaries[mid]])<=available { lo=mid }
-                else { hi=mid }
+            if fit==nil || lo<0 {
+                hi:=min(last,first+64)
+                lo=first
+                for hi<last && c.text_width(face,paragraph[boundaries[first]:boundaries[hi]])<=available {
+                    lo=hi; hi=min(last,first+2*(hi-first))
+                }
+                if c.text_width(face,paragraph[boundaries[first]:boundaries[hi]])<=available { lo=hi }
+                for hi-lo>1 {
+                    mid:=(lo+hi)/2
+                    if c.text_width(face,paragraph[boundaries[first]:boundaries[mid]])<=available { lo=mid }
+                    else { hi=mid }
+                }
             }
             if lo<last {
                 if !partial { lo=max(lo,first+1) }
