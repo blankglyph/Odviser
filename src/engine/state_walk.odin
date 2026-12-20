@@ -226,19 +226,19 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         outer:=state_alias_loop_begin(r,n)
         for x,i in n.vals {
             name:=x
-            if ref,ok:=x.derived.(^ast.Unary_Expr); ok { name=ref.expr }
+            ref,by_ref:=x.derived.(^ast.Unary_Expr)
+            if by_ref { name=ref.expr }
             typ:State_Type
             if i==0 && container.map_key!=nil { typ=container.map_key^ }
             else if container.element!=nil && i==int(container.map_key!=nil) { typ=container.element^ }
             binding:=state_binding(name,typ,.Local)
-            if i==0 && element!=nil {
-                binding.alias=element
-                if _,ref:=x.derived.(^ast.Unary_Expr); ref {
-                    // &item behaves like an implicit dereference of the
-                    // element address. Projection consumes this step.
-                    binding.steps=make([]State_Parameter_Step,1,r.b.aliases)
-                    binding.steps[0]={kind=.Dereference,through=true}
-                }
+            if i==0 { binding.alias=element }
+            if by_ref && r.first_parameter<len(r.b.parameters) {
+                // &item is an implicit dereference even for an untracked
+                // iterable. Assigning an input into a global element, for
+                // example, is a store and cannot rebind a local variable.
+                binding.steps=make([]State_Parameter_Step,1,r.b.aliases)
+                binding.steps[0]={kind=.Dereference,through=true}
             }
             append(&r.locals,binding)
         }

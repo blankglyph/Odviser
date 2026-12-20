@@ -49,6 +49,7 @@ check_range_inputs :: proc(t:^testing.T,c:^e.Catalog) {
         {"late_fixed",0,.Direct,"rows[].ptr^","row.ptr^",.None},
         {"replace_ptr",0,.Direct,"[]","row",.None},
         {"replace_ptr",1,.Unknown,"","other",.Store},
+        {"publish",0,.Unknown,"","p",.Store},
     }
     testing.expect_value(t,len(idx.parameters),len(cases))
     for x in cases {
@@ -122,6 +123,8 @@ state_range_runtime :: proc(t:^testing.T) {
     fx.copied_ref(&table); testing.expect_value(t,data[0],2)
     fx.late_view(&table); testing.expect_value(t,data[0],15)
     fx.late_fixed(&table); testing.expect_value(t,data[0],16)
+    fx.publish(&rows[0]); defer fx.targets[0]=nil
+    testing.expect(t,fx.targets[0]==&rows[0])
     fx.forward(rows[:])
     testing.expect_value(t,rows[1].value,9)
 }

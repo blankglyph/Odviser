@@ -53,3 +53,5 @@ late_fixed :: proc(t:^Table) {
     for &row in q.rows { q = t^; row.ptr^ = 16 }
 }
 replace_ptr :: proc(rows:[]^Row, other:^Row) { for &row in rows { row = other } }
+targets: [1]^Row
+publish :: proc(p:^Row) { for &row in targets { row = p } }
