@@ -220,16 +220,27 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         state_alias_loop_end(r,n,outer,n.post)
         resize(&r.locals,mark)
     case ^ast.Range_Stmt:
-        state_walk(r,n.init); state_parameter_walk(r,n.expr,.Range)
-        outer:=state_alias_loop_begin(r,n)
+        state_walk(r,n.init)
         container:=state_infer(r,n.expr)
+        element:=state_range_element(r,n,container)
+        outer:=state_alias_loop_begin(r,n)
         for x,i in n.vals {
             name:=x
             if ref,ok:=x.derived.(^ast.Unary_Expr); ok { name=ref.expr }
             typ:State_Type
             if i==0 && container.map_key!=nil { typ=container.map_key^ }
             else if container.element!=nil && i==int(container.map_key!=nil) { typ=container.element^ }
-            append(&r.locals,state_binding(name,typ,.Local))
+            binding:=state_binding(name,typ,.Local)
+            if i==0 && element!=nil {
+                binding.alias=element
+                if _,ref:=x.derived.(^ast.Unary_Expr); ref {
+                    // &item behaves like an implicit dereference of the
+                    // element address. Projection consumes this step.
+                    binding.steps=make([]State_Parameter_Step,1,r.b.aliases)
+                    binding.steps[0]={kind=.Dereference,through=true}
+                }
+            }
+            append(&r.locals,binding)
         }
         state_scoped(r,n.body)
         state_alias_loop_end(r,n,outer)

@@ -250,6 +250,10 @@ state_alias_rhs :: proc(r:^State_Reader,x:^ast.Expr,dst:State_Value,nested:=fals
         state_parameter_use(r,v,kind)
         r.reason=old
     }
+    return state_alias_transfer(r,v,kind,source)
+}
+
+state_alias_transfer :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,source:^ast.Expr) -> ^State_Alias {
     if kind==.Read && !state_reference(v.typ) { return nil }
     if v.alias!=nil {
         to:=new(State_Alias,r.b.aliases)
@@ -282,7 +286,9 @@ state_alias_slot :: proc(r:^State_Reader,x:^ast.Expr) -> int {
     id,ok:=ast.unparen_expr(x).derived.(^ast.Ident)
     if !ok || id.name=="_" { return -1 }
     v,local:=state_local(r,id.name)
-    if !local || v.root!=.Local || v.target.owner!=nil || !state_reference(v.typ) { return -1 }
+    // An &item range binding denotes the selected element, even when
+    // the entire pointer or record is replaced through its bare name.
+    if !local || v.root!=.Local || v.target.owner!=nil || len(v.steps)!=0 || !state_reference(v.typ) { return -1 }
     for i:=len(r.locals)-1; i>=0; i-=1 {
         if r.locals[i].offset==v.offset && r.locals[i].path==id.name { return i }
     }
@@ -391,4 +397,46 @@ state_alias_cases_end :: proc(r:^State_Reader,c:State_Alias_Cases,at:^ast.Node) 
     for v,i in c.after {
         r.locals[i].alias=v if c.has_default else state_alias_merge(r,v,c.before[i],at)
     }
+}
+
+// Capture the iterable before installing the loop header. Reassigning a
+// slice inside the body doesn't change the backing store being traversed.
+// Unsupported iterators keep their Range gaps, including both arms of a
+// compound expression whose storage can't be identified here.
+state_range_element :: proc(r:^State_Reader,n:^ast.Range_Stmt,t:State_Type) -> ^State_Alias {
+    source:=ast.unparen_expr(n.expr)
+    supported:=false
+    if source!=nil && len(n.vals)>0 && t.element!=nil && t.map_key==nil && t.pointers<=1 && r.first_parameter<len(r.b.parameters) {
+        #partial switch _ in source.derived {
+        case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Slice_Expr:
+            supported=true
+        }
+    }
+    if !supported { state_parameter_walk(r,n.expr,.Range); return nil }
+
+    old:=r.reason; r.reason=.Range; defer r.reason=old
+    v:=state_value(r,source,true,address=t.fixed)
+    state_record_site(r,v,.Read)
+    if v.token==nil { v.token=source }
+    r.reason=.None
+    state_parameter_use(r,v,.Read)
+    if v.root!=.Parameter && v.alias==nil && !t.fixed { return nil }
+    name:=n.vals[0]
+    kind:=State_Access_Kind.Read
+    if ref,ok:=name.derived.(^ast.Unary_Expr); ok {
+        name=ref.expr
+        kind=.Address
+    }
+    if name==nil || name_of(name)=="_" { return nil }
+    // A fixed array lives in its owner. An address of a local array can
+    // observe an assignment to that owner during the loop.
+    if t.fixed { v.alias=state_alias_watch(r,v,source) }
+    if t.pointers>0 {
+        state_parameter_step(r,&v,{kind=.Dereference})
+        v.typ.pointers-=1
+    }
+    state_parameter_step(r,&v,{kind=.Element})
+    v.token=name
+    v.typ=t.element^
+    return state_alias_transfer(r,v,kind,name)
 }

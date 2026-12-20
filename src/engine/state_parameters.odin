@@ -2,6 +2,7 @@ package engine
 
 import "base:runtime"
 import ast "core:odin/ast"
+import "core:slice"
 import "core:time"
 
 // Keys borrow a declaration from the same catalog generation as State_Index.
@@ -147,6 +148,17 @@ state_parameter_walk :: proc(r:^State_Reader,node:^ast.Node,reason:State_Paramet
     r.reason=old
 }
 
+// Repeated uses of the same field or element can share their immutable
+// path. A small lookback bounds work even in generated procedures with
+// thousands of distinct paths. Compare identities and crossings, not text.
+state_recent_path :: proc(uses:[]State_Parameter_Use,path:[]State_Parameter_Step) -> []State_Parameter_Step {
+    if len(path)==0 { return nil }
+    for i:=len(uses)-1; i>=max(0,len(uses)-4); i-=1 {
+        if slice.equal(uses[i].path,path) { return uses[i].path }
+    }
+    return nil
+}
+
 // Publish compact immutable arrays. Only tokens and field identities borrow
 // catalog storage. No slices into the reader's scratch arena survive.
 state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
@@ -160,7 +172,9 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
     for &draft in b.parameters {
         if state_stopping(b) { return }
         total+=len(draft.uses)
-        for u in draft.uses { steps+=len(u.path) }
+        for u,i in draft.uses {
+            if state_recent_path(draft.uses[:i],u.path)==nil { steps+=len(u.path) }
+        }
     }
     context.allocator=profile.storage if profile!=nil && profile.storage.procedure!=nil else context.allocator
     index.parameters=make([]State_Parameter,len(b.parameters))
@@ -174,7 +188,11 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
         p^={key=draft.key,binding=draft.binding,effect=.Read_Only,uses=uses[:len(draft.uses)]}
         uses=uses[len(draft.uses):]
         copy(p.uses,draft.uses[:])
-        for &u in p.uses {
+        for &u,j in p.uses {
+            if earlier:=state_recent_path(p.uses[:j],u.path); earlier!=nil {
+                u.path=earlier
+                continue
+            }
             n:=len(u.path)
             copy(paths[:n],u.path)
             u.path=paths[:n]

@@ -180,8 +180,11 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
         v.target={}; v.token=n; v.indirect=true
         return v
     case ^ast.Slice_Expr:
-        v:=state_value(r,n.expr,emit,depth+1,address)
+        // A slice of a local fixed array keeps referring to the slot
+        // when the owner is replaced, including during a range loop.
+        v:=state_value(r,n.expr,emit,depth+1,emit || address)
         if emit {
+            if v.typ.fixed { v.alias=state_alias_watch(r,v,n) }
             state_record_site(r,v,.Read)
             state_walk(r,n.low); state_walk(r,n.high)
             state_parameter_step(r,&v,{kind=.Slice})
