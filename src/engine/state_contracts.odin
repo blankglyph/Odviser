@@ -90,7 +90,7 @@ state_check_contracts :: proc(b:^State_Builder,index:^State_Index) {
                 case .Read_Only:
                     if d.file.syntax_error_count!=0 {
                         check.status=.Unverified
-                        check.problem="Incomplete procedure source"
+                        check.problem="Tooling parser reported errors in this file"
                     } else if check.problem=="" { check.status=.Verified }
                 }
             }
@@ -122,6 +122,16 @@ state_contract_source_errors :: proc(index:^State_Index,report:^strings.Builder=
     for diag in c.diagnostics {
         if diag.warning || !index.scope.include_tests && source_is_test(diag.source.file,c.root,c.test_scope) { continue }
         if report!=nil { fmt.sbprintf(report,"%s %s\n",diag.source.file,diag.message) }
+        failed=true
+    }
+    // parse_file can return true after recovering within a declaration.
+    // Recovery may consume the next declaration, including its docs. Look
+    // for the marker only in affected files, never infer a contract from it.
+    for file in c.files {
+        if file.syntax_error_count==0 || !c.file_activity[file] || !strings.contains(file.src,STATE_READONLY) { continue }
+        if !index.scope.include_dependencies && c.root!="" && !path_is_within(c.root,file.fullpath) { continue }
+        if !index.scope.include_tests && source_is_test(file.fullpath,c.root,c.test_scope) { continue }
+        if report!=nil { fmt.sbprintf(report,"%s Tooling parser errors may have hidden read-only contracts\n",file.fullpath) }
         failed=true
     }
     return failed

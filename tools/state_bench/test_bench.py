@@ -68,6 +68,16 @@ class StateBenchTests(unittest.TestCase):
                 self.assertEqual(path.read_text(), source)
                 self.assertEqual(list(Path(tmp).iterdir()), [path])
 
+    def test_contract_hidden_by_parser_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.odin"
+            path.write_text("package probe\nMissing_Brace :: struct {\n"
+                            "// odviser:readonly p\nset :: proc(p:^int) { p^=1 }\n")
+            result = subprocess.run([self.exe, tmp, "--check-readonly"], cwd=ROOT,
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("main.odin Tooling parser errors", result.stdout)
+
     def test_desktop_inputs(self):
         log = io.StringIO()
 

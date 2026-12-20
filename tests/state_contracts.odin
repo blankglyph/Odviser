@@ -127,6 +127,43 @@ foreign c {
 }
 
 @test
+state_contracts_parser_recovery :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"contract-recovery")
+    cache:=e.index_cache_path(test_root(t,"contract-recovery-cache"))
+    // Odin's tooling parser recovers inside the struct and may return
+    // success without publishing the annotated procedure.
+    broken :: `package probe
+Missing_Brace :: struct {
+// odviser:readonly p
+set :: proc(p:^int) { p^=1 }
+`
+    testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),"package probe\n")==nil)
+    testing.expect(t,os.write_entire_file(e.join_path(root,"bad_windows.odin"),broken)==nil)
+    testing.expect(t,os.write_entire_file(e.join_path(root,"bad_test.odin"),broken)==nil)
+    for windows in ([2]bool{false,true}) {
+        cfg:=e.Config{target="windows_amd64" if windows else "linux_amd64"}
+        for cached in ([2]bool{false,true}) {
+            c:e.Catalog
+            syntax:e.Catalog_Syntax
+            e.build_catalog_into(&c,root,&cfg,nil,cache,&syntax if cached else nil)
+            if cached {
+                testing.expect(t,c.syntax_pending && !syntax.stale)
+                e.apply_catalog_syntax(&c,&syntax)
+            }
+            for tests in ([2]bool{false,true}) {
+                idx:=e.build_state_index(&c,{include_tests=tests})
+                report,ok:=e.state_contract_report(&idx)
+                testing.expect_value(t,ok,!windows && !tests)
+                testing.expect_value(t,strings.contains(report,"bad_test.odin"),tests)
+                testing.expect_value(t,strings.contains(report,"bad_windows.odin"),windows)
+            }
+        }
+    }
+}
+
+@test
 state_contracts_runtime :: proc(t:^testing.T) {
     a,b:=fx.Row{value=3},fx.Row{}
     fx.pair(&a,&b)
