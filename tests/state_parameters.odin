@@ -19,25 +19,30 @@ parameter_path :: proc(use:e.State_Parameter_Use) -> string {
 }
 
 @test
-state_parameter_phase_two_oracle :: proc(t:^testing.T) {
+state_parameter_phase_three_oracle :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     c:=e.build_catalog(e.absolute_path("tests/fixtures/state_effects"),&e.Config{})
     idx:=e.build_state_index(&c)
     testing.expect_value(t,len(idx.parameters),len(effect_cases))
+    effects:=[Effect_Label]e.State_Parameter_Effect{
+        .Direct=.Direct, .Indirect=.Indirect, .Unknown=.Unknown, .Read_Only=.Read_Only,
+    }
     for x in effect_cases {
         d:=state_fixture_entry(&c,"state_effects",x.procedure)
         p,status:=e.state_parameter_query(&idx,{d,x.position})
         if !testing.expectf(t,status==.Ready && p!=nil,"Missing %s.%s",x.procedure,x.formal) { continue }
         testing.expect_value(t,d.file.src[p.binding.offset:p.binding.end_offset],x.formal)
-        // Keep the eventual oracle independent of which phases are enabled.
-        // A copy of Player can still carry its scores slice.
-        want:=e.State_Parameter_Effect.Unknown
-        why:=e.State_Parameter_Reason.None
-        switch x.procedure {
-        case "relay","copy_call","forward","reorder","opaque": why=.Call
-        case "publish": why=.Store
-        case: want=.Direct if x.label==.Direct else .Read_Only
+        want:=effects[x.label]
+        why:=e.State_Parameter_Reason.Store if x.procedure=="publish" else e.State_Parameter_Reason.Call
+        if want==.Indirect {
+            trace:=e.state_parameter_explain(&idx,p.key,want)
+            if testing.expect_value(t,len(trace.hops),2) {
+                testing.expect_value(t,parameter_path({path=trace.path[:]}),x.path)
+                testing.expect_value(t,trace.hops[0].use.via_alias,x.procedure=="relay")
+                testing.expect_value(t,e.source_slice(d.file,trace.hops[0].call),x.anchor)
+                testing.expect_value(t,trace.hops[1].parameter.key.position,0)
+            }
         }
         testing.expectf(t,p.effect==want,"%s.%s got %v, want %v",x.procedure,x.formal,p.effect,want)
         writes,unknowns:=0,0
@@ -85,11 +90,11 @@ check_parameter_inputs :: proc(t:^testing.T,c:^e.Catalog,left:bool) {
         {"shadow",0,.Read_Only,.Read,"value",.None},
         {"select_target",int(!left),.Direct,.Write,"value",.None},
         {"keep",0,.Unknown,.Read,"",.Return},
-        {"forward",0,.Unknown,.Read,"",.Call},
+        {"forward",0,.Unknown,.Read,"",.None},
         {"forward",1,.Read_Only,.Read,"value",.None},
         {"take",0,.Unknown,.Read,"",.Store},
         {"take",1,.Direct,.Write,"link",.None},
-        {"through_address",0,.Unknown,.Address,"value",.Call},
+        {"through_address",0,.Indirect,.Address,"value",.None},
         {"mixed",0,.Direct,.Write,"value",.None},
     }
     testing.expect_value(t,len(idx.parameters),len(cases)+1)
@@ -110,7 +115,12 @@ check_parameter_inputs :: proc(t:^testing.T,c:^e.Catalog,left:bool) {
                 testing.expect_value(t,u.path[1].field.owner.name,"Cell")
             }
         }
-        if x.name=="mixed" { testing.expect(t,len(p.uses)==2 && p.uses[1].reason==.Call) }
+        if x.name=="mixed" || x.name=="forward" && x.position==0 {
+            trace:=e.state_parameter_explain(&idx,p.key,.Unknown)
+            if testing.expect_value(t,len(trace.hops),2) {
+                testing.expect_value(t,trace.hops[1].use.reason,e.State_Parameter_Reason.Return)
+            }
+        }
         if x.name=="compare" { testing.expect_value(t,len(p.uses),1+x.position) }
         if x.name=="shadow" { testing.expect_value(t,len(p.uses),1) }
     }

@@ -7,7 +7,7 @@ import "core:time"
 // Keys borrow a declaration from the same catalog generation as State_Index.
 // Position counts all input slots, including ordinary by-value inputs.
 State_Parameter_Key :: struct { entry:^Catalog_Entry, position:int }
-State_Parameter_Effect :: enum { Unknown, Read_Only, Direct }
+State_Parameter_Effect :: enum { Unknown, Read_Only, Direct, Indirect }
 State_Parameter_Reason :: enum u8 {
     None, Alias, Store, Return, Call, Range, Unresolved, Unsupported, Incomplete, Limit,
 }
@@ -22,12 +22,17 @@ State_Parameter_Use :: struct {
     kind:State_Access_Kind,
     reason:State_Parameter_Reason,
     conditional,deferred,via_alias:bool,
+    projection:enum u8 { Value, Address, Local },
+    call:u32, // one-based argument while building, resolved call in the index
 }
 State_Parameter :: struct {
     key:State_Parameter_Key,
     binding:Source_Location,
     effect:State_Parameter_Effect,
     uses:[]State_Parameter_Use,
+    proof:[State_Call_Fact]State_Call_Proof,
+    indirect:State_Call_Proof, // independent of direct stores and uncertainty
+    direct:u32,
 }
 State_Parameter_Draft :: struct {
     key:State_Parameter_Key,
@@ -38,7 +43,8 @@ State_Parameter_Draft :: struct {
 
 // Optional driver instrumentation. No clock reads in normal editor builds.
 State_Parameter_Profile :: struct {
-    collect,publish,solve:time.Duration,
+    collect,publish,solve,propagate:time.Duration,
+    resolved,unresolved,visits,facts:int,
     edges,merges,largest,limits:int,
     scratch:runtime.Allocator,
     storage:runtime.Allocator, // optional tracking wrapper over the index allocator
@@ -94,10 +100,10 @@ state_parameter_field :: proc(r:^State_Reader,v:^State_Value,m:State_Member) {
 
 // Only the terminal use consumes the value. Reading a pointer to select a
 // scalar field doesn't forward the pointer. Taking an address isn't a store.
-state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:=State_Parameter_Reason.None) {
+state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:=State_Parameter_Reason.None,call:u32=0) {
     if v.token==nil || r.first_parameter==len(r.b.parameters) { return }
     if v.alias!=nil {
-        state_alias_use(r,v,kind,problem)
+        state_alias_use(r,v,kind,problem,call)
         return
     }
     if v.root!=.Parameter { return }
@@ -116,7 +122,10 @@ state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind
                 reason=r.reason
             }
         }
-        append(&p.uses,State_Parameter_Use{v.token,v.steps,kind,reason,r.conditional,r.deferred,false})
+        use:=State_Parameter_Use{token=v.token,path=v.steps,kind=kind,reason=reason,
+            conditional=r.conditional,deferred=r.deferred,call=call}
+        if kind==.Address { use.projection=.Address }
+        append(&p.uses,use)
         return
     }
 }
@@ -146,6 +155,7 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
     if profile!=nil { start=time.tick_now() }
     defer if profile!=nil { profile.publish+=time.tick_since(start) }
     total,steps:=0,0
+    index.parameter_path_limit=b.options.alias_depth
     for &draft in b.parameters {
         if state_stopping(b) { return }
         total+=len(draft.uses)
@@ -160,7 +170,7 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
         if i%256==0 && state_stopping(b) { return }
         p:=&index.parameters[i]
         index.by_parameter[draft.key]=i
-        p^={draft.key,draft.binding,.Read_Only,uses[:len(draft.uses)]}
+        p^={key=draft.key,binding=draft.binding,effect=.Read_Only,uses=uses[:len(draft.uses)]}
         uses=uses[len(draft.uses):]
         copy(p.uses,draft.uses[:])
         for &u in p.uses {
@@ -168,9 +178,6 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index) {
             copy(paths[:n],u.path)
             u.path=paths[:n]
             paths=paths[n:]
-            if u.reason!=.None {
-                if p.effect!=.Direct { p.effect=.Unknown }
-            } else if u.kind==.Write || u.kind==.Read_Write { p.effect=.Direct }
         }
     }
 }

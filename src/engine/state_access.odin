@@ -24,6 +24,7 @@ State_Reader :: struct {
     first_parameter:int,
     reason:State_Parameter_Reason,
     flow:State_Alias_Flow,
+    selector_call:^ast.Call_Expr,
 }
 
 state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
@@ -226,12 +227,14 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
         typ:State_Type
         args:=n.args
         reason:=State_Parameter_Reason.Call
+        target:^Catalog_Entry
         // Odin parses (^pkg.Type)(raw) as a call with a type callee.
         #partial switch _ in callee.derived {
         case ^ast.Pointer_Type,^ast.Multi_Pointer_Type:
             typ=state_type(b,r.entry,callee)
         case:
             d:=state_unshadowed(r,callee)
+            if d!=nil && d.kind==.Procedure && d.body!=nil && n!=r.selector_call { target=d }
             if d!=nil && d.kind==.Type { typ=state_decl_type(b,d) }
             else if d!=nil && (d.kind==.Procedure || d.kind==.Foreign) { typ=state_result_type(b,d,0) }
             else if name:=name_of(callee); name!="" && d==nil {
@@ -252,7 +255,12 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
             }
             if emit { state_walk(r,n.expr) }
         }
-        if emit { for arg in args { state_parameter_walk(r,arg,reason) } }
+        if emit {
+            for arg,i in args {
+                if target!=nil && r.first_parameter<len(b.parameters) && state_call_argument(r,n,target,arg,i) { continue }
+                state_parameter_walk(r,arg,reason)
+            }
+        }
         return {typ=typ,root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
     case ^ast.Comp_Lit:
         v:=State_Value{typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n.type),offset=n.pos.offset}

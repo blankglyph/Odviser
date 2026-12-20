@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import aliases
+import calls
 import effects
 import pairs
 import run
@@ -104,7 +105,7 @@ set :: proc() {
             self.assertFalse(Path(tmp, ".odviser").exists())
 
     def test_snapshot_identity_and_real_cache_hit(self):
-        for project in ("state_access", "state_query", "state_effects"):
+        for project in ("state_access", "state_query", "state_effects", "state_calls"):
             root = ROOT / "tests/fixtures" / project
             for target in ("linux_amd64", "windows_amd64"):
                 option = f"-target:{target}"
@@ -195,11 +196,11 @@ set :: proc() {
             flags = [f"-target:{target}", f"-define:LEFT={str(left).lower()}"]
             subprocess.run(["odin", "check", root, "-no-entry-point", *flags], cwd=ROOT, check=True)
             log = self.bench(root, "--parameters", *flags)
-            self.assertIn("formals=29 uses=33 stores=13 addresses=3 unresolved=6", log)
-            self.assertIn("direct=13 read_only=12 unknown=4", log)
+            self.assertIn("formals=29 uses=33 stores=13 addresses=3 unresolved=2", log)
+            self.assertIn("direct=13 read_only=12 unknown=3 indirect=1", log)
             self.assertIn("Write.items[].value deferred", log)
             self.assertIn("Read_Write.link^.value", log)
-            self.assertIn("Address.value unknown=Call", log)
+            self.assertIn("Address.value call=state_parameters.store[0]", log)
             self.assertIn("select_target[0] a "+("Direct" if left else "Read_Only"), log)
             self.assertNotIn("scalar[0]", log)
         log = self.bench(root, "--parameter-timing")
@@ -230,6 +231,25 @@ set :: proc() {
                     subprocess.run(["odin", "check", root, "-no-entry-point"], cwd=ROOT, check=True)
                     aliases.validate(self.exe, root, count, enabled)
 
+    def test_parameter_witness_and_declaration_order(self):
+        root = ROOT / "tests/fixtures/state_calls"
+        trace = self.bench(root, "--parameter-trace:state_calls.mixed[0]")
+        self.assertIn("Direct hops=0 path=.value", trace)
+        self.assertIn("Indirect hops=1 path=.value", trace)
+        self.assertIn("Unknown hops=1", trace)
+        self.assertIn("state_calls.opaque[0] unknown=Call", trace)
+        with tempfile.TemporaryDirectory() as tmp:
+            for seed in (None, 0, 17, 42):
+                source = Path(tmp, str(seed))
+                spec = effects.generate_effects(source, "diamond", 7, True, seed)
+                calls.validate(self.exe, source, Path(tmp), spec)
+                trace = self.bench(source, "--parameter-trace:state_graph.step_6[0]")
+                names = [line.split()[1] for line in trace.splitlines()[2:]]
+                self.assertEqual(names[1], "state_graph.left_6[0]")
+                if seed is None:
+                    original = names
+                self.assertEqual(names, original)
+
     def test_generated_graphs(self):
         with tempfile.TemporaryDirectory() as tmp:
             for shape, count, far, hops in (("chain", 5, "step_3", 4), ("cycle", 5, "step_1", 4),
@@ -244,9 +264,22 @@ set :: proc() {
                     self.assertEqual(json.loads((source / "expected.json").read_text())["expected"], expected)
                     subprocess.run(["odin", "check", source, "-no-entry-point"], cwd=ROOT, check=True)
                     report = self.bench(source, "--parameters")
-                    self.assertEqual(report.count("via_alias unknown=Call"), sum(len(v["calls"]) for v in expected.values()))
-                    self.assertIn("leaf[0] p " + expected["leaf"]["label"], report)
-                    self.assertEqual(report.count(" p Unknown"), count-1)
+                    calls.validate(self.exe, source, Path(tmp), expected)
+                    actual = calls.graph_report(report)
+                    # Exhaustively enumerate simple paths, independently of
+                    # the generator's reverse distance computation.
+                    def paths(name, visited):
+                        if name in visited:
+                            return
+                        if name == "leaf" and writes:
+                            yield len(visited)
+                        for callee in expected[name]["calls"]:
+                            yield from paths(callee, visited | {name})
+
+                    for name in expected:
+                        distance = min(paths(name, set()), default=None)
+                        label = "Read_Only" if distance is None else "Direct" if distance == 0 else "Indirect"
+                        self.assertEqual((actual[name]["label"], actual[name]["hops"]), (label, distance))
                     capture = self.bench(source, "--snapshot")
                     self.assertEqual(capture.count("\nsite "), 1)
                     self.assertIn('"health" Ready '+("1 1" if writes else "0 1"), capture)

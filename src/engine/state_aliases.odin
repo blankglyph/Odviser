@@ -103,9 +103,8 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
     // Dereferencing an address recovers the original slot. Selecting a
     // field from a copied record uses the same path as implicit dereference.
     if len(tail)>0 && tail[0].kind==.Dereference && base.address!=.None { tail=tail[1:] }
-    if len(tail)>0 && tail[0].kind==.Field && len(path)>0 && path[len(path)-1].kind==.Dereference {
-        path=path[:len(path)-1]
-    }
+    implicit:=len(tail)>0 && tail[0].kind==.Field && len(path)>0 && path[len(path)-1].kind==.Dereference
+    if implicit { path=path[:len(path)-1] }
     if len(path)+len(tail)>r.b.options.alias_depth {
         state_alias_limit(r,base.parameter,use.token)
         return
@@ -113,6 +112,9 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
     if len(tail)>0 {
         joined:=make([]State_Parameter_Step,len(path)+len(tail),r.b.aliases)
         copy(joined,path); copy(joined[len(path):],tail)
+        // Preserve the reference crossing when a copied record's
+        // explicit dereference becomes an implicit field selection.
+        if implicit { joined[len(path)].through=true }
         path=joined
     }
     if edge.to!=nil {
@@ -129,6 +131,16 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
         // The flow arena is cleared before the next procedure.
         evidence:=use
         evidence.path=slice.clone(path)
+        if use.call!=0 {
+            if use.kind==.Address {
+                evidence.projection=.Address if shared else .Local
+            } else if len(use.path)==0 {
+                if base.address==.Local { evidence.projection=.Local }
+                if base.address==.Shared { evidence.projection=.Address }
+            } else if !shared && use.path[len(use.path)-1].kind==.Slice {
+                evidence.projection=.Local
+            }
+        }
         append(&base.parameter.uses,evidence)
     }
 }
@@ -148,7 +160,7 @@ state_alias_solve :: proc(r:^State_Reader) {
     }
 }
 
-state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:State_Parameter_Reason) {
+state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:State_Parameter_Reason,call:u32) {
     reason:=problem
     if kind==.Write || kind==.Read_Write {
         if len(v.steps)==0 { return } // rebinding the local itself
@@ -156,7 +168,8 @@ state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,pro
         reason=r.reason
     }
     if reason==.None && len(v.steps)==0 && kind!=.Address { return }
-    state_alias_link(r,v.alias,nil,{v.token,v.steps,kind,reason,r.conditional,r.deferred,true},state_reference(v.typ))
+    state_alias_link(r,v.alias,nil,{token=v.token,path=v.steps,kind=kind,reason=reason,
+        conditional=r.conditional,deferred=r.deferred,via_alias=true,call=call},state_reference(v.typ))
 }
 
 state_alias_merge :: proc(r:^State_Reader,a,b:^State_Alias,at:^ast.Node) -> ^State_Alias {
@@ -236,7 +249,8 @@ state_alias_rhs :: proc(r:^State_Reader,x:^ast.Expr,dst:State_Value,nested:=fals
     if kind==.Read && !state_reference(v.typ) { return nil }
     if v.alias!=nil {
         to:=new(State_Alias,r.b.aliases)
-        state_alias_link(r,v.alias,to,{v.token,v.steps,kind,.None,r.conditional,r.deferred,true},state_reference(v.typ))
+        state_alias_link(r,v.alias,to,{token=v.token,path=v.steps,kind=kind,conditional=r.conditional,
+            deferred=r.deferred,via_alias=true},state_reference(v.typ))
         return to
     }
     if v.root==.Parameter {

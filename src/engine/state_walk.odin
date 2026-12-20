@@ -177,7 +177,9 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         return visitor
     case ^ast.Selector_Call_Expr:
         state_parameter_walk(r,n.expr,.Call)
+        old:=r.selector_call; r.selector_call=n.call
         state_walk(r,n.call)
+        r.selector_call=old
     case ^ast.Binary_Expr:
         if n.op.text=="==" || n.op.text=="!=" {
             state_parameter_walk(r,n.left,.None); state_parameter_walk(r,n.right,.None)

@@ -11,7 +11,7 @@ import ast "core:odin/ast"
 // separate arena, discard it before retiring that catalog, and never patch it
 // during a refresh. An empty field denotes the global declaration itself.
 State_Target :: struct { owner:^Catalog_Entry, field:string }
-State_Access_Kind :: enum { Read, Write, Read_Write, Initialize, Address }
+State_Access_Kind :: enum u8 { Read, Write, Read_Write, Initialize, Address }
 State_Root :: enum { Global, Parameter, Result, Local, Temporary, Context }
 State_Site :: struct {
     entry:^Catalog_Entry,
@@ -40,6 +40,8 @@ State_Index :: struct {
     catalog:^Catalog,
     sites:[]State_Site,
     parameters:[]State_Parameter,
+    calls:[]State_Parameter_Call,
+    parameter_path_limit:int,
     by_parameter:map[State_Parameter_Key]int,
     by_target:map[State_Target][dynamic]int,
     by_entry:map[^Catalog_Entry][dynamic]int,
@@ -158,6 +160,7 @@ state_parent_writes :: proc(index:^State_Index,owner:^Catalog_Entry) -> [dynamic
 State_Builder :: struct {
     c:^Catalog, options:State_Options,
     parameters:[dynamic]State_Parameter_Draft,
+    arguments:[dynamic]State_Argument,
     alias_arena:mem.Dynamic_Arena,
     aliases:runtime.Allocator,
     sites:[dynamic]State_Site, gaps:[dynamic]State_Gap,
@@ -306,6 +309,7 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         else if member.target.owner!=nil { index.promoted[target]=member.target }
     }
     state_publish_parameters(&b,&index)
+    if !state_stopping(&b) { state_propagate_calls(&b,&index,mem.dynamic_arena_allocator(&scratch)) }
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
     index.ready=true
     return index

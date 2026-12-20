@@ -12,7 +12,7 @@ import "core:time"
 import e "../../src/engine"
 
 usage :: proc() {
-    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --parameters | --parameter-timing] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --parameters | --parameter-timing | --parameter-trace:package.proc[position]] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
     os.exit(2)
 }
 
@@ -21,6 +21,9 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
     for arg in args {
         option,_,value:=strings.partition(arg,":")
         switch option {
+        case "--parameter-trace":
+            if query!="" || value=="" { usage() }
+            query=arg
         case "-target":
             if value=="" || cfg.target!="" { usage() }
             cfg.target=value
@@ -59,6 +62,10 @@ main :: proc() {
     catalog_ms:=time.duration_milliseconds(time.tick_since(start))
     if c.file_count==0 || c.cancelled {
         fmt.eprintln("No catalog to analyze"); os.exit(2)
+    }
+    if strings.has_prefix(query,"--parameter-trace:") {
+        parameter_trace(&c,strings.trim_prefix(query,"--parameter-trace:"))
+        return
     }
     if query=="--parameters" || query=="--parameter-timing" {
         parameter_report(&c,query=="--parameters")

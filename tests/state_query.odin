@@ -172,6 +172,18 @@ state_query_keeps_same_named_writers_and_excludes_callers :: proc(t:^testing.T) 
     idx:=e.build_state_index(&c)
     result:=e.state_query(&idx,e.State_Target{state_fixture_entry(&c,"model","Task"),"state"})
     testing.expect(t,result.writers==3 && result.readers==1 && result.calls_untraced)
+    key:=e.State_Parameter_Key{state_fixture_entry(&c,"state_query","wake_sleepers"),0}
+    p,status:=e.state_parameter_query(&idx,key)
+    if testing.expect(t,status==.Ready && p.effect==.Indirect) {
+        trace:=e.state_parameter_explain(&idx,key,.Indirect)
+        if testing.expect_value(t,len(trace.hops),2) {
+            first,last:=trace.hops[0],trace.hops[1]
+            testing.expect(t,first.use.conditional && e.source_slice(key.entry.file,first.call)=="m.wake(task)")
+            testing.expect(t,last.parameter.key.entry==state_fixture_entry(&c,"model","wake"))
+            testing.expect(t,last.use.kind==.Write && e.source_slice(last.parameter.key.entry.file,last.use.token)=="state")
+            testing.expect_value(t,parameter_path({path=trace.path[:]}),"state")
+        }
+    }
     if !testing.expect(t,len(result.procedures)==4 && len(result.occurrences)==4) { return }
     for group,i in result.procedures {
         row:=result.occurrences[i]

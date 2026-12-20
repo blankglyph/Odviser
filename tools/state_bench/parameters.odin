@@ -52,9 +52,25 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
         }
         slice.sort(samples[:])
     }
+    explanation:[200]i64
+    if count>0 {
+        for &elapsed,i in explanation {
+            p:=ordered[i*count/len(explanation)]
+            tick:=time.tick_now()
+            trace:=e.state_parameter_explain(&idx,p.key,p.effect,32)
+            elapsed=i64(time.tick_since(tick))
+            if trace.status!=.Ready { fmt.eprintln("Parameter trace mismatch"); os.exit(2) }
+            delete(trace.hops)
+            delete(trace.path)
+        }
+        slice.sort(explanation[:])
+    }
     bytes:=tracker.current_memory_allocated
     fmt.printf("formals=%d uses=%d stores=%d addresses=%d unresolved=%d direct=%d read_only=%d unknown=%d ",
         count,uses,stores,addresses,unresolved,labels[.Direct],labels[.Read_Only],labels[.Unknown])
+    fmt.printf("indirect=%d resolved_args=%d unresolved_args=%d queue_visits=%d facts=%d propagation_ms=%.3f explanation_p95_us=%.3f ",
+        labels[.Indirect],profile.resolved,profile.unresolved,profile.visits,profile.facts,
+        time.duration_milliseconds(profile.propagate),f64(explanation[189])/1000)
     fmt.printf("parameter_bytes=%d bytes_per_formal=%.2f collect_ms=%.3f publish_ms=%.3f lookups=%d parameter_p95_us=%.3f",
         bytes,f64(bytes)/f64(max(count,1)),time.duration_milliseconds(profile.collect),
         time.duration_milliseconds(profile.publish),len(samples) if count>0 else 0,f64(samples[189])/1000)
@@ -68,6 +84,8 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
         d:=p.key.entry
         fmt.printf("%s:%d:%d %s.%s[%d] %s %v\n",snapshot_path(c.root,p.binding.file),p.binding.line,p.binding.column,
             d.package_name,d.name,p.key.position,d.file.src[p.binding.offset:p.binding.end_offset],p.effect)
+        if p.indirect.use!=0 { fmt.printf("  indirect_hops=%d\n",p.indirect.distance) }
+        if p.proof[.Unknown].use!=0 { fmt.printf("  unknown_hops=%d\n",p.proof[.Unknown].distance) }
         for u in p.uses {
             loc:=e.location(u.token)
             fmt.printf("  %d:%d %v",loc.line,loc.column,u.kind)
@@ -80,10 +98,55 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
                 }
             }
             if u.via_alias { fmt.print(" via_alias") }
+            if u.call!=0 {
+                call:=idx.calls[u.call-1]
+                callee:=idx.parameters[call.callee].key
+                at:=e.location(call.expr)
+                fmt.printf(" call=%s.%s[%d]@%d:%d",callee.entry.package_name,callee.entry.name,callee.position,at.line,at.column)
+            }
             if u.reason!=.None { fmt.printf(" unknown=%v",u.reason) }
             if u.conditional { fmt.print(" conditional") }
             if u.deferred { fmt.print(" deferred") }
             fmt.println()
         }
     }
+}
+parameter_trace :: proc(c:^e.Catalog,name:string) {
+    idx:=e.build_state_index(c)
+    found:=false
+    for &p in idx.parameters {
+        d:=p.key.entry
+        if fmt.tprintf("%s.%s[%d]",d.package_name,d.name,p.key.position)!=name { continue }
+        found=true
+        fmt.printf("%s %v\n",name,p.effect)
+        for effect in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
+            trace:=e.state_parameter_explain(&idx,p.key,effect)
+            if trace.status!=.Ready { continue }
+            fmt.printf("%v hops=%d path=",effect,len(trace.hops)-1)
+            for step in trace.path {
+                switch step.kind {
+                case .Field: fmt.printf(".%s",step.field.field)
+                case .Dereference: fmt.print("^")
+                case .Element: fmt.print("[]")
+                case .Slice: fmt.print("[:]")
+                }
+            }
+            if trace.path_limited { fmt.print("…") }
+            fmt.println()
+            for h in trace.hops {
+                key:=h.parameter.key
+                loc:=e.location(h.call) if h.call!=nil else e.location(h.use.token)
+                fmt.printf("  %s:%d:%d %s.%s[%d] ",snapshot_path(c.root,loc.file),loc.line,loc.column,
+                    key.entry.package_name,key.entry.name,key.position)
+                if h.call!=nil { fmt.print("Call") }
+                else if h.use.reason!=.None { fmt.printf("unknown=%v",h.use.reason) }
+                else { fmt.print(h.use.kind) }
+                if h.use.via_alias { fmt.print(" via_alias") }
+                if h.use.conditional { fmt.print(" conditional") }
+                if h.use.deferred { fmt.print(" deferred") }
+                fmt.println()
+            }
+        }
+    }
+    if !found { fmt.eprintln("Parameter not found:",name); os.exit(2) }
 }

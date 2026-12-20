@@ -75,7 +75,11 @@ def parameter_samples(exe, source, work, options, out, label, dataset, repeats):
         row = {k: float(v) if "." in v else int(v) for k, v in fields.items()}
         if i == 0 and "solve_ms" in row:
             timing += ("solve_ms",)
-        if row["formals"] != row["direct"] + row["read_only"] + row["unknown"]:
+        if i == 0 and "propagation_ms" in row:
+            timing += ("propagation_ms", "explanation_p95_us")
+        if row.get("facts") != row.get("queue_visits"):
+            raise ValueError(f"Unprocessed parameter facts: {row}")
+        if row["formals"] != row["direct"] + row.get("indirect", 0) + row["read_only"] + row["unknown"]:
             raise ValueError(f"Inconsistent parameter labels: {row}")
         if row["lookups"] != (200 if row["formals"] else 0):
             raise ValueError(f"Incomplete parameter lookup batch: {row}")
@@ -90,6 +94,8 @@ def parameter_samples(exe, source, work, options, out, label, dataset, repeats):
     medians = {key: statistics.median(r[key] for r in rows) for key in timing}
     if not counts["formals"]:
         medians["parameter_p95_us"] = None
+        if "explanation_p95_us" in medians:
+            medians["explanation_p95_us"] = None
     pairs.emit(out, workload=label+"-parameters", dataset=dataset, parameter_medians=medians, **counts)
     print(label, counts, medians, flush=True)
 
