@@ -151,8 +151,13 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         } else if !deep {
             last:=trace.hops[1]
             owner:=last.parameter.key.entry
-            testing.expect(t,owner.name=="body_link" && last.use.kind==.Read_Write &&
-                e.source_slice(owner.file,last.use.token)=="append" && state_path_text(trace.path[:])==".graph.links")
+            // The returned node exposes the earlier add_socket write on
+            // the same line as body_link. Both calls are one hop away.
+            first:=trace.hops[0]
+            callee,source:=e.state_return_source(p.inputs.index,first.parameter,first.use)
+            testing.expect(t,callee!=nil && callee.key.entry.name=="node_by_id" && source.result==1)
+            testing.expect(t,owner.name=="add_socket" && last.use.kind==.Read_Write &&
+                e.source_slice(owner.file,last.use.token)=="append" && state_path_text(trace.path[:])==".graph.nodes[].inputs")
         }
         if capture!="" { _=os.write_entire_file(e.cat(capture,"-input.png"),gfx.screenshot_png()) }
         for _ in 0..<20 { ui_frame(a) }
