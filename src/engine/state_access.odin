@@ -33,18 +33,28 @@ state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
     append(&r.b.gaps,State_Gap{entry=r.entry,source=location(node),reason=reason})
 }
 
-state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil) -> (State_Value,bool) {
+// Observe the receiver before projecting a field, even when "using" hides
+// the receiver's name. A deferred access sees later rebindings of this slot.
+state_local_use :: proc(r:^State_Reader,local:^State_Value,use:^ast.Node,address:bool) -> State_Value {
+    v:=local^
+    if use==nil { return v }
+    // A defer or a saved address can observe a named result after the
+    // return expression assigns it. Keep that escape unresolved.
+    if v.root==.Result { r.result_access=true }
+    if r.deferred { v.alias=state_alias_watch(r,v,use,delayed=true) }
+    // Preserve the path of an addressed local even before its first
+    // assignment, e.g. slot := &copy.next; copy = p^.
+    if address && v.root==.Local && v.alias==nil && state_reference(v.typ) && r.first_parameter<len(r.b.parameters) {
+        v.alias=new(State_Alias,r.b.aliases)
+    }
+    return v
+}
+
+state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil,address:=false) -> (State_Value,bool) {
     if name=="" { return {},false }
     for i:=len(r.locals)-1; i>=0; i-=1 {
         local:=&r.locals[i]
-        if local.path==name {
-            v:=local^
-            // A defer or a saved address can observe a named result after
-            // the return expression assigns it. Keep that escape unresolved.
-            if use!=nil && v.root==.Result { r.result_access=true }
-            if use!=nil && r.deferred { v.alias=state_alias_watch(r,v,use) }
-            return v,true
-        }
+        if local.path==name { return state_local_use(r,local,use,address),true }
         if local.using_fields {
             member:=state_member(r.b,local.typ.record,name)
             if member.uncertain {
@@ -52,7 +62,7 @@ state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil) -> (State_Val
                 return {},true
             }
             if member.target.owner!=nil {
-                v:=local^
+                v:=state_local_use(r,local,use,address)
                 state_parameter_field(r,&v,member)
                 v.typ=member.typ; v.target=member.target
                 v.path=cat(v.path,".",member.route)
@@ -141,12 +151,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
         // An unrelated project declaration named Context is not a substitute.
         return {typ=state_decl_type(b,b.context_record),root=.Context,path="context",token=n}
     case ^ast.Ident:
-        if v,local:=state_local(r,n.name,n if emit else nil); local {
-            // Preserve the path of an addressed local even before its
-            // first assignment, e.g. slot := &copy.next; copy = p^.
-            if address && v.root==.Local && v.alias==nil && state_reference(v.typ) && r.first_parameter<len(b.parameters) {
-                v.alias=new(State_Alias,b.aliases)
-            }
+        if v,local:=state_local(r,n.name,n if emit else nil,address); local {
             v.token=n
             return v
         }

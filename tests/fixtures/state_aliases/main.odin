@@ -6,6 +6,7 @@ Node :: struct {
     data: []int,
     fixed: [2]int,
 }
+Wrapper :: struct { using node: Node }
 saved: ^Node
 
 chain :: proc(p: ^Node) { q := p; r := q; n := &r.value; m := n; m^ += 1 }
@@ -155,4 +156,89 @@ short_replaced :: proc(p: ^Node, ok: bool) {
     }
     q = &local
     q.value += 1
+}
+
+// The deferred statement evaluates the receiver at scope exit.
+late_using :: proc(p: ^Node) {
+    local: Node
+    using q := &local
+    defer value = 52
+    q = p
+}
+late_caller :: proc(p: ^Node) { late_using(p) }
+late_choice :: proc(p: ^Node, pick: bool) {
+    local: Node
+    using q := &local
+    defer value += 1
+    if pick { q = p }
+}
+late_copy :: proc(p: ^Node) {
+    using q: Node
+    defer {
+        value = 1
+        next.value = 2
+        data[0] = 3
+    }
+    q = p^
+}
+late_inline :: proc(p: ^Node) {
+    using q: Node
+    defer value = 4
+    q = p^
+}
+late_promoted :: proc(p: ^Wrapper) {
+    local: Wrapper
+    using q := &local
+    // The analyzer selects the outer arm but cannot fold the inner test.
+    when true {
+        when size_of(int) > 0 { defer value = 5 }
+    }
+    q = p
+}
+late_call :: proc(p: ^Node) {
+    local: Node
+    using q := &local
+    defer chain(next)
+    q = p
+}
+late_restore :: proc(p: ^Node) {
+    local: Node
+    using q := &local
+    defer { value += 1; value -= 1 }
+    q = p
+}
+late_scoped :: proc(p: ^Node) {
+    local: Node
+    using q := &local
+    { defer value = 6; defer q.value = 7 }
+    q = p
+}
+late_outer :: proc(p: ^Node) {
+    local: Node
+    using q := &local
+    defer value = 8
+    { defer q.fixed[0] = 9 }
+    { q = p }
+}
+late_separate :: proc(p: ^Node) {
+    local: Node
+    q := &local
+    defer _ = q.value
+    q = p
+    q = &local
+    defer q.value = 12
+}
+using_pin :: proc(p: ^Node) {
+    local: Node
+    using q := &local
+    slot := &value
+    q = p
+    slot^ = 10
+}
+using_slot :: proc(p: ^Node) {
+    using q: Node
+    slot: ^^Node
+    { slot = &next }
+    q = p^
+    slot^^.value = 11
 }

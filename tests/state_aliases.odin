@@ -1,6 +1,7 @@
 package acceptance
 
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import e "../src/engine"
@@ -81,7 +82,56 @@ check_alias_inputs :: proc(t:^testing.T,c:^e.Catalog) {
             testing.expect_value(t,gaps,int(x.reason!=.None))
         }
     }
+    count+=check_deferred_aliases(t,c,&idx)
     testing.expect_value(t,len(idx.parameters),count)
+}
+
+check_deferred_aliases :: proc(t:^testing.T,c:^e.Catalog,idx:^e.State_Index) -> int {
+    Case :: struct {
+        name:string,
+        effect:e.State_Parameter_Effect,
+        paths:[]string,
+    }
+    cases:=[]Case{
+        {"late_using",.Direct,{"value"}},
+        {"late_caller",.Indirect,{"value"}},
+        {"late_choice",.Direct,{"value"}},
+        {"late_copy",.Direct,{"data[]","next.value"}},
+        {"late_inline",.Read_Only,{}},
+        {"late_promoted",.Direct,{"node.value"}},
+        {"late_call",.Indirect,{"next.value"}},
+        {"late_restore",.Direct,{"value","value"}},
+        {"late_scoped",.Read_Only,{}},
+        {"late_outer",.Direct,{"value"}},
+        {"late_separate",.Read_Only,{}},
+        {"using_pin",.Read_Only,{}},
+        {"using_slot",.Direct,{"next^.value"}},
+    }
+    for x in cases {
+        d:=state_fixture_entry(c,"state_aliases",x.name)
+        p,status:=e.state_parameter_query(idx,{d,0})
+        if !testing.expectf(t,status==.Ready && p!=nil,"%s missing",x.name) { continue }
+        if !testing.expectf(t,p.effect==x.effect,"%s got %v, want %v",x.name,p.effect,x.effect) { continue }
+        if x.effect==.Indirect {
+            trace:=e.state_parameter_explain(idx,p.key,.Indirect)
+            if !testing.expect_value(t,len(trace.hops),2) { continue }
+            testing.expect_value(t,parameter_path({path=trace.path[:]}),x.paths[0])
+            testing.expect_value(t,trace.hops[0].use.deferred,x.name=="late_call")
+            testing.expect_value(t,trace.hops[1].use.deferred,x.name=="late_caller")
+            continue
+        }
+        writes:[dynamic]string
+        for u in p.uses {
+            if u.kind!=.Write && u.kind!=.Read_Write { continue }
+            testing.expect(t,u.via_alias && u.alias_offset>0)
+            testing.expect_value(t,u.deferred,x.name!="using_slot")
+            testing.expect_value(t,u.conditional,x.name=="late_promoted")
+            append(&writes,parameter_path(u))
+        }
+        slice.sort(writes[:])
+        testing.expectf(t,slice.equal(writes[:],x.paths),"%s got writes %v, want %v",x.name,writes[:],x.paths)
+    }
+    return len(cases)
 }
 
 @test
@@ -155,6 +205,36 @@ state_alias_runtime_controls :: proc(t:^testing.T) {
     fx.pin(&a,&b)
     fx.field_slot(&a)
     testing.expect(t,a.value==13 && b.value==12 && c.value==14)
+}
+
+@test
+state_deferred_alias_runtime :: proc(t:^testing.T) {
+    data:=[1]int{0}
+    b:fx.Node
+    a:=fx.Node{next=&b,data=data[:]}
+    fx.late_caller(&a)
+    testing.expect_value(t,a.value,52)
+    fx.late_choice(&a,false)
+    testing.expect_value(t,a.value,52)
+    fx.late_choice(&a,true)
+    testing.expect_value(t,a.value,53)
+    fx.late_copy(&a)
+    testing.expect(t,a.value==53 && b.value==2 && data[0]==3)
+    fx.late_call(&a)
+    testing.expect_value(t,b.value,3)
+    fx.late_restore(&a)
+    fx.late_inline(&a)
+    fx.late_scoped(&a)
+    fx.late_separate(&a)
+    fx.using_pin(&a)
+    testing.expect_value(t,a.value,53)
+    fx.late_outer(&a)
+    testing.expect(t,a.value==8 && a.fixed[0]==0)
+    fx.using_slot(&a)
+    testing.expect_value(t,b.value,11)
+    wrapper:fx.Wrapper
+    fx.late_promoted(&wrapper)
+    testing.expect_value(t,wrapper.value,5)
 }
 
 @test

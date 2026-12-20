@@ -40,7 +40,7 @@ State_Alias_Watch :: struct {
 }
 State_Alias_Flow :: struct {
     first,last:^State_Alias_Fact,
-    watches:^State_Alias_Watch,
+    watches,deferred,outer_deferred:^State_Alias_Watch,
     loop:State_Alias_Loop,
     cases:^State_Alias_Cases,
 }
@@ -199,26 +199,43 @@ state_alias_merge :: proc(r:^State_Reader,a,b:^State_Alias,at:^ast.Node) -> ^Sta
 
 // A deferred expression or an address of a local observes its storage.
 // Include future bindings as well as the value visible at this point.
-state_alias_watch :: proc(r:^State_Reader,v:State_Value,at:^ast.Node) -> ^State_Alias {
+state_alias_watch :: proc(r:^State_Reader,v:State_Value,at:^ast.Node,delayed:=false) -> ^State_Alias {
     if v.root!=.Local || !state_reference(v.typ) || r.first_parameter==len(r.b.parameters) { return v.alias }
     // &q.field on a pointer pins the selected target. An inline field,
     // like the local slot itself, can be replaced by assigning to q.
     for step in v.steps { if step.through { return v.alias } }
-    for w:=r.flow.watches; w!=nil; w=w.next {
-        // A previous watch may have been created on a different branch.
-        // Only the current environment includes all incoming values.
-        if w.offset==v.offset { return state_alias_merge(r,v.alias,w.value,at) }
+    list:=&r.flow.watches
+    end:^State_Alias_Watch
+    if delayed {
+        // A defer expires at its own block exit. Never share its future
+        // assignments with a saved address or a defer in another scope.
+        list=&r.flow.deferred
+        end=r.flow.outer_deferred
+    }
+    for w:=list^; w!=end; w=w.next {
+        if w.offset!=v.offset { continue }
+        if delayed {
+            // Link each later assignment once per slot and scope. Earlier
+            // defers see future bindings, but the reverse is not true.
+            earlier:=w.value
+            w.value=new(State_Alias,r.b.aliases)
+            state_alias_link(r,w.value,earlier,{token=at})
+        }
+        // Only the current environment includes all incoming branches.
+        return state_alias_merge(r,v.alias,w.value,at)
     }
     watch:=new(State_Alias_Watch,r.b.aliases)
-    watch^={v.offset,new(State_Alias,r.b.aliases),r.flow.watches}
-    r.flow.watches=watch
+    watch^={v.offset,new(State_Alias,r.b.aliases),list^}
+    list^=watch
     return state_alias_merge(r,v.alias,watch.value,at)
 }
 
 state_alias_assign :: proc(r:^State_Reader,i:int,value:^State_Alias,at:^ast.Node) {
     v:=&r.locals[i]
-    for w:=r.flow.watches; w!=nil; w=w.next {
-        if w.offset==v.offset { state_alias_link(r,value,w.value,{token=at}) }
+    for head in ([2]^State_Alias_Watch{r.flow.watches,r.flow.deferred}) {
+        for w:=head; w!=nil; w=w.next {
+            if w.offset==v.offset { state_alias_link(r,value,w.value,{token=at}) }
+        }
     }
     v.alias=state_alias_merge(r,v.alias,value,at) if r.deferred else value
 }
@@ -315,11 +332,11 @@ state_alias_save :: proc(r:^State_Reader) -> []^State_Alias {
     return saved
 }
 
-state_alias_fork :: proc(r:^State_Reader,body,other:^ast.Stmt) {
+state_alias_fork :: proc(r:^State_Reader,body,other:^ast.Stmt,when_arms:=false) {
     before:=state_alias_save(r)
-    state_scoped(r,body)
+    state_scoped(r,body,when_arm=when_arms)
     for &v,i in before { v,r.locals[i].alias=r.locals[i].alias,v }
-    state_scoped(r,other)
+    state_scoped(r,other,when_arm=when_arms)
     for v,i in before { r.locals[i].alias=state_alias_merge(r,v,r.locals[i].alias,body) }
 }
 

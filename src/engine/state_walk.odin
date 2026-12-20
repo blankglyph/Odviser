@@ -62,15 +62,20 @@ state_walk :: proc(r:^State_Reader,node:^ast.Node) {
     ast.walk(&v,node)
 }
 
-state_scoped :: proc(r:^State_Reader,node:^ast.Node,conditional:=true) {
+state_scoped :: proc(r:^State_Reader,node:^ast.Node,conditional:=true,when_arm:=false) {
     mark,old:=len(r.locals),r.conditional
     r.conditional=old || conditional
-    state_walk(r,node)
+    if when_arm { state_when_arm(r,node) } else { state_walk(r,node) }
     resize(&r.locals,mark)
     r.conditional=old
 }
 
-state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt) {
+state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt,scoped:=true) {
+    // A deferred block runs at the enclosing exit, and a compile-time
+    // when arm contributes its statements directly to the enclosing scope.
+    new_scope:=scoped && !r.deferred
+    saved,outer:=r.flow.deferred,r.flow.outer_deferred
+    if new_scope { r.flow.outer_deferred=saved }
     for stmt in statements {
         before:=r.returns
         state_walk(r,stmt)
@@ -78,12 +83,13 @@ state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt) {
         // positive evidence of a guard, never a proof of unconditionality.
         if r.returns!=before { r.conditional=true }
     }
+    if new_scope { r.flow.deferred,r.flow.outer_deferred=saved,outer }
 }
 
-state_when_arm :: proc(r:^State_Reader,stmt:^ast.Stmt) {
+state_when_arm :: proc(r:^State_Reader,stmt:^ast.Node) {
     if stmt==nil { return }
     // Selected when declarations remain visible in the surrounding block.
-    if block,ok:=stmt.derived.(^ast.Block_Stmt); ok { state_statements(r,block.stmts) }
+    if block,ok:=stmt.derived.(^ast.Block_Stmt); ok { state_statements(r,block.stmts,scoped=false) }
     else { state_walk(r,stmt) }
 }
 
@@ -233,7 +239,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         switch body_when_choice(&scope,n.cond) {
         case .Yes: state_when_arm(r,n.body)
         case .No: state_when_arm(r,n.else_stmt)
-        case .Unknown: state_alias_fork(r,n.body,n.else_stmt)
+        case .Unknown: state_alias_fork(r,n.body,n.else_stmt,when_arms=true)
         }
     case ^ast.For_Stmt:
         state_walk(r,n.init)

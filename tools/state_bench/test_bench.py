@@ -598,7 +598,7 @@ use :: proc(p:^N) { _,q,r:=forward(p); q.v=r.v }
             flag = f"-target:{target}"
             subprocess.run(["odin", "check", root, "-no-entry-point", flag], cwd=ROOT, check=True)
             log = self.bench(root, "--parameters", flag)
-            self.assertIn("direct=31 read_only=10 unknown=5", log)
+            self.assertIn("direct=38 read_only=14 unknown=5 indirect=2", log)
             self.assertIn("Read_Write.data[:][] via_alias", log)
             self.assertIn("Read via_alias unknown=Call", log)
             self.assertIn("largest_set=16 limited_inputs=1", log)
@@ -610,6 +610,47 @@ use :: proc(p:^N) { _,q,r:=forward(p); q.v=r.v }
                     count = aliases.generate(root, shape, size, enabled)
                     subprocess.run(["odin", "check", root, "-no-entry-point"], cwd=ROOT, check=True)
                     aliases.validate(self.exe, root, count, enabled)
+
+    def test_deferred_using_contracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = ROOT / "tests/fixtures/state_aliases/main.odin"
+            code = source.read_text()
+            marker = "late_using :: proc"
+            metadata = root / ".odviser" / "readonly.json"
+            metadata.parent.mkdir()
+            for saved in (False, True):
+                with self.subTest(saved=saved):
+                    annotated = code if saved else code.replace(marker, "// odviser:readonly p\n" + marker)
+                    (root / "main.odin").write_text(annotated)
+                    names = ["late_caller", "late_scoped"]
+                    if saved:
+                        names.append("late_using")
+                    metadata.write_text(json.dumps([
+                        dict(file="main.odin", package_name="state_aliases", procedure=name, parameter="p", input=1)
+                        for name in names
+                    ]))
+                    check = subprocess.run([self.exe, root, "--check-readonly"], cwd=ROOT,
+                                           text=True, capture_output=True)
+                    self.assertEqual(check.returncode, 1, check.stderr)
+                    origin = "saved  " if saved else ""
+                    self.assertIn(f"Violated state_aliases.late_using(p)  {origin}Direct", check.stdout)
+                    self.assertIn("Violated state_aliases.late_caller(p)  saved  Indirect", check.stdout)
+                    self.assertIn("Verified state_aliases.late_scoped(p)  saved  Read_Only", check.stdout)
+                    self.assertIn("contracts=3 verified=1 violated=2 unverified=0 invalid=0", check.stdout)
+
+    def test_deferred_alias_scaling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            count = 500
+            (root / "main.odin").write_text(
+                "package demo\nNode :: struct { v: int }\nwrite :: proc(p: ^Node) {\n"
+                "local: Node\nq := &local\n" + "defer q.v += 1\n" * count + "q = p\n" * count + "}\n")
+            stats = dict(item.split("=") for item in self.bench(root, "--parameter-timing").split())
+            self.assertEqual(int(stats["stores"]), count)
+            self.assertEqual(int(stats["limited_inputs"]), 0)
+            # One receiver in one block. Each assignment should feed the defers once.
+            self.assertLess(int(stats["alias_edges"]), 6 * count)
 
     def test_parameter_witness_and_declaration_order(self):
         root = ROOT / "tests/fixtures/state_calls"
