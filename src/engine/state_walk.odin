@@ -49,6 +49,7 @@ state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool)
         }
         if incomplete!=nil { state_parameter_incomplete(&r,incomplete) }
         state_walk(&r,entry.body)
+        if len(b.parameters)>r.first_parameter { state_alias_solve(&r) }
     }
 }
 
@@ -102,7 +103,11 @@ state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
     }
     old:=r.reason; r.reason=.Alias; defer r.reason=old
     for rhs,i in n.values {
-        if i<len(bindings) { state_rhs(r,rhs,bindings[i]) } else { state_walk(r,rhs) }
+        if i>=len(bindings) { state_walk(r,rhs); continue }
+        v:=&bindings[i]
+        if r.first_parameter<len(r.b.parameters) && len(n.names)==len(n.values) && v.path!="_" && state_reference(v.typ) {
+            v.alias=state_alias_rhs(r,rhs,v^)
+        } else { state_rhs(r,rhs,v^) }
     }
     append(&r.locals,..bindings)
 }
@@ -127,8 +132,20 @@ state_assignment :: proc(r:^State_Reader,n:^ast.Assign_Stmt) {
         state_parameter_use(r,v,kind)
         state_record_site(r,v,kind,rhs,n)
     }
+    // Evaluate all right sides against the pre-assignment environment.
+    Binding :: struct { slot:int, value:^State_Alias }
+    pending:[]Binding
+    parallel:=r.first_parameter<len(r.b.parameters) && n.op.text=="=" && len(n.lhs)==len(n.rhs)
     old:=r.reason; defer r.reason=old
     for rhs,i in n.rhs {
+        if parallel {
+            if slot:=state_alias_slot(r,n.lhs[i]); slot>=0 {
+                if pending==nil { pending=make([]Binding,len(n.rhs),r.b.aliases) }
+                r.reason=.Store
+                pending[i]={slot+1,state_alias_rhs(r,rhs,r.locals[slot])}
+                continue
+            }
+        }
         r.reason=.Store
         if len(n.rhs)==len(n.lhs) && name_of(n.lhs[i])=="_" { r.reason=.None }
         if _,literal:=ast.unparen_expr(rhs).derived.(^ast.Comp_Lit); literal && i<len(n.lhs) {
@@ -136,6 +153,9 @@ state_assignment :: proc(r:^State_Reader,n:^ast.Assign_Stmt) {
             destination.path=source_slice(r.entry.file,n.lhs[i])
             state_rhs(r,rhs,destination)
         } else { state_walk(r,rhs) }
+    }
+    for binding in pending {
+        if binding.slot>0 { state_alias_assign(r,binding.slot-1,binding.value,n) }
     }
 }
 
@@ -145,7 +165,10 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
     if state_stopping(r.b) { return nil }
     mark:=len(r.locals)
     #partial switch n in node.derived {
-    case ^ast.Comment_Group,^ast.Implicit_Selector_Expr,^ast.Branch_Stmt,^ast.Proc_Lit,
+    case ^ast.Branch_Stmt:
+        state_alias_branch(r,n)
+        return nil
+    case ^ast.Comment_Group,^ast.Implicit_Selector_Expr,^ast.Proc_Lit,
          ^ast.Struct_Type,^ast.Proc_Type,^ast.Enum_Type,^ast.Union_Type,^ast.Field:
         // The catalog indexes each nested procedure as its own declaration.
         return nil
@@ -178,21 +201,25 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         r.deferred=old
     case ^ast.If_Stmt:
         state_walk(r,n.init); state_walk(r,n.cond)
-        state_scoped(r,n.body); state_scoped(r,n.else_stmt)
+        state_alias_fork(r,n.body,n.else_stmt)
         resize(&r.locals,mark)
     case ^ast.When_Stmt:
         scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
         switch body_when_choice(&scope,n.cond) {
         case .Yes: state_when_arm(r,n.body)
         case .No: state_when_arm(r,n.else_stmt)
-        case .Unknown: state_scoped(r,n.body); state_scoped(r,n.else_stmt)
+        case .Unknown: state_alias_fork(r,n.body,n.else_stmt)
         }
     case ^ast.For_Stmt:
-        state_walk(r,n.init); state_walk(r,n.cond)
-        state_scoped(r,n.body); state_scoped(r,n.post)
+        state_walk(r,n.init)
+        outer:=state_alias_loop_begin(r,n)
+        state_walk(r,n.cond)
+        state_scoped(r,n.body)
+        state_alias_loop_end(r,n,outer,n.post)
         resize(&r.locals,mark)
     case ^ast.Range_Stmt:
         state_walk(r,n.init); state_parameter_walk(r,n.expr,.Range)
+        outer:=state_alias_loop_begin(r,n)
         container:=state_infer(r,n.expr)
         for x,i in n.vals {
             name:=x
@@ -202,15 +229,25 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
             else if container.element!=nil && i==int(container.map_key!=nil) { typ=container.element^ }
             append(&r.locals,state_binding(name,typ,.Local))
         }
-        state_scoped(r,n.body); resize(&r.locals,mark)
+        state_scoped(r,n.body)
+        state_alias_loop_end(r,n,outer)
+        resize(&r.locals,mark)
     case ^ast.Inline_Range_Stmt:
         state_parameter_walk(r,n.expr,.Range)
+        outer:=state_alias_loop_begin(r,n)
         for name in ([2]^ast.Expr{n.val0,n.val1}) {
             if name!=nil { append(&r.locals,state_binding(name,{},.Local)) }
         }
-        state_scoped(r,n.body); resize(&r.locals,mark)
+        state_scoped(r,n.body)
+        state_alias_loop_end(r,n,outer)
+        resize(&r.locals,mark)
     case ^ast.Switch_Stmt:
-        state_walk(r,n.init); state_walk(r,n.cond); state_scoped(r,n.body)
+        state_walk(r,n.init); state_walk(r,n.cond)
+        cases:=state_alias_cases(r)
+        prior:=r.flow.cases; r.flow.cases=&cases
+        state_scoped(r,n.body)
+        r.flow.cases=prior
+        state_alias_cases_end(r,cases,n)
         resize(&r.locals,mark)
     case ^ast.Type_Switch_Stmt:
         if n.tag==nil || n.body==nil { state_gap(r,n,"Incomplete type switch"); state_parameter_incomplete(r,n); return nil }
@@ -218,6 +255,8 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         block,ok:=n.body.derived.(^ast.Block_Stmt)
         if !valid || !ok { state_gap(r,n,"Unresolved type switch"); state_parameter_incomplete(r,n); return nil }
         for rhs in tag.rhs { state_walk(r,rhs) }
+        cases:=state_alias_cases(r)
+        prior:=r.flow.cases; r.flow.cases=&cases
         for stmt in block.stmts {
             arm,is_case:=stmt.derived.(^ast.Case_Clause)
             if !is_case { continue }
@@ -226,11 +265,15 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
             for name in tag.lhs { append(&r.locals,state_binding(name,typ,.Local)) }
             old:=r.conditional; r.conditional=true
             state_statements(r,arm.body)
+            state_alias_case(r,&cases,arm)
             r.conditional=old; resize(&r.locals,mark)
         }
+        r.flow.cases=prior
+        state_alias_cases_end(r,cases,n)
     case ^ast.Case_Clause:
         for expr in n.list { state_walk(r,expr) }
         state_statements(r,n.body)
+        if r.flow.cases!=nil { state_alias_case(r,r.flow.cases,n) }
         resize(&r.locals,mark)
     case ^ast.Return_Stmt:
         r.returns+=1
@@ -240,6 +283,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
                 state_rhs(r,x,{typ=state_result_type(r.b,r.entry,i),root=.Temporary,path="return",offset=x.pos.offset})
             } else { state_walk(r,x) }
         }
+        state_alias_exit(r)
     case ^ast.Or_Return_Expr:
         state_walk(r,n.expr)
         r.returns+=1

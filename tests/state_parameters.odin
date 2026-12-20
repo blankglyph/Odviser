@@ -19,7 +19,7 @@ parameter_path :: proc(use:e.State_Parameter_Use) -> string {
 }
 
 @test
-state_parameter_phase_one_oracle :: proc(t:^testing.T) {
+state_parameter_phase_two_oracle :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)
     c:=e.build_catalog(e.absolute_path("tests/fixtures/state_effects"),&e.Config{})
@@ -35,9 +35,7 @@ state_parameter_phase_one_oracle :: proc(t:^testing.T) {
         want:=e.State_Parameter_Effect.Unknown
         why:=e.State_Parameter_Reason.None
         switch x.procedure {
-        case "alias","field_alias","copy_value","shared","relay","copy_call": why=.Alias
-        case "rebind": why=.Alias if x.position==0 else .Store
-        case "forward","reorder","opaque": why=.Call
+        case "relay","copy_call","forward","reorder","opaque": why=.Call
         case "publish": why=.Store
         case: want=.Direct if x.label==.Direct else .Read_Only
         }

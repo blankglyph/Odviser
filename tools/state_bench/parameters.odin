@@ -13,7 +13,10 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
     tracker:mem.Tracking_Allocator
     mem.tracking_allocator_init(&tracker,context.allocator)
     defer mem.tracking_allocator_destroy(&tracker)
-    profile:=e.State_Parameter_Profile{storage=mem.tracking_allocator(&tracker)}
+    scratch:mem.Tracking_Allocator
+    mem.tracking_allocator_init(&scratch,context.allocator)
+    defer mem.tracking_allocator_destroy(&scratch)
+    profile:=e.State_Parameter_Profile{storage=mem.tracking_allocator(&tracker),scratch=mem.tracking_allocator(&scratch)}
     idx:=e.build_state_index(c,{parameter_profile=&profile})
     if !idx.ready { fmt.eprintln("State index unavailable"); os.exit(2) }
 
@@ -55,6 +58,9 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
     fmt.printf("parameter_bytes=%d bytes_per_formal=%.2f collect_ms=%.3f publish_ms=%.3f lookups=%d parameter_p95_us=%.3f",
         bytes,f64(bytes)/f64(max(count,1)),time.duration_milliseconds(profile.collect),
         time.duration_milliseconds(profile.publish),len(samples) if count>0 else 0,f64(samples[189])/1000)
+    fmt.printf(" alias_edges=%d alias_merges=%d largest_set=%d limited_inputs=%d alias_peak_bytes=%d solve_ms=%.3f",
+        profile.edges,profile.merges,profile.largest,profile.limits,scratch.peak_memory_allocated,
+        time.duration_milliseconds(profile.solve))
     for n,reason in reasons { if reason!=.None { fmt.printf(" reason_%v=%d",reason,n) } }
     fmt.println()
     if !details { return }
@@ -73,6 +79,7 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
                 case .Slice: fmt.print("[:]")
                 }
             }
+            if u.via_alias { fmt.print(" via_alias") }
             if u.reason!=.None { fmt.printf(" unknown=%v",u.reason) }
             if u.conditional { fmt.print(" conditional") }
             if u.deferred { fmt.print(" deferred") }

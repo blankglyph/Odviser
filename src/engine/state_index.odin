@@ -30,7 +30,12 @@ State_Gap :: struct {
     entry:^Catalog_Entry, source:Source_Location, reason:string,
     destination:string, // unresolved assignment spelling, never a target identity
 }
-State_Options :: struct { include_tests,include_dependencies:bool, stop:^bool, parameter_profile:^State_Parameter_Profile }
+State_Options :: struct {
+    include_tests,include_dependencies:bool,
+    stop:^bool,
+    parameter_profile:^State_Parameter_Profile,
+    alias_limit,alias_depth:int, // zero selects the default bounds
+}
 State_Index :: struct {
     catalog:^Catalog,
     sites:[]State_Site,
@@ -153,6 +158,8 @@ state_parent_writes :: proc(index:^State_Index,owner:^Catalog_Entry) -> [dynamic
 State_Builder :: struct {
     c:^Catalog, options:State_Options,
     parameters:[dynamic]State_Parameter_Draft,
+    alias_arena:mem.Dynamic_Arena,
+    aliases:runtime.Allocator,
     sites:[dynamic]State_Site, gaps:[dynamic]State_Gap,
     names:map[Catalog_Name]^Catalog_Entry,
     globals:map[State_Global_Name]^ast.Expr,
@@ -197,6 +204,13 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
     defer mem.dynamic_arena_destroy(&scratch)
     context.allocator=mem.dynamic_arena_allocator(&scratch)
     b:=State_Builder{c=c,options=options}
+    backing:=runtime.heap_allocator()
+    if p:=options.parameter_profile; p!=nil && p.scratch.procedure!=nil { backing=p.scratch }
+    mem.dynamic_arena_init(&b.alias_arena,backing,backing,block_size=16*1024)
+    defer mem.dynamic_arena_destroy(&b.alias_arena)
+    b.aliases=mem.dynamic_arena_allocator(&b.alias_arena)
+    if b.options.alias_limit<=0 { b.options.alias_limit=16 }
+    if b.options.alias_depth<=0 { b.options.alias_depth=16 }
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
     choices:=cleanup_declaration_choices(c)
     if c.unreadable_source!="" { append(&b.gaps,State_Gap{source={file=c.unreadable_source},reason="Unreadable source"}) }

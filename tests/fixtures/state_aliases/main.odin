@@ -1,0 +1,116 @@
+package state_aliases
+
+Node :: struct {
+    value: int,
+    next: ^Node,
+    data: []int,
+    fixed: [2]int,
+}
+saved: ^Node
+
+chain :: proc(p: ^Node) { q := p; r := q; n := &r.value; m := n; m^ += 1 }
+swap :: proc(a, b: ^Node) { x, y := a, b; x, y = y, x; x.value = 3 }
+clear_local :: proc(p: ^Node) {
+    q := p
+    tmp: Node
+    q = &tmp
+    q.value = 3
+}
+choose :: proc(a, b: ^Node, pick: bool) {
+    q := a
+    if pick { q = b }
+    q.value = 4
+}
+replace :: proc(a, b, c: ^Node, pick: bool) {
+    q := a
+    if pick { q = b } else { q = c }
+    q.value = 5
+}
+ternary :: proc(a, b: ^Node, pick: bool) {
+    q := a if pick else b
+    q.value += 1
+}
+cases :: proc(a, b, c: ^Node, which: int) {
+    q := a
+    switch which {
+    case 0: q = b
+    case:   q = c
+    }
+    q.value = 6
+}
+loop :: proc(a, b, c: ^Node, count: int) {
+    x, y := a, b
+    for i := 0; i < count; i += 1 {
+        x.value += 1
+        x, y = y, c
+    }
+}
+back :: proc(a, b: ^Node, count: int) {
+    q := a
+    for i := 0; i < count; i += 1 {
+        q = b
+        if i == 1 { break }
+        q = a
+    }
+    q.value = 7
+}
+late :: proc(p: ^Node) { q := p; defer q.value += 1 }
+nested :: proc(p: ^Node) { q := p; { q: Node; q.value = 2 }; _ = q.value }
+copy_inline :: proc(p: ^Node) {
+    q := p^
+    r := &q
+    r.value += 1
+    a := q.fixed[:]
+    a[0] = 9
+}
+copy_ptr :: proc(p: ^Node) { q := p^; r := q.next; r.value = 8 }
+copy_slice :: proc(p: ^Node) { q := p^; a := q.data; s := a[1:]; s[0] += 1 }
+slice_alias :: proc(xs: []int) { tail := xs[1:]; n := &tail[0]; n^ = 9 }
+store_ptr :: proc(p: ^Node) { a := p; saved = a }
+return_ptr :: proc(p: ^Node) -> ^Node { a := p; return a }
+container :: proc(p: ^Node) { q := p; items := [1]^Node{q}; _ = items }
+invoke :: proc(p: ^Node, f: proc(^Node)) { q := p; f(q) }
+mixed :: proc(a, b: ^Node, pick: bool) {
+    a.value = 1
+    q := a
+    if pick { q = b }
+    saved = q
+}
+depth :: proc(p: ^Node) { x := p.next; y := x.next; y.value = 9 }
+cycle :: proc(p: ^Node) {
+    q := p
+    for q != nil { q = q.next }
+}
+early :: proc(a, b: ^Node, pick: bool) {
+    q := a
+    if pick { q = b; return }
+    q.value = 10
+}
+post :: proc(a, b: ^Node, count: int) {
+    q, r := a, a
+    i := 0
+    for ; i < count; q = r {
+        q.value += 1
+        i += 1
+        if i == 1 { r = b; continue }
+        r = a
+    }
+}
+address_join :: proc(a, b: ^Node, pick: bool) {
+    q := a
+    if pick { q = b } else { _ = &q }
+    h := &q
+    h^^.value = 12
+}
+pin :: proc(a, b: ^Node) {
+    q := a
+    n := &q.value
+    q = b
+    n^ = 13
+}
+field_slot :: proc(p: ^Node) {
+    tmp: Node
+    slot := &tmp.next
+    tmp = p^
+    slot^^.value = 14
+}

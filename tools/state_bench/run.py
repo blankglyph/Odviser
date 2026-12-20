@@ -73,6 +73,8 @@ def parameter_samples(exe, source, work, options, out, label, dataset, repeats):
         _, log = invoke(exe, source, work, [*options, "--parameter-timing"])
         fields = dict(item.split("=") for item in log.splitlines()[0].split())
         row = {k: float(v) if "." in v else int(v) for k, v in fields.items()}
+        if i == 0 and "solve_ms" in row:
+            timing += ("solve_ms",)
         if row["formals"] != row["direct"] + row["read_only"] + row["unknown"]:
             raise ValueError(f"Inconsistent parameter labels: {row}")
         if row["lookups"] != (200 if row["formals"] else 0):
@@ -172,13 +174,13 @@ def check_snapshots(exes, source, work, options, output):
                 targets=counts[b"query"], occurrences=counts[b"hit"], gaps=counts[b"gap"])
 
 
-def compare(exes, args, options, out, lines=0):
+def compare(exes, args, options, out, lines=0, label="project"):
     with tempfile.TemporaryDirectory(prefix="odviser-state-") as td:
         work = Path(td)
         source = work / "source"
         source.mkdir()
-        label = f"records-{lines}" if lines else "project"
         if lines:
+            label = f"records-{lines}"
             generate(source, "records", lines)
         else:
             snapshot(args.project, source)

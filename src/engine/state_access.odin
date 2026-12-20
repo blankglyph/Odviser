@@ -7,6 +7,7 @@ import ast "core:odin/ast"
 State_Value :: struct {
     typ:State_Type,
     steps:[]State_Parameter_Step,
+    alias:^State_Alias,
     root:State_Root,
     offset:int,
     path:string,
@@ -22,6 +23,7 @@ State_Reader :: struct {
     returns:int,
     first_parameter:int,
     reason:State_Parameter_Reason,
+    flow:State_Alias_Flow,
 }
 
 state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
@@ -32,7 +34,10 @@ state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil) -> (State_Val
     if name=="" { return {},false }
     for i:=len(r.locals)-1; i>=0; i-=1 {
         v:=r.locals[i]
-        if v.path==name { return v,true }
+        if v.path==name {
+            if use!=nil && r.deferred { v.alias=state_alias_watch(r,v,use) }
+            return v,true
+        }
         if v.using_fields {
             member:=state_member(r.b,v.typ.record,name)
             if member.uncertain {
@@ -113,7 +118,7 @@ state_choice :: proc(r:^State_Reader,expr,left,right:^ast.Expr,emit:bool,depth:i
 // With emit=false this is a side-effect-free type lookup. Otherwise evaluate
 // each receiver, index and call argument once, leaving the final access to the
 // caller. Selecting an inline subfield doesn't read the entire enclosing value.
-state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Value {
+state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=false) -> State_Value {
     if x==nil { return {} }
     if depth>64 {
         if emit { state_gap(r,x,"Expression nesting limit"); state_parameter_incomplete(r,x) }
@@ -126,7 +131,15 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         // An unrelated project declaration named Context is not a substitute.
         return {typ=state_decl_type(b,b.context_record),root=.Context,path="context",token=n}
     case ^ast.Ident:
-        if v,local:=state_local(r,n.name,n if emit else nil); local { v.token=n; return v }
+        if v,local:=state_local(r,n.name,n if emit else nil); local {
+            // Preserve the path of an addressed local even before its
+            // first assignment, e.g. slot := &copy.next; copy = p^.
+            if address && v.root==.Local && v.alias==nil && state_reference(v.typ) && r.first_parameter<len(b.parameters) {
+                v.alias=new(State_Alias,b.aliases)
+            }
+            v.token=n
+            return v
+        }
         key:=Catalog_Name{r.entry.package_path,n.name}
         if d,ok:=b.names[key]; ok {
             if d==nil {
@@ -145,7 +158,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
             }
         }
         if d:=state_unshadowed(r,n.expr); d!=nil && d.kind==.Type { return {} }
-        v:=state_value(r,n.expr,emit,depth+1)
+        v:=state_value(r,n.expr,emit,depth+1,address)
         if emit && v.typ.pointers>0 { state_record_site(r,v,.Read) }
         m:=state_member(b,v.typ.record,n.field.name)
         if m.target.owner==nil || m.uncertain {
@@ -160,13 +173,13 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         v.typ=m.typ; v.target=m.target; v.token=n.field
         return v
     case ^ast.Deref_Expr:
-        v:=state_value(r,n.expr,emit,depth+1)
+        v:=state_value(r,n.expr,emit,depth+1,address)
         if emit { state_record_site(r,v,.Read); state_parameter_step(r,&v,{kind=.Dereference}); v.path=cat(v.path,"^") }
         if v.typ.pointers>0 { v.typ.pointers-=1 } else { v.typ={} }
         v.target={}; v.token=n; v.indirect=true
         return v
     case ^ast.Slice_Expr:
-        v:=state_value(r,n.expr,emit,depth+1)
+        v:=state_value(r,n.expr,emit,depth+1,address)
         if emit {
             state_record_site(r,v,.Read)
             state_walk(r,n.low); state_walk(r,n.high)
@@ -175,9 +188,9 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         }
         // Keep the receiver's binding, but a slice no longer contains its
         // elements inline. The receiver read was already emitted above.
-        return {typ={element=v.typ.element,is_slice=true},root=v.root,offset=v.offset,path=v.path,steps=v.steps}
+        return {typ={element=v.typ.element,is_slice=true},root=v.root,offset=v.offset,path=v.path,steps=v.steps,alias=v.alias}
     case ^ast.Index_Expr:
-        v:=state_value(r,n.expr,emit,depth+1)
+        v:=state_value(r,n.expr,emit,depth+1,address)
         if emit {
             state_record_site(r,v,.Read)
             state_walk(r,n.index)
@@ -189,8 +202,11 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0) -> State_Val
         return v
     case ^ast.Unary_Expr:
         if n.op.text=="&" {
-            v:=state_value(r,n.expr,emit,depth+1)
-            if emit { state_parameter_use(r,v,.Address); state_record_site(r,v,.Address) }
+            v:=state_value(r,n.expr,emit,depth+1,address=true)
+            if emit {
+                v.alias=state_alias_watch(r,v,n)
+                state_parameter_use(r,v,.Address); state_record_site(r,v,.Address)
+            }
             v.typ.pointers+=1; v.target={}; v.token=nil
             return v
         }

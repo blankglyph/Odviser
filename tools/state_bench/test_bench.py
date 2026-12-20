@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import aliases
 import effects
 import pairs
 import run
@@ -210,6 +211,25 @@ set :: proc() {
             self.assertIn("formals=0", log)
             self.assertIn("lookups=0", log)
 
+    def test_local_aliases_and_limits(self):
+        root = ROOT / "tests/fixtures/state_aliases"
+        for target in ("linux_amd64", "windows_amd64"):
+            flag = f"-target:{target}"
+            subprocess.run(["odin", "check", root, "-no-entry-point", flag], cwd=ROOT, check=True)
+            log = self.bench(root, "--parameters", flag)
+            self.assertIn("direct=28 read_only=8 unknown=6", log)
+            self.assertIn("Read_Write.data[:][] via_alias", log)
+            self.assertIn("Read via_alias unknown=Call", log)
+            self.assertIn("largest_set=16 limited_inputs=1", log)
+            self.assertEqual(self.bench(root, "--snapshot", flag), self.bench(root, "--snapshot-cached", flag))
+        for shape, size in (("chain", 20), ("width", 8), ("width", 24)):
+            for enabled in (False, True):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    count = aliases.generate(root, shape, size, enabled)
+                    subprocess.run(["odin", "check", root, "-no-entry-point"], cwd=ROOT, check=True)
+                    aliases.validate(self.exe, root, count, enabled)
+
     def test_generated_graphs(self):
         with tempfile.TemporaryDirectory() as tmp:
             for shape, count, far, hops in (("chain", 5, "step_3", 4), ("cycle", 5, "step_1", 4),
@@ -223,6 +243,10 @@ set :: proc() {
                     self.assertEqual(expected[far]["label"], "Indirect" if writes else "Read_Only")
                     self.assertEqual(json.loads((source / "expected.json").read_text())["expected"], expected)
                     subprocess.run(["odin", "check", source, "-no-entry-point"], cwd=ROOT, check=True)
+                    report = self.bench(source, "--parameters")
+                    self.assertEqual(report.count("via_alias unknown=Call"), sum(len(v["calls"]) for v in expected.values()))
+                    self.assertIn("leaf[0] p " + expected["leaf"]["label"], report)
+                    self.assertEqual(report.count(" p Unknown"), count-1)
                     capture = self.bench(source, "--snapshot")
                     self.assertEqual(capture.count("\nsite "), 1)
                     self.assertIn('"health" Ready '+("1 1" if writes else "0 1"), capture)

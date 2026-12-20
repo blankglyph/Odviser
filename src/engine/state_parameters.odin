@@ -8,11 +8,12 @@ import "core:time"
 // Position counts all input slots, including ordinary by-value inputs.
 State_Parameter_Key :: struct { entry:^Catalog_Entry, position:int }
 State_Parameter_Effect :: enum { Unknown, Read_Only, Direct }
-State_Parameter_Reason :: enum {
-    None, Alias, Store, Return, Call, Range, Unresolved, Unsupported, Incomplete,
+State_Parameter_Reason :: enum u8 {
+    None, Alias, Store, Return, Call, Range, Unresolved, Unsupported, Incomplete, Limit,
 }
 State_Parameter_Step :: struct {
-    kind:enum { Field, Dereference, Element, Slice },
+    kind:enum u8 { Field, Dereference, Element, Slice },
+    through:bool, // crosses a reference, even in a copied record
     field:State_Target, // original declaring type and member, including promoted fields
 }
 State_Parameter_Use :: struct {
@@ -20,7 +21,7 @@ State_Parameter_Use :: struct {
     path:[]State_Parameter_Step,
     kind:State_Access_Kind,
     reason:State_Parameter_Reason,
-    conditional,deferred:bool,
+    conditional,deferred,via_alias:bool,
 }
 State_Parameter :: struct {
     key:State_Parameter_Key,
@@ -32,11 +33,14 @@ State_Parameter_Draft :: struct {
     key:State_Parameter_Key,
     binding:Source_Location,
     uses:[dynamic]State_Parameter_Use,
+    limited:bool,
 }
 
 // Optional driver instrumentation. No clock reads in normal editor builds.
 State_Parameter_Profile :: struct {
-    collect,publish:time.Duration,
+    collect,publish,solve:time.Duration,
+    edges,merges,largest,limits:int,
+    scratch:runtime.Allocator,
     storage:runtime.Allocator, // optional tracking wrapper over the index allocator
 }
 
@@ -64,27 +68,39 @@ state_parameter_declare :: proc(r:^State_Reader,v:State_Value,position:int) {
 // This is a scratch path. An expression can share a receiver with a subsequent
 // access (notably a using statement), so never append into a shared prefix.
 state_parameter_step :: proc(r:^State_Reader,v:^State_Value,step:State_Parameter_Step) {
-    if v.root!=.Parameter || r.first_parameter==len(r.b.parameters) { return }
+    if v.root!=.Parameter && v.alias==nil || r.first_parameter==len(r.b.parameters) { return }
+    context.allocator=r.b.aliases if v.alias!=nil else context.allocator // local paths only live through the solve
     profile:=r.b.options.parameter_profile
     start:time.Tick
     if profile!=nil { start=time.tick_now() }
     defer if profile!=nil { profile.collect+=time.tick_since(start) }
     path:=make([]State_Parameter_Step,len(v.steps)+1)
     copy(path,v.steps)
-    path[len(v.steps)]=step
+    item:=step
+    item.through=v.typ.pointers>0 || item.kind==.Dereference ||
+        (item.kind==.Element || item.kind==.Slice) && !v.typ.fixed
+    path[len(v.steps)]=item
     v.steps=path
 }
 
 state_parameter_field :: proc(r:^State_Reader,v:^State_Value,m:State_Member) {
-    if v.root!=.Parameter { return }
-    for field in m.via { state_parameter_step(r,v,{.Field,field}) }
-    state_parameter_step(r,v,{.Field,m.target})
+    if v.root!=.Parameter && v.alias==nil { return }
+    for field in m.via {
+        state_parameter_step(r,v,{kind=.Field,field=field})
+        v.typ=r.b.fields[field].typ
+    }
+    state_parameter_step(r,v,{kind=.Field,field=m.target})
 }
 
 // Only the terminal use consumes the value. Reading a pointer to select a
 // scalar field doesn't forward the pointer. Taking an address isn't a store.
 state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:=State_Parameter_Reason.None) {
-    if v.root!=.Parameter || v.token==nil || r.first_parameter==len(r.b.parameters) { return }
+    if v.token==nil || r.first_parameter==len(r.b.parameters) { return }
+    if v.alias!=nil {
+        state_alias_use(r,v,kind,problem)
+        return
+    }
+    if v.root!=.Parameter { return }
     profile:=r.b.options.parameter_profile
     start:time.Tick
     if profile!=nil { start=time.tick_now() }
@@ -100,7 +116,7 @@ state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind
                 reason=r.reason
             }
         }
-        append(&p.uses,State_Parameter_Use{v.token,v.steps,kind,reason,r.conditional,r.deferred})
+        append(&p.uses,State_Parameter_Use{v.token,v.steps,kind,reason,r.conditional,r.deferred,false})
         return
     }
 }
