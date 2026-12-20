@@ -15,6 +15,7 @@ import aliases
 import calls
 import desktop
 import effects
+import expectations
 import pairs
 import run
 import unknowns
@@ -33,6 +34,20 @@ class StateBenchTests(unittest.TestCase):
 
     def bench(self, project, *args):
         return subprocess.check_output([self.exe, project, *args], cwd=ROOT, text=True)
+
+    def test_saved_expectation_workload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            data = expectations.generate(project, 8)
+            self.assertIn("contracts=0", self.bench(project, "--check-readonly"))
+            metadata = project / ".odviser" / "readonly.json"
+            metadata.parent.mkdir()
+            metadata.write_bytes(data)
+            result = subprocess.run([self.exe, tmp, "--check-readonly"], cwd=ROOT,
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("contracts=8 verified=2 violated=4 unverified=2 invalid=0", result.stdout)
+            self.assertEqual(metadata.read_bytes(), data)
 
     def test_saved_expectations(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -21,6 +21,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../../src/engine/index_cache.odin) · [Incremental saves](../../src/engine/index_changes.odin) |
 | Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
+| Project | `.odviser/readonly.json` | [Read-only expectations](../../tools/state_bench/README.md#saved-expectations) for procedure inputs. The editor saves each change immediately. |
 | Project | `.odviser/cache/memory.bin` or `memory-tests.bin` | Rebuildable Memory Overview snapshots. |
 | Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-snapshot.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
 | OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
@@ -77,6 +78,8 @@ Odviser skips unsafe source bookmarks and reports the problem while restoring th
 Close the project before moving or renaming its folder. While it is open, Odviser retains a directory handle for that session. If the folder disappears or another folder takes its place, Odviser refuses to save into the old location, even if the replacement contains identical documents. Restore the original folder at its original location and retry Save to keep unsaved changes. Reopening the replacement starts a new session and can require discarding unsaved edits.
 
 The handle is never serialized. Each copy gets its own identity when opened. Removing the cache or recreating `.odviser` leaves the project folder identity intact. Existing document revision checks still protect files removed or changed after opening.
+
+Saved read-only expectations travel with the project folder. Include `.odviser/readonly.json` when making a copy for another machine or a CI run. Odviser checks the relative path, package, procedure, input position and parameter name. If a declaration moves within the file, the expectation follows it. After a rename or a move to another file, review the invalid entry under **View → Read-only contracts**, choose **Remove saved**, then mark the new input.
 
 ## Upgrading during alpha
 

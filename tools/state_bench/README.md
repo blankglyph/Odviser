@@ -66,7 +66,7 @@ A line marked `via_alias` gives a path relative to the original input. For examp
 
 ### Check read-only contracts
 
-Put `// odviser:readonly a, b` in the declaration's attached documentation. The names refer to inputs of that procedure, including grouped inputs. You can also use separate lines. Keep the comment next to the declaration or its attributes. Detached comments, block comments, strings and comments inside the body do not declare contracts.
+Use **Expect read-only** in the editor to [save an expectation](#saved-expectations) with a project. To put a contract in source, write `// odviser:readonly a, b` in the declaration's attached documentation. The names refer to inputs of that procedure, including grouped inputs. You can also use separate lines. Keep the comment next to the declaration or its attributes. Detached comments, block comments, strings and comments inside the body do not declare contracts.
 
 ```odin
 // odviser:readonly a, b
@@ -84,7 +84,7 @@ Here `a` verifies and `b` violates its contract. The solver always uses the infe
 | Unverified | A gap, analysis limit, unresolved condition, incomplete source or missing body prevents verification. |
 | Invalid | Inspect the comment for malformed syntax, a duplicate, an unknown name, an unsupported input or a non-procedure declaration. |
 
-Open **View → Read-only contracts** to review active declarations. **Needs review** hides verified rows. Open a row to inspect its evidence, or press **Ctrl+Enter** to open the comment. **Uses** links back to the comment from a parameter tab. Refresh after edits. Restored contract tabs wait for **Check read-only contracts**.
+Open **View → Read-only contracts** to review active declarations. **Needs review** hides verified rows. Open a row to inspect its evidence, or press **Ctrl+Enter** to open the comment or saved input. **Uses** links back to the comment from a parameter tab. Refresh after edits. Restored contract tabs wait for **Check read-only contracts**.
 
 ```sh
 # This fixture intentionally exits with status 1.
@@ -97,6 +97,32 @@ The first command reports `contracts=10 verified=4 violated=5 unverified=1 inval
 For CI, use `Odviser --check-readonly DIR` for the project configuration or `state-query DIR --check-readonly` with explicit build settings. Both use the default State scope with tests and dependencies off. A zero exit means the check ran and all recognized contracts verified, including the case of zero contracts. Parse failures in scope and unreadable input can hide declarations and fail the check. Run `odin check` separately for language and type errors. The [read-only audit](#inspect-build-cost-and-read-only-evidence) checks consistency of inferred results even without annotations.
 
 Odin's tooling parser can recover from errors and skip a declaration, even in source accepted by the compiler. If an active file contains the marker and the parser reports errors there, the list is partial and the CLI check fails. Inferred read-only inputs in that file stay **Unverified**. This conservative check can also flag the marker in a string in a file with parser errors.
+
+### Saved expectations
+
+1. Open a named pointer or slice input in State Explorer. Click **Expect read-only**. The current check appears immediately. You can also mark an input with a known write to track it while refactoring.
+2. Change the procedure or a callee, then **Refresh**. The first State request checks the project. The status bar reports issues and the Inspector shows the result next to each marked input. Open **View → Read-only contracts** to inspect the list.
+3. Choose **Remove expectation** on the input tab to forget it. You can also select a saved row with the arrow keys and click **Remove saved**. This works even when the original input no longer exists.
+
+Changes save immediately to `.odviser/readonly.json`. The file is a JSON array. For a top-level procedure `inspect :: proc(flag: bool, row: ^Row)` in package `example`, the expectation for `row` looks like this.
+
+```json
+[
+  {
+    "file": "model/rows.odin",
+    "package_name": "example",
+    "procedure": "inspect",
+    "parameter": "row",
+    "input": 2
+  }
+]
+```
+
+The path is project-relative and uses forward slashes. The position is **one-based** and includes ordinary value inputs. The trace command for the same input uses `'--parameter-trace:example.inspect[1]'` because trace positions are zero-based. Moving a declaration within a file preserves its identity. A rename, reordering, ambiguous match or missing file produces an invalid row. Remove the old entry and mark the replacement explicitly.
+
+Saving requires writable project metadata. Blank identifiers, nested procedure literals and external dependency declarations cannot be marked in the editor. If a source comment covers a saved input, the list counts it once and links to the comment. Removing the saved expectation leaves the source contract in force.
+
+The CLI reports saved checks outside the selected target, test filter or exclusion rules as `saved_outside_scope`. Those entries do not count toward active results. A malformed file or duplicate entry fails the check and blocks edits until corrected. The CLI only reads metadata. Include the file in CI explicitly if the repository ignores `.odviser/`. A missing file means there are no saved expectations.
 
 ### Follow calls to a field
 
@@ -210,6 +236,18 @@ SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software ODVISER_STATE_SNAPSHOT="$sample
 
 The test times opening the list, filtering to six issues and selecting the indirect violation. It requires a single build and two queries, including 20 idle frames between filtering and selection. Set `ODVISER_STATE_CAPTURE` to a file prefix to save the list and the selected call chain in a separate run.
 
+### Measure saved expectations
+
+With optimized binaries and the [frozen project](#prepare-artifacts-on-linux), run the following from the repository root.
+
+```sh
+out=build/state-bench/effects-11
+python3 tools/state_bench/expectations.py --project build/state-bench/effects-0/src \
+  --engine "$out/engine" --desktop "$out/desktop" --revision f7401ea --repeat 10
+```
+
+The driver generates 10,000 inputs and alternates CLI runs with missing and populated metadata on the same temporary tree. It checks exact counts and exit codes. Use `--count` with a positive multiple of four to vary the workload. The desktop test marks `engine.body_input`, opens its violation in the project list and removes the expectation. It runs with attached and cached syntax on a disposable copy. The JSONL under `build/state-bench/` includes timing, process memory, build hashes, dataset identity and two warm-ups per mode.
+
 ### Desktop smoke test on Odin core
 
 With the Odin version in the [Phase 8 report](../../docs/code/testing/state-effects-models.md), the opt-in desktop test follows `bytes.buffer_write_slice` into `buffer_write`, checks the modeled read of the byte source and opens the read-only result for `buffer_length`. Point the compiled test at a disposable source snapshot. The editor creates a workspace there. Use an absolute path for the screenshot prefix.
@@ -227,7 +265,7 @@ SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
 
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md) · [Phase 8 results](../../docs/code/testing/state-effects-models.md) · [Phase 9 results](../../docs/code/testing/state-effects-witnesses.md) · [Phase 10 results](../../docs/code/testing/state-effects-contracts.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md) · [Phase 8 results](../../docs/code/testing/state-effects-models.md) · [Phase 9 results](../../docs/code/testing/state-effects-witnesses.md) · [Phase 10 results](../../docs/code/testing/state-effects-contracts.md) · [Phase 11 results](../../docs/code/testing/state-effects-expectations.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 

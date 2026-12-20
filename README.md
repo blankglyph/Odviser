@@ -260,7 +260,9 @@ For `copy(dst, src)` on integer slices, **Direct write** on `dst` shows **Write 
 
 In the parameter tab, choose **Uses**, **Direct write**, **Through calls** or **Unknown** to inspect the available evidence. The first page shows up to 32 steps. Select **Show next steps** to continue.
 
-To ask Odviser to check a read-only promise, put a line comment immediately above the procedure. List one or more named pointer or slice inputs.
+To catch a future write through a parameter, open its State tab and click **Expect read-only**. Odviser saves the expectation in `.odviser/readonly.json` and leaves the Odin file untouched. After changing code, use **Refresh** to recheck the input and its callees. Choose **Remove expectation** to stop checking it.
+
+You can also declare a contract in the Odin file by listing named pointer or slice inputs in a line comment immediately above the procedure.
 
 ```odin
 // odviser:readonly values
@@ -270,7 +272,7 @@ first :: proc(values: []int) -> int {
 }
 ```
 
-Open **View → Read-only contracts** and select **Needs review**. A **Violated** row leads to a possible write. **Unverified** means the analysis could not rule out a write. **Invalid** points to a problem with the declaration or comment. Press **Ctrl+Enter** to open the comment in Source. A **Verified** result covers only access through the named input in the active scope. The [contract](tools/state_bench/README.md#check-read-only-contracts) leaves caller inference unchanged and has no effect on the Odin compiler.
+Open **View → Read-only contracts** and select **Needs review**. A **Violated** row leads to a possible write. **Unverified** means the analysis could not rule out a write. **Invalid** flags problems such as a renamed input or an incorrect comment. Press **Ctrl+Enter** to open the parameter or comment in Source. A **Verified** result covers only access through the named input in the active scope. The [contract](tools/state_bench/README.md#check-read-only-contracts) leaves caller inference unchanged and has no effect on the Odin compiler.
 
 On a field tab, **Through calls** shows [up to eight examples per input](tools/state_bench/README.md#follow-calls-to-a-field) that end at the selected field declaration. If a helper writes both `flag` and `value`, you can follow the calls to either field. Each row identifies the first call and the final write. Click it or press **Enter** to open that exact path in a parameter tab. **Partial** means the search reached a limit. The direct writer count stays unchanged.
 
@@ -340,7 +342,7 @@ Settings accept a compiler executable, entry package, working directory, build t
 
 The CLI supports `--index`, `--index-c`, `--check-readonly`, `--explore`, and `--help`. The authoring commands below are suspended.
 
-Run `./build/Odviser --check-readonly DIRECTORY` to check the project's read-only contracts without opening the editor. The command prints source locations, evidence and counts. It exits successfully when analysis succeeds and every recognized contract verifies. Check the count if you expect a particular number of contracts. A valid project with zero contracts also passes.
+Run `./build/Odviser --check-readonly DIRECTORY` to check saved expectations and source comments without opening the editor. The command prints source locations, evidence and counts. It exits successfully when analysis succeeds and every recognized contract in scope verifies. For CI, include `.odviser/readonly.json` if you use saved expectations. Check the count if you expect a particular number of contracts. A valid project with zero contracts also passes.
 
 For a mixed Odin and C project, run `./build/Odviser --index-c tests/fixtures/foreign_c` to try the read-only JSON report. It follows direct calls through foreign bindings and back to exported Odin procedures. The CLI and desktop both load libclang on demand. [C index configuration and report fields](docs/code/foreign-c-plan.md#run-the-headless-indexer)
 
