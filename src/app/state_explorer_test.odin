@@ -349,6 +349,38 @@ forward :: proc(r:^Row) { test_only(r) }
     }
 
     @test
+    state_return_navigation :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a,file:=state_fixture(t,`package probe
+Row :: struct { value:int }
+borrow :: proc(p:^Row) -> ^int {
+    return &p.value
+}
+update :: proc(r:^Row) {
+    q:=borrow(r)
+    q^=3
+}
+`)
+        defer switch_test_close(a)
+        state_request(a,{parameter={state_input_entry(a,"update"),0}}); service_editor_tab_request(a)
+        p:=await_state(t,a)
+        if !testing.expect(t,p.inputs.effect==.Direct && len(p.rows)==3) { return }
+        testing.expect(t,p.rows[0].kind==.Alias && p.rows[1].kind==.Returned && p.rows[2].kind==.Hop)
+        label,detail:=state_row_text(p,p.rows[1])
+        testing.expect(t,strings.contains(label,"return &p.value") && strings.contains(detail,"Returns alias · borrow"))
+        for line,i in ([3]int{7,4,8}) {
+            state_activate_row(a,p,i,false); service_editor_tab_request(a)
+            testing.expect(t,a.source_location.file==file && a.source_view_target_line==line)
+        }
+        state_request(a,{parameter={state_input_entry(a,"borrow"),0}}); service_editor_tab_request(a)
+        p=await_state(t,a)
+        ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+        testing.expect(t,p.inputs.effect==.Read_Only && map_test_text(a,"Returns alias",false))
+        testing.expect(t,a.state_explorer.builds==1 && a.state_explorer.queries==2)
+    }
+
+    @test
     state_input_partial_and_read_only :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)

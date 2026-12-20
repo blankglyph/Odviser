@@ -26,6 +26,7 @@ State_Alias_Origin :: struct {
     // local slot, whereas &p.x points at storage owned by the caller.
     address:enum u8 { None, Local, Shared },
     alias_offset:u32,
+    returned:State_Return_Link,
 }
 State_Alias_Fact :: struct {
     origin:State_Alias_Origin,
@@ -99,11 +100,12 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
         shared=shared || step.through
     }
     write:=use.kind==.Write || use.kind==.Read_Write
-    if !shared && use.reason==.None && (write || edge.to==nil && use.kind!=.Address) { return }
+    if !shared && use.reason==.None && (write || edge.to==nil && use.kind!=.Address && use.result==0) { return }
     if !shared && !edge.reference && !write && use.reason!=.Unresolved { return }
     // Dereferencing an address recovers the original slot. Selecting a
     // field from a copied record uses the same path as implicit dereference.
-    if len(tail)>0 && tail[0].kind==.Dereference && base.address!=.None { tail=tail[1:] }
+    addressed:=len(tail)>0 && base.address!=.None
+    if addressed && tail[0].kind==.Dereference { tail=tail[1:]; addressed=false }
     implicit:=len(tail)>0 && tail[0].kind==.Field && len(path)>0 && path[len(path)-1].kind==.Dereference
     if implicit { path=path[:len(path)-1] }
     if len(path)+len(tail)>r.b.options.alias_depth {
@@ -115,11 +117,14 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
         copy(joined,path); copy(joined[len(path):],tail)
         // Preserve the reference crossing when a copied record's
         // explicit dereference becomes an implicit field selection.
+        // An implicit dereference of &slot also recovers that slot. Count
+        // the original crossing only once when projecting through a copy.
+        if addressed { joined[len(path)].through=false }
         if implicit { joined[len(path)].through=true }
         path=joined
     }
     if edge.to!=nil {
-        origin:=State_Alias_Origin{parameter=base.parameter,path=path,alias_offset=base.alias_offset}
+        origin:=State_Alias_Origin{parameter=base.parameter,path=path,alias_offset=base.alias_offset,returned=base.returned}
         // Merge and loop edges have no binding of their own.
         if use.via_alias && use.token!=nil { origin.alias_offset=u32(use.token.pos.offset+1) }
         if use.kind==.Address {
@@ -135,7 +140,8 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
         evidence:=use
         evidence.path=slice.clone(path)
         evidence.alias_offset=base.alias_offset
-        if use.call!=0 {
+        evidence.returned=base.returned
+        if use.call!=0 || use.result!=0 {
             if use.kind==.Address {
                 evidence.projection=.Address if shared else .Local
             } else if len(use.path)==0 {
@@ -145,12 +151,17 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
                 evidence.projection=.Local
             }
         }
+        if evidence.result!=0 && evidence.projection==.Local {
+            // A view into a local copy cannot establish a caller-owned result.
+            evidence.result=0; evidence.reason=.Return
+        }
         append(&base.parameter.uses,evidence)
     }
 }
 
 state_alias_solve :: proc(r:^State_Reader) {
     defer mem.dynamic_arena_reset(&r.b.alias_arena)
+    defer state_save_outputs(r)
     if r.flow.first==nil { return }
     profile:=r.b.options.parameter_profile
     start:time.Tick
@@ -164,16 +175,16 @@ state_alias_solve :: proc(r:^State_Reader) {
     }
 }
 
-state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:State_Parameter_Reason,call:u32) {
+state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:State_Parameter_Reason,call:u32,result:u16) {
     reason:=problem
     if kind==.Write || kind==.Read_Write {
         if len(v.steps)==0 { return } // rebinding the local itself
-    } else if reason==.None && (kind==.Address || state_reference(v.typ)) {
+    } else if result==0 && reason==.None && (kind==.Address || state_reference(v.typ)) {
         reason=r.reason
     }
-    if reason==.None && len(v.steps)==0 && kind!=.Address { return }
+    if result==0 && reason==.None && len(v.steps)==0 && kind!=.Address { return }
     state_alias_link(r,v.alias,nil,{token=v.token,path=v.steps,kind=kind,reason=reason,
-        conditional=r.conditional,deferred=r.deferred,via_alias=true,call=call},state_reference(v.typ))
+        conditional=r.conditional,deferred=r.deferred,via_alias=true,call=call,result=result},state_reference(v.typ))
 }
 
 state_alias_merge :: proc(r:^State_Reader,a,b:^State_Alias,at:^ast.Node) -> ^State_Alias {
@@ -219,7 +230,7 @@ state_alias_rhs :: proc(r:^State_Reader,x:^ast.Expr,dst:State_Value,nested:=fals
     source:=expr
     kind:=State_Access_Kind.Read
     #partial switch n in expr.derived {
-    case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Slice_Expr:
+    case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Slice_Expr,^ast.Call_Expr:
     case ^ast.Unary_Expr:
         if n.op.text!="&" { state_walk(r,x); return nil }
         source=n.expr
@@ -262,10 +273,10 @@ state_alias_transfer :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kin
         return to
     }
     if v.root==.Parameter {
-        for &p in r.b.parameters[r.first_parameter:] {
+        for p in r.b.parameters[r.first_parameter:] {
             if p.binding.offset!=v.offset { continue }
             to:=new(State_Alias,r.b.aliases)
-            origin:=State_Alias_Origin{parameter=&p,path=v.steps,alias_offset=u32(source.pos.offset+1)}
+            origin:=State_Alias_Origin{parameter=p,path=v.steps,alias_offset=u32(source.pos.offset+1)}
             if kind==.Address { origin.address=.Shared }
             state_alias_add(r,to,origin,v.token)
             if profile:=r.b.options.parameter_profile; profile!=nil { profile.edges+=1 }
@@ -409,7 +420,7 @@ state_range_element :: proc(r:^State_Reader,n:^ast.Range_Stmt,t:State_Type) -> ^
     supported:=false
     if source!=nil && len(n.vals)>0 && t.element!=nil && t.map_key==nil && t.pointers<=1 && r.first_parameter<len(r.b.parameters) {
         #partial switch _ in source.derived {
-        case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Slice_Expr:
+        case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Slice_Expr,^ast.Call_Expr:
             supported=true
         }
     }

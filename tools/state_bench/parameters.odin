@@ -77,6 +77,7 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
     fmt.printf(" alias_edges=%d alias_merges=%d largest_set=%d limited_inputs=%d alias_peak_bytes=%d solve_ms=%.3f",
         profile.edges,profile.merges,profile.largest,profile.limits,scratch.peak_memory_allocated,
         time.duration_milliseconds(profile.solve))
+    fmt.printf(" returned_paths=%d return_projections=%d",profile.returns,profile.projections)
     for n,reason in reasons { if reason!=.None { fmt.printf(" reason_%v=%d",reason,n) } }
     fmt.println()
     if !details { return }
@@ -86,7 +87,7 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
             d.package_name,d.name,p.key.position,d.file.src[p.binding.offset:p.binding.end_offset],p.effect)
         if p.indirect.use!=0 { fmt.printf("  indirect_hops=%d\n",p.indirect.distance) }
         if p.proof[.Unknown].use!=0 { fmt.printf("  unknown_hops=%d\n",p.proof[.Unknown].distance) }
-        for u in p.uses {
+        for &u in p.uses {
             loc:=e.location(u.token)
             fmt.printf("  %d:%d %v",loc.line,loc.column,u.kind)
             for step in u.path {
@@ -98,6 +99,11 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
                 }
             }
             if u.via_alias { fmt.print(" via_alias") }
+            if u.result!=0 { fmt.printf(" result=%d",u.result-1) }
+            if callee,via:=e.state_return_source(&idx,p,&u); via!=nil {
+                entry:=callee.key.entry
+                fmt.printf(" from=%s.%s[%d]",entry.package_name,entry.name,via.result-1)
+            }
             if u.call!=0 {
                 call:=idx.calls[u.call-1]
                 callee:=idx.parameters[call.callee].key
@@ -135,6 +141,12 @@ parameter_trace :: proc(c:^e.Catalog,name:string) {
             fmt.println()
             for h in trace.hops {
                 key:=h.parameter.key
+                if callee,via:=e.state_return_source(&idx,h.parameter,h.use); via!=nil {
+                    at:=e.location(via.token)
+                    d:=callee.key.entry
+                    fmt.printf("  %s:%d:%d %s.%s[%d] Return result=%d\n",
+                        snapshot_path(c.root,at.file),at.line,at.column,d.package_name,d.name,callee.key.position,via.result-1)
+                }
                 loc:=e.location(h.call) if h.call!=nil else e.location(h.use.token)
                 fmt.printf("  %s:%d:%d %s.%s[%d] ",snapshot_path(c.root,loc.file),loc.line,loc.column,
                     key.entry.package_name,key.entry.name,key.position)

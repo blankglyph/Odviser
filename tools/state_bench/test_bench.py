@@ -219,8 +219,8 @@ set :: proc() {
             flags = [f"-target:{target}", f"-define:LEFT={str(left).lower()}"]
             subprocess.run(["odin", "check", root, "-no-entry-point", *flags], cwd=ROOT, check=True)
             log = self.bench(root, "--parameters", *flags)
-            self.assertIn("formals=29 uses=33 stores=13 addresses=3 unresolved=2", log)
-            self.assertIn("direct=13 read_only=12 unknown=3 indirect=1", log)
+            self.assertIn("formals=29 uses=33 stores=13 addresses=3 unresolved=1", log)
+            self.assertIn("direct=13 read_only=14 unknown=1 indirect=1", log)
             self.assertIn("Write.items[].value deferred", log)
             self.assertIn("Read_Write.link^.value", log)
             self.assertIn("Address.value call=state_parameters.store[0]", log)
@@ -285,13 +285,58 @@ a file:1:6 pkg.f[0] p Read_Only
                 self.assertGreater(int(audit["calls"]), 0)
                 self.assertGreater(int(audit["local_copies"]), 0)
 
+    def test_returned_aliases_and_evidence(self):
+        root = ROOT / "tests/fixtures/state_returns"
+        for target in ("linux_amd64", "windows_amd64"):
+            option = f"-target:{target}"
+            subprocess.run(["odin", "check", root, "-no-entry-point", option], cwd=ROOT, check=True)
+            report = self.bench(root, "--parameters", option)
+            self.assertIn("direct=19 read_only=26 unknown=9 indirect=2", report)
+            self.assertIn("Read via_alias result=1 from=state_returns.split[1]", report)
+            self.assertIn("Write.value via_alias from=state_returns.swap[0]", report)
+            self.assertIn("unknown=Limit", report)
+            self.assertIn("read_only=26", self.bench(root, "--audit-read-only", option))
+            self.assertEqual(self.bench(root, "--snapshot", option), self.bench(root, "--snapshot-cached", option))
+        trace = self.bench(root, "--parameter-trace:state_returns.pass[0]")
+        self.assertIn("Indirect hops=1 path=.link.value", trace)
+        self.assertIn("state_returns.field[0] Return result=0", trace)
+        self.assertIn("state_returns.set[0] Write", trace)
+
+    def test_return_alternatives_in_both_orders(self):
+        types = "package probe\nNode :: struct {value:int, left,right:^Node}\n"
+        choose = "choose :: proc(p:^Node,b:bool) -> ^Node { if b { return p.left }; return p.right }"
+        write = "write :: proc(p:^Node,b:bool) { choose(p,b).value=3 }"
+        paths = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for decls in ((choose, write), (write, choose)):
+                Path(tmp, "main.odin").write_text(types + "\n".join(decls))
+                report = self.bench(tmp, "--parameters")
+                paths.append([line.split()[1] for line in report.splitlines() if " Write." in line])
+        self.assertCountEqual(paths[0], ["Write.left.value", "Write.right.value"])
+        self.assertEqual(*paths)
+
+    def test_return_wrappers_in_both_orders(self):
+        # The worklist must also handle a return learned after its consumer.
+        wrappers = ["id_0 :: proc(p:^int) -> ^int { return p }"]
+        for i in range(1, 1001):
+            wrappers.append(f"id_{i} :: proc(p:^int) -> ^int {{ return id_{i-1}(p) }}")
+        wrappers.append("use :: proc(a,b:^int) { id_1000(a)^ = id_1000(b)^ }")
+        with tempfile.TemporaryDirectory() as tmp:
+            for decls in (wrappers, reversed(wrappers)):
+                Path(tmp, "main.odin").write_text("package probe\n" + "\n".join(decls))
+                report = self.bench(tmp, "--parameters")
+                self.assertIn("direct=1 read_only=1002 unknown=0 indirect=0", report)
+                self.assertIn("probe.use[0] a Direct", report)
+                self.assertIn("probe.use[1] b Read_Only", report)
+                self.assertIn("returned_paths=1001 return_projections=1002", report)
+
     def test_local_aliases_and_limits(self):
         root = ROOT / "tests/fixtures/state_aliases"
         for target in ("linux_amd64", "windows_amd64"):
             flag = f"-target:{target}"
             subprocess.run(["odin", "check", root, "-no-entry-point", flag], cwd=ROOT, check=True)
             log = self.bench(root, "--parameters", flag)
-            self.assertIn("direct=31 read_only=9 unknown=6", log)
+            self.assertIn("direct=31 read_only=10 unknown=5", log)
             self.assertIn("Read_Write.data[:][] via_alias", log)
             self.assertIn("Read via_alias unknown=Call", log)
             self.assertIn("largest_set=16 limited_inputs=1", log)

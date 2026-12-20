@@ -24,7 +24,9 @@ State_Parameter_Use :: struct {
     reason:State_Parameter_Reason,
     conditional,deferred,via_alias:bool,
     projection:enum u8 { Value, Address, Local },
+    result:u16, // one-based pointer or slice result carrying this origin
     call:u32, // one-based argument while building, resolved call in the index
+    returned:State_Return_Link,
     alias_offset:u32, // one-based source byte of the last local transfer
 }
 State_Parameter :: struct {
@@ -35,6 +37,7 @@ State_Parameter :: struct {
     proof:[State_Call_Fact]State_Call_Proof,
     indirect:State_Call_Proof, // independent of direct stores and uncertainty
     direct:u32,
+    returns_alias:bool,
 }
 State_Parameter_Draft :: struct {
     key:State_Parameter_Key,
@@ -48,6 +51,7 @@ State_Parameter_Profile :: struct {
     collect,publish,solve,propagate:time.Duration,
     resolved,unresolved,visits,facts:int,
     edges,merges,largest,limits:int,
+    returns,projections:int,
     scratch:runtime.Allocator,
     storage:runtime.Allocator, // optional tracking wrapper over the index allocator
 }
@@ -70,7 +74,9 @@ state_parameter_declare :: proc(r:^State_Reader,v:State_Value,position:int) {
     start:time.Tick
     if profile!=nil { start=time.tick_now() }
     defer if profile!=nil { profile.collect+=time.tick_since(start) }
-    append(&r.b.parameters,State_Parameter_Draft{key={r.entry,position},binding=location(v.token)})
+    p:=new(State_Parameter_Draft)
+    p^={key={r.entry,position},binding=location(v.token)}
+    append(&r.b.parameters,p)
 }
 
 // This is a scratch path. An expression can share a receiver with a subsequent
@@ -108,10 +114,10 @@ state_parameter_field :: proc(r:^State_Reader,v:^State_Value,m:State_Member) {
 
 // Only the terminal use consumes the value. Reading a pointer to select a
 // scalar field doesn't forward the pointer. Taking an address isn't a store.
-state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:=State_Parameter_Reason.None,call:u32=0) {
+state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:=State_Parameter_Reason.None,call:u32=0,result:u16=0) {
     if v.token==nil || r.first_parameter==len(r.b.parameters) { return }
     if v.alias!=nil {
-        state_alias_use(r,v,kind,problem,call)
+        state_alias_use(r,v,kind,problem,call,result)
         return
     }
     if v.root!=.Parameter { return }
@@ -119,10 +125,10 @@ state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind
     start:time.Tick
     if profile!=nil { start=time.tick_now() }
     defer if profile!=nil { profile.collect+=time.tick_since(start) }
-    for &p in r.b.parameters[r.first_parameter:] {
+    for p in r.b.parameters[r.first_parameter:] {
         if p.binding.offset!=v.offset { continue }
         reason:=problem
-        if reason==.None {
+        if reason==.None && result==0 {
             if kind==.Write || kind==.Read_Write {
                 // A parameter binding itself isn't writable caller storage.
                 if len(v.steps)==0 { reason=.Unsupported }
@@ -131,7 +137,7 @@ state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind
             }
         }
         use:=State_Parameter_Use{token=v.token,path=v.steps,kind=kind,reason=reason,
-            conditional=r.conditional,deferred=r.deferred,call=call}
+            conditional=r.conditional,deferred=r.deferred,call=call,result=result}
         if kind==.Address { use.projection=.Address }
         append(&p.uses,use)
         return
@@ -141,7 +147,7 @@ state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind
 // For an incomplete subtree with no reliable root, every input of this
 // procedure remains possible. Never disqualify unrelated procedures.
 state_parameter_incomplete :: proc(r:^State_Reader,node:^ast.Node) {
-    for &p in r.b.parameters[r.first_parameter:] {
+    for p in r.b.parameters[r.first_parameter:] {
         append(&p.uses,State_Parameter_Use{token=node,kind=.Read,reason=.Incomplete,
             conditional=r.conditional,deferred=r.deferred})
     }
@@ -164,7 +170,7 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index,scratch:run
     defer if profile!=nil { profile.publish+=time.tick_since(start) }
     total:=0
     index.parameter_path_limit=b.options.alias_depth
-    for &draft in b.parameters {
+    for draft in b.parameters {
         if state_stopping(b) { return }
         total+=len(draft.uses)
     }
@@ -175,7 +181,7 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index,scratch:run
     // The most recent path ending at each step is a candidate across
     // procedures. Compare the entire path, including reference crossings.
     recent:=make(map[State_Parameter_Step][]State_Parameter_Step,allocator=scratch)
-    for &draft,i in b.parameters {
+    for draft,i in b.parameters {
         if i%256==0 && state_stopping(b) { return }
         p:=&index.parameters[i]
         index.by_parameter[draft.key]=i
@@ -183,6 +189,10 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index,scratch:run
         uses=uses[len(draft.uses):]
         copy(p.uses,draft.uses[:])
         for &u in p.uses {
+            if u.result!=0 {
+                p.returns_alias=true
+                if profile!=nil { profile.returns+=1 }
+            }
             if len(u.path)==0 { u.path=nil; continue }
             last:=u.path[len(u.path)-1]
             _,previous,_,_:=map_entry(&recent,last)

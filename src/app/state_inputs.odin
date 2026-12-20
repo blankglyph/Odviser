@@ -117,6 +117,7 @@ state_input_rows :: proc(a:^Editor,p:^State_Page,effect:e.State_Parameter_Effect
     for i in first..<len(trace.hops) {
         hop:=trace.hops[i]
         if hop.use.alias_offset!=0 { append(&p.rows,State_Row{kind=.Alias,index=i}) }
+        if hop.use.returned.argument!=0 { append(&p.rows,State_Row{kind=.Returned,index=i}) }
         append(&p.rows,State_Row{kind=.Hop,index=i})
     }
     if trace.more { append(&p.rows,State_Row{kind=.More}) }
@@ -188,6 +189,10 @@ state_input_source :: proc(p:^State_Page,r:State_Row) -> e.Source_Location {
         return e.location(v.index.calls[param.uses[param.indirect.use-1].call-1].expr)
     case .Binding: return v.parameter.binding
     case .Use: return e.location(v.parameter.uses[r.index].token)
+    case .Returned:
+        h:=v.traces[v.effect].hops[r.index]
+        _,use:=e.state_return_source(v.index,h.parameter,h.use)
+        return e.location(use.token)
     case .Alias,.Hop:
         h:=v.traces[v.effect].hops[r.index]
         if r.kind==.Alias { return state_alias_location(h) }
@@ -213,6 +218,10 @@ state_input_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
     else {
         h:=v.traces[v.effect].hops[r.index]
         d=h.parameter.key.entry; u=h.use
+        if r.kind==.Returned {
+            callee,returned:=e.state_return_source(v.index,h.parameter,u)
+            d=callee.key.entry; u=returned
+        }
     }
     loc:=state_input_source(p,r)
     if u.call!=0 && r.kind!=.Alias {
@@ -226,7 +235,8 @@ state_input_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
         label=strings.trim_space(src[start:end])
     }
     if r.kind==.Alias { return label,fmt.tprintf("Alias in %s",d.name) }
-    if u.reason!=.None { detail=state_reason_label(u.reason) }
+    if u.result!=0 { detail=fmt.tprintf("Returns alias · %s · result %d",d.name,u.result) }
+    else if u.reason!=.None { detail=state_reason_label(u.reason) }
     else if u.call!=0 {
         callee:=v.index.parameters[v.index.calls[u.call-1].callee].key
         detail=fmt.tprintf("Call %s.%s(%s)",callee.entry.package_name,callee.entry.name,callee.entry.params[callee.position].name)

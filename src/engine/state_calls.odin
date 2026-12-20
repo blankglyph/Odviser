@@ -4,7 +4,7 @@ import "base:runtime"
 import ast "core:odin/ast"
 import "core:time"
 
-State_Argument :: struct { expr:^ast.Call_Expr, key:State_Parameter_Key }
+State_Argument :: struct { expr:^ast.Call_Expr, key:State_Parameter_Key, outputs:[]^State_Alias }
 State_Parameter_Call :: struct { expr:^ast.Call_Expr, callee:int }
 
 // Match only a terminal operand to a formal. In f(g(p)), p belongs to g.
@@ -15,11 +15,13 @@ state_call_argument :: proc(r:^State_Reader,call:^ast.Call_Expr,target:^Catalog_
     position:=cleanup_argument_position(target.params[:],nil,i,label)
     if position<0 { return false }
     old:=r.reason; r.reason=.Call; defer r.reason=old
-    state_call_operand(r,{call,{target,position}},memory_argument(arg))
+    state_operand(r,{expr=call,key={target,position}},memory_argument(arg))
     return true
 }
 
-state_call_operand :: proc(r:^State_Reader,argument:State_Argument,expr:^ast.Expr) {
+// An argument and an explicit return both transfer just their terminal
+// value. Only a return has a nonzero result slot.
+state_operand :: proc(r:^State_Reader,argument:State_Argument,expr:^ast.Expr,result:u16=0) {
     if expr==nil { return }
     source:=ast.unparen_expr(expr)
     if source==nil { state_parameter_incomplete(r,expr); return }
@@ -27,15 +29,15 @@ state_call_operand :: proc(r:^State_Reader,argument:State_Argument,expr:^ast.Exp
     case ^ast.Ternary_If_Expr:
         state_walk(r,n.cond)
         old:=r.conditional; r.conditional=true
-        state_call_operand(r,argument,n.x); state_call_operand(r,argument,n.y)
+        state_operand(r,argument,n.x,result); state_operand(r,argument,n.y,result)
         r.conditional=old
         return
     case ^ast.Ternary_When_Expr:
         scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
         choice:=body_when_choice(&scope,n.cond)
         old:=r.conditional; r.conditional=old || choice==.Unknown
-        if choice!=.No { state_call_operand(r,argument,n.x) }
-        if choice!=.Yes { state_call_operand(r,argument,n.y) }
+        if choice!=.No { state_operand(r,argument,n.x,result) }
+        if choice!=.Yes { state_operand(r,argument,n.y,result) }
         r.conditional=old
         return
     }
@@ -46,7 +48,7 @@ state_call_operand :: proc(r:^State_Reader,argument:State_Argument,expr:^ast.Exp
         if source==nil { state_parameter_incomplete(r,expr); return }
     }
     #partial switch _ in source.derived {
-    case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Slice_Expr:
+    case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Slice_Expr,^ast.Call_Expr:
     case: state_walk(r,expr); return
     }
 
@@ -54,6 +56,12 @@ state_call_operand :: proc(r:^State_Reader,argument:State_Argument,expr:^ast.Exp
     if kind==.Address { v.alias=state_alias_watch(r,v,source) }
     state_record_site(r,v,kind)
     if v.token==nil { v.token=source } // a subslice's receiver was already emitted
+    if result!=0 {
+        if kind==.Address || v.typ.pointers>0 || v.typ.is_slice {
+            state_parameter_use(r,v,kind,result=result)
+        } else { state_parameter_use(r,v,kind) }
+        return
+    }
     id:u32
     if (v.root==.Parameter || v.alias!=nil) && (kind==.Address || v.typ.pointers>0 || v.typ.is_slice) {
         append(&r.b.arguments,argument)
@@ -308,7 +316,7 @@ state_mutator_argument :: proc(r:^State_Reader,callee,arg:^ast.Expr,i:int) -> bo
         kind=.Address
     }
     #partial switch _ in source.derived {
-    case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr:
+    case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr,^ast.Call_Expr:
     case: return false
     }
     t:=state_infer(r,operand)

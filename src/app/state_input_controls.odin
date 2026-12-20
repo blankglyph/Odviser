@@ -117,6 +117,7 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     d:=param.key.entry
     ui.layout_row(ctx,{-83-ctx.style.spacing,82},28)
     name:=fmt.tprintf("%s  ·  %s.%s(%s)",state_effect_label(param.effect),d.package_name,d.name,p.key.field)
+    if param.returns_alias { name=fmt.tprintf("%s  ·  Returns alias",name) }
     state_line(ctx,name,ui.layout_next(ctx),.ACCENT)
     if button(ctx,"Refresh") { refresh_index(a); return }
     state_scope_line(ctx,p.result.scope)
@@ -124,7 +125,8 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     row(ctx,22)
     desc:="No writes found through this input in the active scope."
     if v.uses {
-        if param.effect!=.Read_Only { desc="Local uses and arguments in this procedure." }
+        if param.effect==.Read_Only && param.returns_alias { desc="No writes found here. Callers can write through the returned reference." }
+        else if param.effect!=.Read_Only { desc="Local uses and arguments in this procedure." }
         else if len(param.uses)==0 { desc="No uses found in the active scope." }
     } else if trace.more {
         desc=fmt.tprintf("Showing %d calls · Select the last row to continue",len(trace.hops))

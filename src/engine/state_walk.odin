@@ -106,6 +106,13 @@ state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
         if n.is_using && typ.record==nil { state_gap(r,n,"Unknown using declaration type") }
     }
     old:=r.reason; r.reason=.Alias; defer r.reason=old
+    if outputs,tuple:=state_tuple(r,n.values[:],len(bindings)); tuple {
+        for output,i in outputs {
+            if bindings[i].path!="_" { bindings[i].alias=output }
+        }
+        append(&r.locals,..bindings)
+        return
+    }
     for rhs,i in n.values {
         if i>=len(bindings) { state_walk(r,rhs); continue }
         v:=&bindings[i]
@@ -141,6 +148,18 @@ state_assignment :: proc(r:^State_Reader,n:^ast.Assign_Stmt) {
     pending:[]Binding
     parallel:=r.first_parameter<len(r.b.parameters) && n.op.text=="=" && len(n.lhs)==len(n.rhs)
     old:=r.reason; defer r.reason=old
+    r.reason=.Store
+    if outputs,tuple:=state_tuple(r,n.rhs[:],len(n.lhs)); tuple {
+        for output,i in outputs {
+            if name_of(n.lhs[i])=="_" { continue }
+            if slot:=state_alias_slot(r,n.lhs[i]); slot>=0 {
+                state_alias_assign(r,slot,output,n)
+            } else {
+                state_alias_link(r,output,nil,{token=n.rhs[0],reason=.Store,via_alias=true})
+            }
+        }
+        return
+    }
     for rhs,i in n.rhs {
         if parallel {
             if slot:=state_alias_slot(r,n.lhs[i]); slot>=0 {
@@ -295,9 +314,22 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
     case ^ast.Return_Stmt:
         r.returns+=1
         old:=r.reason; r.reason=.Return; defer r.reason=old
+        if outputs,tuple:=state_tuple(r,n.results[:],len(r.entry.results)); tuple {
+            for output,i in outputs {
+                t:=state_result_type(r.b,r.entry,i)
+                if !r.result_access && (t.pointers>0 || t.is_slice) && i<int(max(u16)) {
+                    state_alias_link(r,output,nil,{token=n.results[0],result=u16(i+1),via_alias=true,conditional=r.conditional,deferred=r.deferred})
+                } else { state_alias_link(r,output,nil,{token=n.results[0],reason=.Return,via_alias=true}) }
+            }
+            state_alias_exit(r)
+            return nil
+        }
         for x,i in n.results {
+            t:=state_result_type(r.b,r.entry,i)
             if _,ok:=ast.unparen_expr(x).derived.(^ast.Comp_Lit); ok {
-                state_rhs(r,x,{typ=state_result_type(r.b,r.entry,i),root=.Temporary,path="return",offset=x.pos.offset})
+                state_rhs(r,x,{typ=t,root=.Temporary,path="return",offset=x.pos.offset})
+            } else if !r.result_access && (t.pointers>0 || t.is_slice) && i<int(max(u16)) && len(n.results)==len(r.entry.results) && r.first_parameter<len(r.b.parameters) {
+                state_operand(r,{},x,u16(i+1))
             } else { state_walk(r,x) }
         }
         state_alias_exit(r)

@@ -21,10 +21,12 @@ State_Reader :: struct {
     locals:[dynamic]State_Value,
     conditional,deferred:bool,
     returns:int,
+    result_access:bool,
     first_parameter:int,
     reason:State_Parameter_Reason,
     flow:State_Alias_Flow,
     selector_call:^ast.Call_Expr,
+    outputs:[dynamic][]^State_Alias,
 }
 
 state_gap :: proc(r:^State_Reader,node:^ast.Node,reason:string) {
@@ -37,6 +39,9 @@ state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil) -> (State_Val
         local:=&r.locals[i]
         if local.path==name {
             v:=local^
+            // A defer or a saved address can observe a named result after
+            // the return expression assigns it. Keep that escape unresolved.
+            if use!=nil && v.root==.Result { r.result_access=true }
             if use!=nil && r.deferred { v.alias=state_alias_watch(r,v,use) }
             return v,true
         }
@@ -123,7 +128,7 @@ state_choice :: proc(r:^State_Reader,expr,left,right:^ast.Expr,emit:bool,depth:i
 // With emit=false this is a side-effect-free type lookup. Otherwise evaluate
 // each receiver, index and call argument once, leaving the final access to the
 // caller. Selecting an inline subfield doesn't read the entire enclosing value.
-state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=false) -> State_Value {
+state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=false,tuple:^[]^State_Alias=nil) -> State_Value {
     if x==nil { return {} }
     if depth>64 {
         if emit { state_gap(r,x,"Expression nesting limit"); state_parameter_incomplete(r,x) }
@@ -265,14 +270,30 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
             }
             if emit { state_walk(r,n.expr) }
         }
+        v:=State_Value{typ=typ,root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
         if emit {
+            first:=len(b.arguments)
             for arg,i in args {
                 if mutator && state_mutator_argument(r,callee,arg,i) { continue }
                 if target!=nil && r.first_parameter<len(b.parameters) && state_call_argument(r,n,target,arg,i) { continue }
                 state_parameter_walk(r,arg,reason)
             }
+            if target!=nil && first<len(b.arguments) && len(target.results)>0 {
+                outputs:=state_call_outputs(r,n,target,typ,first)
+                if tuple!=nil { tuple^=outputs }
+                if len(outputs)>0 {
+                    v.alias=outputs[0]
+                    if v.alias!=nil { v.token=n }
+                    if tuple==nil {
+                        // No consumer for additional results in this context.
+                        for output in outputs[1:] {
+                            state_alias_link(r,output,nil,{token=n,reason=.Unsupported,via_alias=true})
+                        }
+                    }
+                }
+            }
         }
-        return {typ=typ,root=.Temporary,path=source_slice(r.entry.file,n),offset=n.pos.offset}
+        return v
     case ^ast.Comp_Lit:
         v:=State_Value{typ=state_type(b,r.entry,n.type),root=.Temporary,path=source_slice(r.entry.file,n.type),offset=n.pos.offset}
         if emit { state_literal(r,n,v) }

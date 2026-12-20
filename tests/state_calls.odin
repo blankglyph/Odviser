@@ -173,15 +173,19 @@ state_call_scope_and_opaque_targets :: proc(t:^testing.T) {
     testing.expect(t,os.make_directory(model)==nil)
     testing.expect(t,os.write_entire_file(e.join_path(model,"store.odin"),`package model
 write :: proc(p:^int) { p^ = 3 }
+identity :: proc(p:^int) -> ^int { return p }
 `)==nil)
     testing.expect(t,os.write_entire_file(e.join_path(root,"extra_test.odin"),`package probe
 test_write :: proc(p:^int) { p^ = 2 }
+test_id :: proc(p:^int) -> ^int { return p }
 `)==nil)
     testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),`package probe
 import m "deps:model"
 foreign import c "system:c"
 foreign c { external :: proc(p:^int) --- }
 dependency :: proc(p:^int) { m.write(p) }
+imported_result :: proc(p:^int) { m.identity(p)^ = 3 }
+test_result :: proc(p:^int) { test_id(p)^ = 3 }
 extra :: proc(p:^int) { test_write(p) }
 native :: proc(p:^int) { external(p) }
 missing :: proc(p:^int) { unavailable(p) }
@@ -193,14 +197,15 @@ unmodeled :: proc(p:[]int, q:[]int) { copy(p,q) }
     for deps in ([2]bool{false,true}) {
         for tests in ([2]bool{false,true}) {
             idx:=e.build_state_index(&c,{include_dependencies=deps,include_tests=tests})
-            for name in ([]string{"dependency","extra","native","missing","unmodeled"}) {
+            for name in ([]string{"dependency","extra","native","missing","unmodeled","imported_result","test_result"}) {
                 d:=state_fixture_entry(&c,"probe",name)
                 p,status:=e.state_parameter_query(&idx,{d,0})
                 if !testing.expectf(t,status==.Ready,"%s missing",name) { continue }
                 resolved:=name=="dependency" && deps || name=="extra" && tests
-                want:=e.State_Parameter_Effect.Indirect if resolved else e.State_Parameter_Effect.Unknown
+                returned:=name=="imported_result" && deps || name=="test_result" && tests
+                want:=e.State_Parameter_Effect.Direct if returned else .Indirect if resolved else .Unknown
                 testing.expectf(t,p.effect==want,"%s got %v, want %v",name,p.effect,want)
-                if !resolved { testing.expect(t,len(p.uses)==1 && p.uses[0].reason==.Call) }
+                if !resolved && !returned { testing.expect(t,len(p.uses)==1 && p.uses[0].reason==.Call) }
             }
         }
     }

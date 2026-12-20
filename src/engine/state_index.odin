@@ -167,7 +167,7 @@ state_parent_writes :: proc(index:^State_Index,owner:^Catalog_Entry) -> [dynamic
 
 State_Builder :: struct {
     c:^Catalog, options:State_Options,
-    parameters:[dynamic]State_Parameter_Draft,
+    parameters:[dynamic]^State_Parameter_Draft, // stable across delayed return edges
     arguments:[dynamic]State_Argument,
     alias_arena:mem.Dynamic_Arena,
     aliases:runtime.Allocator,
@@ -271,6 +271,8 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         choice:=choices[entry.source] if entry.conditional else Body_When_Choice.Yes
         if choice!=.No { state_scan_entry(&b,&entry,choice==.Unknown) }
     }
+    if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
+    state_solve_returns(&b)
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
     if profile!=nil { profile.scan=time.tick_since(tick); tick=time.tick_now() }
     // Order pointers in scratch, then copy each complete site only once.

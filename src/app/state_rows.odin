@@ -7,7 +7,7 @@ import "core:strings"
 import e "../engine"
 
 State_Filters :: struct { writes,reads,initializers,addresses,local,gaps:bool }
-State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion, Binding, Use, Alias, Hop, More, Caller }
+State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion, Binding, Use, Alias, Returned, Hop, More, Caller }
 State_Row :: struct {
     kind:State_Row_Kind,
     index:int, // group (-1 for package), occurrence, gap or exclusion
@@ -81,7 +81,7 @@ state_row_source :: proc(p:^State_Page,row:State_Row) -> e.Source_Location {
     switch row.kind {
     case .Site: return p.result.occurrences[row.index].site.source
     case .Candidate,.Gap: return p.result.project_gaps[row.index].source
-    case .Binding,.Use,.Alias,.Hop,.Caller: return state_input_source(p,row)
+    case .Binding,.Use,.Alias,.Returned,.Hop,.Caller: return state_input_source(p,row)
     case .Group,.Exclusion,.More:
     }
     return {}
@@ -143,7 +143,7 @@ state_site_text :: proc(row:e.State_Occurrence) -> (code,detail:string) {
 state_row_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
     q:=&p.result
     switch r.kind {
-    case .Binding,.Use,.Alias,.Hop,.More,.Caller: label,detail=state_input_text(p,r)
+    case .Binding,.Use,.Alias,.Returned,.Hop,.More,.Caller: label,detail=state_input_text(p,r)
     case .Group:
         d:=state_group(p,r.index).entry
         label="Package initialization" if d==nil else fmt.tprintf("%s.%s",d.package_name,d.name)

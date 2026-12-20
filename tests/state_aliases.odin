@@ -36,7 +36,7 @@ check_alias_inputs :: proc(t:^testing.T,c:^e.Catalog) {
         {"copy_slice",{.Direct},"data[:][]","s[0] +=",.None},
         {"slice_alias",{.Direct},"[:][]","n^ =",.None},
         {"store_ptr",{.Unknown},"","",.Store},
-        {"return_ptr",{.Unknown},"","",.Return},
+        {"return_ptr",{.Read_Only},"","",.None},
         {"container",{.Unknown},"","",.Store},
         {"invoke",{.Unknown},"","",.Call},
         {"mixed",{.Direct,.Unknown},"value","a.value =",.Store},
@@ -57,6 +57,7 @@ check_alias_inputs :: proc(t:^testing.T,c:^e.Catalog) {
             p,status:=e.state_parameter_query(&idx,{d,i})
             if !testing.expectf(t,status==.Ready && p!=nil,"%s[%d] missing",x.name,i) { continue }
             testing.expectf(t,p.effect==want,"%s[%d] got %v, want %v",x.name,i,p.effect,want)
+            testing.expect_value(t,p.returns_alias,x.name=="return_ptr")
             stores,gaps,addresses:=0,0,0
             for u in p.uses {
                 if u.kind==.Address { addresses+=1 }

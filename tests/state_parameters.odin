@@ -89,8 +89,8 @@ check_parameter_inputs :: proc(t:^testing.T,c:^e.Catalog,left:bool) {
         {"alias_type",0,.Direct,.Write,"value",.None},
         {"shadow",0,.Read_Only,.Read,"value",.None},
         {"select_target",int(!left),.Direct,.Write,"value",.None},
-        {"keep",0,.Unknown,.Read,"",.Return},
-        {"forward",0,.Unknown,.Read,"",.None},
+        {"keep",0,.Read_Only,.Read,"",.None},
+        {"forward",0,.Read_Only,.Read,"",.None},
         {"forward",1,.Read_Only,.Read,"value",.None},
         {"take",0,.Unknown,.Read,"",.Store},
         {"take",1,.Direct,.Write,"link",.None},
@@ -115,11 +115,9 @@ check_parameter_inputs :: proc(t:^testing.T,c:^e.Catalog,left:bool) {
                 testing.expect_value(t,u.path[1].field.owner.name,"Cell")
             }
         }
+        if x.name=="keep" { testing.expect(t,p.returns_alias && u.result==1) }
         if x.name=="mixed" || x.name=="forward" && x.position==0 {
-            trace:=e.state_parameter_explain(&idx,p.key,.Unknown)
-            if testing.expect_value(t,len(trace.hops),2) {
-                testing.expect_value(t,trace.hops[1].use.reason,e.State_Parameter_Reason.Return)
-            }
+            testing.expect(t,!p.returns_alias && p.proof[.Unknown].use==0)
         }
         if x.name=="compare" { testing.expect_value(t,len(p.uses),1+x.position) }
         if x.name=="shadow" { testing.expect_value(t,len(p.uses),1) }
