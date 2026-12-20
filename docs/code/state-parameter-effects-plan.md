@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 2 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 3 will propagate effects through calls.
+Phases 0 through 3 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 4 will bring parameter labels and explanations to the desktop.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -58,7 +58,7 @@ Each phase includes its tests and a comparison against both its predecessor and 
 
 ### 4. Expose explanations in State Explorer and Visual Code · 2–5 days
 
-- Add a parameter query alongside [direct queries](../../src/engine/state_query.odin). Show labels on procedure inputs and a navigable explanation in State Explorer. Separate **Through calls** from direct writer counts. Enable field-specific attribution only when the path is resolved. Never count a caller as a direct store or infer that every instance of a field changed.
+- Use the [parameter query](../../src/engine/state_parameters.odin) and [explanations](../../src/engine/state_calls.odin) alongside [direct queries](../../src/engine/state_query.odin). Show labels on procedure inputs and a navigable explanation in State Explorer. Separate **Through calls** from direct writer counts. Enable field-specific attribution only when the path is resolved. Never count a caller as a direct store or infer that every instance of a field changed.
 - Use the [existing lazy worker and shared index](../../src/app/state_explorer.odin). Let users request analysis from a parameter. Show pending or unavailable until ready. Reuse results across tabs. Invalidate on catalog or scope changes. Keep Memory preload independent.
 - **Correctness** — Extend [desktop tests](../../src/app/state_explorer_test.odin) for all four labels, keyboard navigation from alias to call to store, unknown reasons, filter changes, cached syntax, cancellation, refresh, project switch and restored tabs. Edit a callee from read-only to writing and back. Verify stale badges clear immediately and the new result reaches callers.
 - **Performance** — Extend [the desktop benchmark](../../src/app/state_bench_test.odin) to time first label, second tab and first explanation separately. Keep the existing `Job.exit_code` six-store check. Verify one shared build, zero extra queries on idle frames and no State request from unrelated browsing. Measure explanation expansion on a deep chain with a bounded initial page.
