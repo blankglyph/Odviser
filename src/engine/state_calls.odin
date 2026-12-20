@@ -103,6 +103,11 @@ state_call_prefer :: proc(p:^State_Parameter,a,b:State_Call_Proof) -> bool {
     if b.use==0 || a.distance!=b.distance { return b.use==0 || a.distance<b.distance }
     x,y:=p.uses[a.use-1].token,p.uses[b.use-1].token
     if x!=nil && y!=nil && x.pos.offset!=y.pos.offset { return x.pos.offset<y.pos.offset }
+    // A builtin can write the header and backing elements at one token.
+    // Prefer the header regardless of alias edge insertion order.
+    if x==y && len(p.uses[a.use-1].path)!=len(p.uses[b.use-1].path) {
+        return len(p.uses[a.use-1].path)<len(p.uses[b.use-1].path)
+    }
     if a.use!=b.use { return a.use<b.use }
     return a.next<b.next
 }
@@ -284,4 +289,49 @@ state_parameter_append :: proc(index:^State_Index,result:^State_Parameter_Explan
     result.next_parameter=p
     result.next_key=p.key
     result.next_proof=proof
+}
+
+// Only the unshadowed Odin builtins listed in state_value reach here.
+// Match the array destination only. Other operands (including a pointer
+// appended to a container) keep the ordinary conservative call treatment.
+state_mutator_argument :: proc(r:^State_Reader,callee,arg:^ast.Expr,i:int) -> bool {
+    if field,named:=arg.derived.(^ast.Field_Value); named {
+        if name_of(field.field)!="array" { return false }
+    } else if i!=0 { return false }
+    operand:=ast.unparen_expr(memory_argument(arg))
+    if operand==nil { return false }
+    source:=operand
+    kind:=State_Access_Kind.Read
+    if ref,ok:=operand.derived.(^ast.Unary_Expr); ok && ref.op.text=="&" {
+        source=ast.unparen_expr(ref.expr)
+        if source==nil { return false }
+        kind=.Address
+    }
+    #partial switch _ in source.derived {
+    case ^ast.Ident,^ast.Selector_Expr,^ast.Deref_Expr,^ast.Index_Expr:
+    case: return false
+    }
+    t:=state_infer(r,operand)
+    if !t.is_dynamic || t.pointers!=1 { return false }
+
+    old:=r.reason; r.reason=.Call; defer r.reason=old
+    v:=state_value(r,source,true,address=kind==.Address)
+    if kind==.Address { v.alias=state_alias_watch(r,v,source) }
+    // Keep ordinary State sites identical, including address-taking.
+    state_record_site(r,v,kind)
+    r.reason=.None
+    state_parameter_use(r,v,kind)
+    if kind==.Read {
+        state_parameter_step(r,&v,{kind=.Dereference})
+        v.typ.pointers-=1
+    }
+    v.token=callee
+    state_parameter_use(r,v,.Read_Write)
+    // clear changes only length. Appends and removals may also overwrite
+    // shared backing elements even when the header was copied locally.
+    if !t.fixed && name_of(callee)!="clear" {
+        state_parameter_step(r,&v,{kind=.Element})
+        state_parameter_use(r,v,.Read_Write)
+    }
+    return true
 }

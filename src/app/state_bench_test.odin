@@ -138,7 +138,13 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         label:=time.duration_milliseconds(time.tick_since(start))
         if !testing.expectf(t,p.inputs.parameter!=nil && p.inputs.effect==.Indirect && map_test_text(a,"Indirect mutation",false),"Parameter result %s",p.error) { return }
         trace:=&p.inputs.traces[.Indirect]
-        if !testing.expect(t,trace.more==deep && len(trace.hops)==(STATE_INPUT_PAGE if deep else 3)) { return }
+        if !testing.expect(t,trace.more==deep && len(trace.hops)==(STATE_INPUT_PAGE if deep else 2)) { return }
+        if !deep {
+            last:=trace.hops[1]
+            owner:=last.parameter.key.entry
+            testing.expect(t,owner.name=="body_link" && last.use.kind==.Read_Write &&
+                e.source_slice(owner.file,last.use.token)=="append" && state_path_text(trace.path[:])==".graph.links")
+        }
         if capture!="" { _=os.write_entire_file(e.cat(capture,"-input.png"),gfx.screenshot_png()) }
         for _ in 0..<20 { ui_frame(a) }
         testing.expect(t,v.builds==1 && v.queries==1 && v.explanations==1)

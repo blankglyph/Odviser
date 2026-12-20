@@ -38,7 +38,7 @@ class StateBenchTests(unittest.TestCase):
         def measure(exe, project, mode, inputs):
             i = mocked.call_count
             return dict(mode=mode, builds=1, queries=2, badge_queries=2, syntax_pending=mode == "cached",
-                        hops=32 if inputs == "deep" else 3, first_label_ms=i, second_input_ms=2, explanation_ms=1)
+                        hops=32 if inputs == "deep" else 2, first_label_ms=i, second_input_ms=2, explanation_ms=1)
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
                 desktop, "measure_desktop", side_effect=measure) as mocked, mock.patch.object(
@@ -127,7 +127,7 @@ set :: proc() {
             self.assertFalse(Path(tmp, ".odviser").exists())
 
     def test_snapshot_identity_and_real_cache_hit(self):
-        for project in ("state_access", "state_query", "state_effects", "state_calls"):
+        for project in ("state_access", "state_query", "state_effects", "state_calls", "state_ranges", "state_mutators"):
             root = ROOT / "tests/fixtures" / project
             for target in ("linux_amd64", "windows_amd64"):
                 option = f"-target:{target}"

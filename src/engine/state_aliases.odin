@@ -431,10 +431,6 @@ state_range_element :: proc(r:^State_Reader,n:^ast.Range_Stmt,t:State_Type) -> ^
     // A fixed array lives in its owner. An address of a local array can
     // observe an assignment to that owner during the loop.
     if t.fixed { v.alias=state_alias_watch(r,v,source) }
-    if t.pointers>0 {
-        state_parameter_step(r,&v,{kind=.Dereference})
-        v.typ.pointers-=1
-    }
     state_parameter_step(r,&v,{kind=.Element})
     v.token=name
     v.typ=t.element^

@@ -231,6 +231,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
         args:=n.args
         reason:=State_Parameter_Reason.Call
         target:^Catalog_Entry
+        mutator:=false
         // Odin parses (^pkg.Type)(raw) as a call with a type callee.
         #partial switch _ in callee.derived {
         case ^ast.Pointer_Type,^ast.Multi_Pointer_Type:
@@ -247,6 +248,8 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
                     case "type_of","size_of","align_of","offset_of","offset_of_member","typeid_of":
                         return {} // compile-time operands, not runtime reads
                     case "len","cap": reason=.None
+                    case "append","clear","ordered_remove","unordered_remove","remove_range":
+                        mutator=n!=r.selector_call && r.first_parameter<len(b.parameters)
                     case "make","new":
                         if len(args)>0 {
                             typ=state_type(b,r.entry,args[0])
@@ -260,6 +263,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
         }
         if emit {
             for arg,i in args {
+                if mutator && state_mutator_argument(r,callee,arg,i) { continue }
                 if target!=nil && r.first_parameter<len(b.parameters) && state_call_argument(r,n,target,arg,i) { continue }
                 state_parameter_walk(r,arg,reason)
             }

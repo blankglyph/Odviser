@@ -77,6 +77,12 @@ state_parameter_declare :: proc(r:^State_Reader,v:State_Value,position:int) {
 // access (notably a using statement), so never append into a shared prefix.
 state_parameter_step :: proc(r:^State_Reader,v:^State_Value,step:State_Parameter_Step) {
     if v.root!=.Parameter && v.alias==nil || r.first_parameter==len(r.b.parameters) { return }
+    // Implicitly indexing through ^[]T crosses both the pointer and
+    // the slice. Only the first crossing is local for &copied_slice.
+    if (step.kind==.Element || step.kind==.Slice) && v.typ.pointers>0 && v.typ.element!=nil {
+        state_parameter_step(r,v,{kind=.Dereference})
+        v.typ.pointers-=1
+    }
     context.allocator=r.b.aliases if v.alias!=nil else context.allocator // local paths only live through the solve
     profile:=r.b.options.parameter_profile
     start:time.Tick

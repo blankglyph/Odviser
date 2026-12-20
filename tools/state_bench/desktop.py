@@ -45,8 +45,11 @@ def measure_inputs(out, exe, project, dataset, repeats):
         samples = []
         for i in range(repeats + 2):
             row = measure_desktop(exe, source, mode, inputs)
-            if (row["builds"], row["queries"], row["hops"], row["syntax_pending"]) != (
-                    1, 2, 32 if label == "deep" else 3, mode == "cached") or not row["badge_queries"]:
+            # Each compiled benchmark checks its exact witness. Phase 5
+            # reaches body_link's append one call before the Phase 4 store.
+            allowed = (32,) if label == "deep" else (2, 3)
+            if (row["builds"], row["queries"], row["syntax_pending"]) != (
+                    1, 2, mode == "cached") or row["hops"] not in allowed or not row["badge_queries"]:
                 raise ValueError(f"Unexpected input lifecycle: {row}")
             pairs.emit(out, workload="inputs-"+label, dataset=data, repeat=i+1,
                        warmup=i < 2, inputs=row)

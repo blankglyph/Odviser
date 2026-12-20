@@ -8,7 +8,7 @@ State_Type :: struct {
     record:^Catalog_Entry,
     pointers:int,
     element,map_key:^State_Type,
-    fixed,is_slice,scalar:bool,
+    fixed,is_slice,is_dynamic,scalar:bool,
 }
 State_Member :: struct {
     target:State_Target,
@@ -81,8 +81,8 @@ state_type :: proc(b:^State_Builder,scope:^Catalog_Entry,x:^ast.Expr,depth:=0) -
         elem:^ast.Expr
         #partial switch a in ast.unparen_expr(x).derived {
         case ^ast.Array_Type: elem=a.elem; t.fixed=a.len!=nil; t.is_slice=a.len==nil
-        case ^ast.Dynamic_Array_Type: elem=a.elem
-        case ^ast.Fixed_Capacity_Dynamic_Array_Type: elem=a.elem; t.fixed=true
+        case ^ast.Dynamic_Array_Type: elem=a.elem; t.is_dynamic=true
+        case ^ast.Fixed_Capacity_Dynamic_Array_Type: elem=a.elem; t.fixed=true; t.is_dynamic=true
         case ^ast.Multi_Pointer_Type: elem=a.elem
         case ^ast.Map_Type:
             elem=a.value
