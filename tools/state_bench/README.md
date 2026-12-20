@@ -9,6 +9,8 @@ odin build tools/state_bench -o:speed -out:build/state-query
 ./build/state-query src engine.Job.exit_code
 ./build/state-query tests/fixtures/state_query state_query.State.mode
 ./build/state-query src --queries
+./build/state-query tests/fixtures/state_witnesses --field-examples:state_witnesses.Row.value
+./build/state-query src --field-timing
 ./build/state-query src --gaps
 ./build/state-query tests/fixtures/state_parameters --parameters
 ./build/state-query tests/fixtures/state_query '--parameter-trace:state_query.wake_sleepers[0]'
@@ -42,7 +44,7 @@ Named queries use the same `state_query` API available to the desktop. **All ins
 
 In **Visual Code**, select the procedure card or the **Inputs** node. In **Inspector → Parameter effects**, click **Analyze parameter**. The same action is available on a parameter declaration in **Source**. A State tab shows the result for the current build. Other procedure inputs show their labels while the index is available. Ordinary browsing leaves analysis idle. Closing the last State tab releases its index.
 
-**Uses** shows the declaration and local uses. **Direct write**, **Through calls** and **Unknown** show one example of each available kind. A local transfer appears as an alias row before its use. Use the arrow keys and **Enter** for a preview, or **Ctrl+Enter** for a Source tab. Select **Show next steps** to extend a long trace by up to 32 more hops. The field tab's **Through calls** view selects only complete examples ending at the exact declared field within the first 32 hops. A procedure can have other effects beyond the displayed examples. Field and global query counts remain direct.
+**Uses** shows the declaration and local uses. **Direct write**, **Through calls** and **Unknown** show one example of each available kind. A local transfer appears as an alias row before its use. Use the arrow keys and **Enter** for a preview, or **Ctrl+Enter** for a Source tab. Select **Show next steps** to extend a long trace by up to 32 more hops. A [field tab](#follow-calls-to-a-field) can show several paths through the same input. A procedure can have other effects beyond the displayed examples. Field and global query counts remain direct.
 
 Use `--parameters` to inspect named typed pointer and slice inputs. The first line contains counters and timings. Each header below it shows the parameter declaration, its zero-based position in the full input list and a label. Indented use lines give the source line and column, operation, field or element path and any uncertainty. For example, the [fixture](../../tests/fixtures/state_parameters/main.odin) contains `tuple(flag, a, b, c)`. Only `a` and `b` are direct writers. The two reads of `b` and `c` on the right side do not change `c`'s read-only result.
 
@@ -60,6 +62,20 @@ Use `'--parameter-trace:package.procedure[position]'` to expand one example of e
 The result concerns access through that input in the selected build scope. Another argument or a global may reference the same storage. The desktop continues to show direct field and global queries.
 
 A line marked `via_alias` gives a path relative to the original input. For example, in the [alias fixture](../../tests/fixtures/state_aliases/main.odin), `copy_inline` changes only a local field and a local array. In `copy_slice`, the slice still shares storage with the caller. Its write appears as `Read_Write.data[:][] via_alias`. A branch may give several inputs evidence at the same source location. Forwarding an alias to an unmodeled call gives `unknown=Call` at the argument. An unsupported return or store gives `Return` or `Store`. A tracking bound gives `Limit`.
+
+### Follow calls to a field
+
+```sh
+odin run tools/state_bench -- tests/fixtures/state_witnesses state_witnesses.Row.value
+odin run tools/state_bench -- tests/fixtures/state_witnesses --field-examples:state_witnesses.Row.value
+odin run tools/state_bench -- src --field-timing
+```
+
+The [fixture](../../tests/fixtures/state_witnesses/main.odin) has two direct writers of `Row.value`. The second command finds 16 examples from seven inputs. Four begin at `root.p`, whose default direct and indirect explanations both lead to `flag`. Select an example on a field tab to open that specific call chain. Closing the original tab keeps the explanation available. After a refresh the parameter tab resolves the input again and shows its default evidence.
+
+The [query](../../src/engine/state_witnesses.odin) requires a complete path ending at that declaration. A write to `values[0]` changes an element and does not end at the field slot `values`. The search keeps up to eight examples per input and 2,048 per field. A route can contain 31 calls and the store, with up to 16 composed path steps by default. A route never repeats an argument edge. The search also bounds intermediate paths and visits. `limited=true` corresponds to **Partial** in the field view. Even an empty search cannot establish read-only access.
+
+`--field-timing` runs 200 searches on a ready index. It samples field sites in source order with repetition, resets the result arena between requests and excludes rendering. Times are in microseconds. `examples` and `inputs` sum the results across all selections. `limited` counts selections that hit a bound.
 
 ### Returned aliases
 
@@ -144,7 +160,7 @@ The test starts after the catalog is available. It measures from pointer input t
 
 The Source and results frame samples measure CPU time before presentation for 20 idle frames. The test checks that idle frames add no State queries or builds. The JSONL file in `build/state-bench/` includes the dataset fingerprint, timing samples, syntax status and whether Memory was pending when results appeared.
 
-Add `--parameters` to `desktop.py` to time the first parameter label, second parameter tab and first uncached explanation on a ready index. These samples use the candidate alone after the direct comparisons. The project must contain the frozen `engine.body_input` procedure. The driver also creates a shuffled 10,000-call chain, checks that just 32 hops appear initially and extends that explanation by one page. Two warm-ups per workload are excluded from medians and quartiles.
+Add `--parameters` to `desktop.py` to time the first parameter label, second parameter tab and first uncached explanation on a ready index. These samples use the candidate alone after the direct comparisons. On Phase 9 builds the test also opens **Through calls** on `engine.Node.inputs`, returns to direct sites, reopens the cached results, and selects a second route from one input. The three extra measurements are `field_first_ms`, `field_cached_ms` and `field_open_ms`. The project must contain the frozen `engine.body_input` procedure and `engine.Node.inputs` field. The driver also creates a shuffled 10,000-call chain, checks that just 32 hops appear initially and extends that explanation by one page. Two warm-ups per workload are excluded from medians and quartiles.
 
 ### Desktop smoke test on Odin core
 
@@ -163,7 +179,7 @@ SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
 
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md) · [Phase 8 results](../../docs/code/testing/state-effects-models.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md) · [Phase 8 results](../../docs/code/testing/state-effects-models.md) · [Phase 9 results](../../docs/code/testing/state-effects-witnesses.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 

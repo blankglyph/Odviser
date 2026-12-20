@@ -258,7 +258,9 @@ For `copy(dst, src)` on integer slices, **Direct write** on `dst` shows **Write 
 
 **Returns alias** means a procedure can return a pointer or slice into the input's storage. A helper that simply returns `p` can be read-only. A caller that runs `q := helper(p)` and writes `q.value = 1` has a direct mutation. Select the **Returns alias** row in the caller's explanation to see the helper's return statement.
 
-In the parameter tab, choose **Uses**, **Direct write**, **Through calls** or **Unknown** to inspect the available evidence. The first page shows up to 32 steps. Select **Show next steps** to continue. On a field tab, **Through calls** shows examples that end at that exact field declaration. It omits truncated paths and leaves the direct writer count unchanged.
+In the parameter tab, choose **Uses**, **Direct write**, **Through calls** or **Unknown** to inspect the available evidence. The first page shows up to 32 steps. Select **Show next steps** to continue.
+
+On a field tab, **Through calls** shows [up to eight examples per input](tools/state_bench/README.md#follow-calls-to-a-field) that end at the selected field declaration. If a helper writes both `flag` and `value`, you can follow the calls to either field. Each row identifies the first call and the final write. Click it or press **Enter** to open that exact path in a parameter tab. **Partial** means the search reached a limit. The direct writer count stays unchanged.
 
 Click a result or use **↑ / ↓** and **Enter** to preview its source. **Back** and **Forward** navigate the preview. **Ctrl+click** opens a separate Source tab. If a file changed, refresh the index before following the result. Saved tabs keep the project-relative declaration and member or parameter identity. Reopened searches wait for **Find state writers** or **Analyze parameter** before starting analysis.
 

@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 8 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core. [Phase 7](testing/state-effects-returns.md) follows returned pointers and slices into the caller. [Phase 8](testing/state-effects-models.md) adds explicit read and write rules for selected Odin builtins and core library calls.
+Phases 0 through 9 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core. [Phase 7](testing/state-effects-returns.md) follows returned pointers and slices into the caller. [Phase 8](testing/state-effects-models.md) adds explicit read and write rules for selected Odin builtins and core library calls. [Phase 9](testing/state-effects-witnesses.md) finds multiple call paths to a selected field.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -76,7 +76,7 @@ The [first two extensions](testing/state-effects-coverage.md) follow array and s
 - Profile preparation, the syntax walk, site sorting, storage for direct queries, parameter publication and call propagation separately. Reduce copying and retained storage while preserving direct results and the identities of steps in parameter paths.
 - Cross-check every inferred read-only input against the published sites, uses and outgoing calls. Add executable cases for both paths of short-circuit loop exits. Show uncertainty alongside known writes in the desktop.
 - Compare Phase 5 and the Phase 0 baseline on frozen inputs. Exercise the full Odin core library and review the desktop output on an external project. Keep the original Odviser budgets below separate from the larger stress workload.
-- See [the results and remaining limits](testing/state-effects-stabilization.md). Additional library models, multiple examples per field and explicit contracts remain separate follow-ups.
+- See [the results and remaining limits](testing/state-effects-stabilization.md). Later phases cover library models and multiple examples per field. Explicit contracts remain a separate follow-up.
 
 ### 7. Follow returned aliases
 
@@ -89,6 +89,12 @@ The [first two extensions](testing/state-effects-coverage.md) follow array and s
 - Rank call gaps on Odviser and Odin core. Check operand semantics against the compiler's runtime and core sources. Resolve library calls by package identity and builtins by unshadowed name. Keep opaque operands and possible reference escapes uncertain.
 - Identify each modeled read or write at the operation token. Preserve ordinary field and global writer counts. Show the operation in the desktop and benchmark driver.
 - Verify named and positional arguments, copied and shared storage, shadowed names, nested calls, returned aliases and callbacks. Audit read-only changes, compare workloads with Phases 7 and 0 and record [the results](testing/state-effects-models.md).
+
+### 9. Show multiple call paths to a field
+
+- Find writes to the exact selected field even when the shortest indirect example targets another field. Keep separate call sites and terminal writes. Apply the existing rules for aliases, returned references, copies and modeled operations.
+- Run the search on the first **Through calls** request in a field tab. Bound exploration and mark limited results. Open the selected chain in an independent parameter tab. Preserve direct counts, global queries and parameter classifications.
+- Check exact routes, declaration identity, recursive and branching graphs, forced limits, scope changes and tab lifetime. Measure the first search, cached display and route selection separately from indexing. Compare with Phases 8 and 0 in [the Phase 9 report](testing/state-effects-witnesses.md).
 
 ## Correctness gates for every phase
 
