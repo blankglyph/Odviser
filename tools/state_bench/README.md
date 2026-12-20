@@ -39,17 +39,21 @@ Named queries use the same `state_query` API available to the desktop. **All ins
 
 Use `--parameters` for the current phase's evidence on named typed pointers and slices. The first line contains counters and timings. Each header below it shows the parameter declaration, its zero-based position in the full input list and a label. Each indented line gives the source line and column, operation, field or element path and any uncertainty. For example, the [fixture](../../tests/fixtures/state_parameters/main.odin) contains `tuple(flag, a, b, c)`. Only `a` and `b` are direct writers. The two reads of `b` and `c` on the right side do not change `c`'s read-only result.
 
-| Label | Meaning in phase 1 |
+| Label | Meaning in phase 2 |
 | --- | --- |
-| `Direct` | At least one write through this input. Inspect other uses for uncertainty. |
+| `Direct` | At least one write through this input or a local alias. Inspect other uses for uncertainty. |
 | `Unknown` | No direct write was found, and at least one use remains unresolved. |
 | `Read_Only` | No writes or unresolved uses in this body. This includes unused inputs. |
 
-The result concerns access through that input in the selected build scope. Another argument or a global may reference the same storage. The engine keeps unresolved aliases, assignments, returns and calls visible. For example, `relay(p)` passes an alias to a writer and currently reports `Unknown`. The desktop continues to show direct field and global queries.
+The result concerns access through that input in the selected build scope. Another argument or a global may reference the same storage. The desktop continues to show direct field and global queries.
 
-Use `--parameter-timing` for the first line alone. `formals` counts supported inputs. `stores` counts write and read-modify-write sites, including whole-value stores. `unresolved` and the reason counters count uses, even for a parameter already known to be written. `addresses` can overlap unresolved uses. `parameter_bytes` counts allocations retained for the summary array, key map, uses and paths before allocator rounding.
+A line marked `via_alias` points to a use of a local and gives its path relative to the original input. For example, in the [alias fixture](../../tests/fixtures/state_aliases/main.odin), `copy_inline` changes only a local field and a local array. In `copy_slice`, the slice still shares storage with the caller. Its write appears as `Read_Write.data[:][] via_alias`. A branch may give several inputs evidence at the same source location. Forwarding an alias to an unmodeled call gives `unknown=Call` at the argument. Returning it or storing it elsewhere gives `Return` or `Store`. A tracking bound gives `Limit`.
 
-The Python runner's `--parameters` option adds separate instrumented runs for the new driver only. It excludes two warm-ups and saves the raw counters, collection and publication times, and the p95 of 200 source-ordered parameter queries. A workload with no supported inputs has zero lookups and a null p95 in the summary. Timers for collecting bindings, paths and uses include clock overhead. Use the paired uninstrumented builds to assess indexing cost. See [phase 1 measurements](../../docs/code/testing/state-effects-direct.md).
+Use `--parameter-timing` for the first line alone. `formals` counts supported inputs. `stores` counts write and read-modify-write evidence per input, including whole-value stores. `unresolved` and the reason counters count uses, even for a parameter already known to be written. `addresses` can overlap unresolved uses. `parameter_bytes` counts allocations retained for the summary array, key map, uses and paths before allocator rounding.
+
+`alias_edges` counts parameter bindings and connections between local values, including merge inputs. `alias_merges` counts joins and loop back edges. `largest_set` counts distinct origins at the busiest value. `limited_inputs` counts parameters with at least one limit hit, even if another path proves a write. `alias_peak_bytes` measures the peak allocation of the reusable alias arena, including spare blocks. `solve_ms` measures propagation after recording the edges.
+
+The Python runner's `--parameters` option adds separate instrumented runs for the new driver only. It excludes two warm-ups and saves the raw counters, collection and publication times, and the p95 of 200 source-ordered parameter queries. A workload with no supported inputs has zero lookups and a null p95 in the summary. Timers for collecting bindings, paths and uses include clock overhead. Use the paired uninstrumented builds to assess indexing cost. See [phase 2 measurements](../../docs/code/testing/state-effects-aliases.md).
 
 ## Test and benchmark
 
@@ -73,7 +77,7 @@ The Source and results frame samples measure CPU time before presentation for 20
 
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 
@@ -119,6 +123,19 @@ Before timing each engine workload, the runner compares both binaries on the sam
 
 The cached mode primes a private temporary cache, requires deferred syntax and attaches it before analysis. Both modes produce the same line format. Project files use relative paths, Odin collection files use the `odin/` prefix and other external paths keep their canonical identity. Rows cover diagnostic IDs, sites with source offsets and binding roots, selected targets, direct and replacement hits, possible destinations, procedure groups and package initializers. Queries include unused project fields. Their count can exceed the number of targets with a direct site.
 
+### Measure local aliases
+
+Use the same optimized binaries as the engine comparison. The candidate must report Phase 2 counters. This example assumes the builds are under `effects-2/pre` and `effects-2`.
+
+```sh
+out=build/state-bench/effects-2
+previous="$out/pre"
+python3 tools/state_bench/aliases.py --repeat 10 \
+  --compare "$previous/engine" "$out/engine" --revisions 065d90e 14bc1a8
+```
+
+The [generator](aliases.py) varies chain length from 10 to 10,000 assignments and branch width from 2 to 128 pointer inputs. Each workload has a matching control rooted in local storage. Both binaries process the same generated files. Before timing, the driver checks the candidate's labels, the default 16-origin bound and the existing direct captures. It writes paired samples and separate parameter profiles to `build/state-bench/alias-pairs-*.jsonl`.
+
 ### Generate call graphs
 
 ```sh
@@ -126,4 +143,4 @@ python3 tools/state_bench/effects.py build/chain-10000 chain 10000
 python3 tools/state_bench/effects.py build/cycle-read cycle 100 --seed 42 --read-only
 ```
 
-Choose an empty output directory. Size counts wrappers for `chain`, successive split/join layers for `diamond`, recursive members for `cycle`, and outgoing arms for `fanout`. Each wrapper introduces a local pointer alias. The generator writes `graph.odin` and `expected.json`. The latter contains each procedure's callees, expected label for argument zero, path and shortest distance to the writing leaf. A seed shuffles declaration order. Use `--read-only` to remove the only store. The expected labels assume full call propagation. Phase 1 reports the leaf's label and keeps each wrapper `Unknown` at its local alias.
+Choose an empty output directory. Size counts wrappers for `chain`, successive split/join layers for `diamond`, recursive members for `cycle`, and outgoing arms for `fanout`. Each wrapper introduces a local pointer alias. The generator writes `graph.odin` and `expected.json`. The latter contains each procedure's callees, expected label for argument zero, path and shortest distance to the writing leaf. A seed shuffles declaration order. Use `--read-only` to remove the only store. The expected labels assume full call propagation. Phase 2 reports the leaf's label and keeps each wrapper `Unknown` at the call through its local alias.

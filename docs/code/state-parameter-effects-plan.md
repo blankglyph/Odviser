@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 and 1 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 2 will follow local aliases.
+Phases 0 through 2 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 3 will propagate effects through calls.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
