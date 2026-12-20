@@ -175,7 +175,7 @@ state_alias_solve :: proc(r:^State_Reader) {
     }
 }
 
-state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:State_Parameter_Reason,call:u32,result:u16) {
+state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:State_Parameter_Reason,call:u32,result:u16,model:State_Model_Package) {
     reason:=problem
     if kind==.Write || kind==.Read_Write {
         if len(v.steps)==0 { return } // rebinding the local itself
@@ -184,7 +184,7 @@ state_alias_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,pro
     }
     if result==0 && reason==.None && len(v.steps)==0 && kind!=.Address { return }
     state_alias_link(r,v.alias,nil,{token=v.token,path=v.steps,kind=kind,reason=reason,
-        conditional=r.conditional,deferred=r.deferred,via_alias=true,call=call,result=result},state_reference(v.typ))
+        conditional=r.conditional,deferred=r.deferred,via_alias=true,call=call,result=result,origin={model=model}},state_reference(v.typ))
 }
 
 state_alias_merge :: proc(r:^State_Reader,a,b:^State_Alias,at:^ast.Node) -> ^State_Alias {

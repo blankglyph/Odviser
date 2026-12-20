@@ -128,7 +128,7 @@ set :: proc() {
             self.assertFalse(Path(tmp, ".odviser").exists())
 
     def test_snapshot_identity_and_real_cache_hit(self):
-        for project in ("state_access", "state_query", "state_effects", "state_calls", "state_ranges", "state_mutators"):
+        for project in ("state_access", "state_query", "state_effects", "state_calls", "state_ranges", "state_mutators", "state_models"):
             root = ROOT / "tests/fixtures" / project
             for target in ("linux_amd64", "windows_amd64"):
                 option = f"-target:{target}"
@@ -274,7 +274,7 @@ a file:1:6 pkg.f[0] p Read_Only
         self.assertEqual(set(profile), {"state_ms", "prepare_ms", "scan_ms", "sort_ms",
                                         "direct_ms", "publish_ms", "propagate_ms"})
         self.assertTrue(all(float(value) >= 0 for value in profile.values()))
-        for fixture in ("state_aliases", "state_calls", "state_parameters", "state_ranges", "state_mutators"):
+        for fixture in ("state_aliases", "state_calls", "state_parameters", "state_ranges", "state_mutators", "state_models"):
             source = ROOT / "tests/fixtures" / fixture
             audit = dict(field.split("=") for field in self.bench(source, "--audit-read-only").split())
             report = dict(field.split("=") for field in self.bench(source, "--parameter-timing").split())
@@ -284,6 +284,44 @@ a file:1:6 pkg.f[0] p Read_Only
             if fixture == "state_calls":
                 self.assertGreater(int(audit["calls"]), 0)
                 self.assertGreater(int(audit["local_copies"]), 0)
+
+    def test_library_models_and_evidence(self):
+        root = ROOT / "tests/fixtures/state_models"
+        for target in ("linux_amd64", "windows_amd64"):
+            option = f"-target:{target}"
+            report = self.bench(root, "--parameters", option)
+            self.assertIn("direct=22 read_only=13 unknown=9 indirect=2", report)
+            self.assertIn("model_reads=11 model_writes=25", report)
+            self.assertIn("Read[] model=builtin.copy", report)
+            self.assertIn("Read_Write.data[] via_alias deferred model=core:slice.swap", report)
+            self.assertIn("Read^ model=core:sync.atomic_load", report)
+            trace = self.bench(root, "--parameter-trace:state_models.forward[0]", option)
+            self.assertIn("Indirect hops=1 path=.data[]", trace)
+            self.assertIn("state_models.transfer[0] Write model=builtin.copy", trace)
+            trace = self.bench(root, "--parameter-trace:state_models.returned[0]", option)
+            self.assertIn("state_models.view[0] Return result=0", trace)
+            self.assertIn("Read_Write via_alias model=core:slice.reverse", trace)
+
+    def test_models_require_resolved_identity(self):
+        # A project package named slice can provide the exact same signatures.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / "slice"
+            package.mkdir()
+            (package / "user.odin").write_text("""package slice
+reverse :: proc(array:[]int) {}
+equal :: proc(a,b:[]int) -> bool { a[0]=b[0]; return true }
+""")
+            (root / "main.odin").write_text("""package probe
+import "slice"
+copy :: proc(dst,src:[]int) { src[0]=dst[0] }
+custom :: proc(a,b:[]int) { slice.reverse(a); _=slice.equal(b,a); copy(a,b) }
+""")
+            subprocess.run(["odin", "check", root, "-no-entry-point"], cwd=ROOT, check=True)
+            report = self.bench(root, "--parameters")
+            self.assertIn("probe.custom[0] a Read_Only", report)
+            self.assertIn("probe.custom[1] b Indirect", report)
+            self.assertIn("model_reads=0 model_writes=0", report)
 
     def test_returned_aliases_and_evidence(self):
         root = ROOT / "tests/fixtures/state_returns"

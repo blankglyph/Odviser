@@ -189,7 +189,7 @@ test_result :: proc(p:^int) { test_id(p)^ = 3 }
 extra :: proc(p:^int) { test_write(p) }
 native :: proc(p:^int) { external(p) }
 missing :: proc(p:^int) { unavailable(p) }
-unmodeled :: proc(p:[]int, q:[]int) { copy(p,q) }
+unmodeled :: proc(p:[]^int, q:[]^int) { copy(q,p) }
 `)==nil)
     cfg:=e.Config{}
     append(&cfg.collections,e.Collection{name="deps",path=library})

@@ -349,6 +349,31 @@ forward :: proc(r:^Row) { test_only(r) }
     }
 
     @test
+    state_model_navigation :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a,file:=state_fixture(t,`package probe
+transfer :: proc(dst,src:[]int) {
+    copy(dst,src)
+}
+`)
+        defer switch_test_close(a)
+        d:=state_input_entry(a,"transfer")
+        state_request(a,{parameter={d,0}}); service_editor_tab_request(a)
+        p:=await_state(t,a)
+        if !testing.expect(t,p.inputs.effect==.Direct && len(p.rows)==1) { return }
+        label,detail:=state_row_text(p,p.rows[0])
+        testing.expect(t,strings.contains(label,"copy(dst,src)") && strings.has_suffix(detail,":3 · Write · builtin.copy"))
+        state_activate_row(a,p,0,false); service_editor_tab_request(a)
+        testing.expect(t,a.source_location.file==file && a.source_view_target_line==3)
+        state_request(a,{parameter={d,1}}); service_editor_tab_request(a)
+        p=await_state(t,a)
+        ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+        testing.expect(t,p.inputs.effect==.Read_Only && map_test_text(a,"Read · builtin.copy",false))
+        testing.expect(t,a.state_explorer.builds==1 && a.state_explorer.queries==2)
+    }
+
+    @test
     state_return_navigation :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)

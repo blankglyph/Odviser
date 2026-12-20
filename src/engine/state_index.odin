@@ -174,6 +174,7 @@ State_Builder :: struct {
     locals:[dynamic]State_Value,
     sites:[dynamic]^State_Site, gaps:[dynamic]State_Gap,
     names:map[Catalog_Name]^Catalog_Entry,
+    libraries:map[string]State_Model_Package,
     globals:map[State_Global_Name]^ast.Expr,
     types:map[^Catalog_Entry]State_Type,
     fields:map[State_Target]State_Member,
@@ -263,6 +264,11 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         }
     }
     b.context_record=b.names[{import_destination(&c.analysis_settings,"","base:runtime"),"Context"}]
+    for pkg in State_Model_Package {
+        if pkg==.None || pkg==.Builtin { continue }
+        path:=import_destination(&c.analysis_settings,"",state_model_package(pkg))
+        if path!="" { b.libraries[path]=pkg }
+    }
     if profile!=nil { profile.prepare=time.tick_since(tick); tick=time.tick_now() }
     scope:=Projection_Options{include_dependencies=options.include_dependencies,include_tests=options.include_tests}
     for &entry in c.entries {

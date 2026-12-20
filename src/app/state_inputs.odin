@@ -247,7 +247,9 @@ state_input_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
         case .Write: action="Write"
         case .Read_Write: action="Read + write"
         }
-        detail=fmt.tprintf("%s · %s",action,d.name)
+        if u.model!=.None {
+            detail=fmt.tprintf("%s · %s.%s",action,e.state_model_package(u.model),e.source_slice(d.file,u.token))
+        } else { detail=fmt.tprintf("%s · %s",action,d.name) }
     }
     if u.conditional { detail=fmt.tprintf("%s · conditional",detail) }
     if u.deferred { detail=fmt.tprintf("%s · deferred",detail) }

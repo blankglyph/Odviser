@@ -17,13 +17,18 @@ State_Parameter_Step :: struct {
     through:bool, // crosses a reference, even in a copied record
     field:State_Target, // original declaring type and member, including promoted fields
 }
+// Share a byte so model evidence does not enlarge every use and alias edge.
+State_Parameter_Origin :: bit_field u8 {
+    projection:enum u8 { Value, Address, Local } | 2,
+    model:State_Model_Package | 3,
+}
 State_Parameter_Use :: struct {
     token:^ast.Node,
     path:[]State_Parameter_Step,
     kind:State_Access_Kind,
     reason:State_Parameter_Reason,
     conditional,deferred,via_alias:bool,
-    projection:enum u8 { Value, Address, Local },
+    using origin:State_Parameter_Origin,
     result:u16, // one-based pointer or slice result carrying this origin
     call:u32, // one-based argument while building, resolved call in the index
     returned:State_Return_Link,
@@ -52,6 +57,7 @@ State_Parameter_Profile :: struct {
     resolved,unresolved,visits,facts:int,
     edges,merges,largest,limits:int,
     returns,projections:int,
+    model_reads,model_writes:int,
     scratch:runtime.Allocator,
     storage:runtime.Allocator, // optional tracking wrapper over the index allocator
 }
@@ -114,10 +120,10 @@ state_parameter_field :: proc(r:^State_Reader,v:^State_Value,m:State_Member) {
 
 // Only the terminal use consumes the value. Reading a pointer to select a
 // scalar field doesn't forward the pointer. Taking an address isn't a store.
-state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:=State_Parameter_Reason.None,call:u32=0,result:u16=0) {
+state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind,problem:=State_Parameter_Reason.None,call:u32=0,result:u16=0,model:=State_Model_Package.None) {
     if v.token==nil || r.first_parameter==len(r.b.parameters) { return }
     if v.alias!=nil {
-        state_alias_use(r,v,kind,problem,call,result)
+        state_alias_use(r,v,kind,problem,call,result,model)
         return
     }
     if v.root!=.Parameter { return }
@@ -137,7 +143,7 @@ state_parameter_use :: proc(r:^State_Reader,v:State_Value,kind:State_Access_Kind
             }
         }
         use:=State_Parameter_Use{token=v.token,path=v.steps,kind=kind,reason=reason,
-            conditional=r.conditional,deferred=r.deferred,call=call,result=result}
+            conditional=r.conditional,deferred=r.deferred,call=call,result=result,origin={model=model}}
         if kind==.Address { use.projection=.Address }
         append(&p.uses,use)
         return
@@ -189,6 +195,9 @@ state_publish_parameters :: proc(b:^State_Builder,index:^State_Index,scratch:run
         uses=uses[len(draft.uses):]
         copy(p.uses,draft.uses[:])
         for &u in p.uses {
+            if u.model!=.None && profile!=nil {
+                if u.kind==.Read { profile.model_reads+=1 } else { profile.model_writes+=1 }
+            }
             if u.result!=0 {
                 p.returns_alias=true
                 if profile!=nil { profile.returns+=1 }

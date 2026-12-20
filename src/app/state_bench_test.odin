@@ -147,7 +147,7 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if input=="core" {
             last:=trace.hops[1]
             testing.expect(t,last.parameter.key.entry.name=="buffer_write" && last.use.kind==.Write &&
-                state_path_text(trace.path[:])==".last_read" && map_test_text(a,"Partial · Select Unknown",false))
+                state_path_text(trace.path[:])==".last_read" && p.inputs.parameter.proof[.Unknown].use==0)
         } else if !deep {
             last:=trace.hops[1]
             owner:=last.parameter.key.entry
@@ -188,10 +188,12 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
             testing.expect(t,page.more && len(page.hops)==2*STATE_INPUT_PAGE && len(trace.hops)==STATE_INPUT_PAGE)
         }
         if input=="core" {
-            state_bench_click(a,"Unknown"); ui_frame(a)
-            testing.expect(t,second.inputs.effect==.Unknown && len(second.inputs.traces[.Unknown].hops)>0 &&
-                map_test_text(a,"also has a known write",false))
-            if capture!="" { _=os.write_entire_file(e.cat(capture,"-unknown.png"),gfx.screenshot_png()) }
+            // The copy into b.buf is now modeled. Its byte source has no
+            // unresolved call and shows the builtin read under Uses.
+            state_request(a,{parameter={a.catalog.navigation.names[{pkg,"buffer_write"}],1}})
+            service_editor_tab_request(a); ui_frame(a)
+            testing.expect(t,state_page(a).inputs.effect==.Read_Only && map_test_text(a,"Read · builtin.copy",false))
+            if capture!="" { _=os.write_entire_file(e.cat(capture,"-copy.png"),gfx.screenshot_png()) }
             state_request(a,{parameter={a.catalog.navigation.names[{pkg,"buffer_length"}],0}})
             service_editor_tab_request(a); ui_frame(a)
             testing.expect(t,state_page(a).inputs.effect==.Read_Only && map_test_text(a,"Odin does not enforce",false))

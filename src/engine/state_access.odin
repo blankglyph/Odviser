@@ -240,13 +240,17 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
         args:=n.args
         reason:=State_Parameter_Reason.Call
         target:^Catalog_Entry
-        mutator:=false
+        model:State_Call_Model
+        analyze:=emit && n!=r.selector_call && r.first_parameter<len(b.parameters)
         // Odin parses (^pkg.Type)(raw) as a call with a type callee.
         #partial switch _ in callee.derived {
         case ^ast.Pointer_Type,^ast.Multi_Pointer_Type:
             typ=state_type(b,r.entry,callee)
         case:
             d:=state_unshadowed(r,callee)
+            if analyze && d!=nil && !d.conditional {
+                if pkg:=b.libraries[d.package_path]; pkg!=.None { model=state_library_model(pkg,d) }
+            }
             if d!=nil && d.kind==.Procedure && d.body!=nil && n!=r.selector_call { target=d }
             if d!=nil && d.kind==.Type { typ=state_decl_type(b,d) }
             else if d!=nil && (d.kind==.Procedure || d.kind==.Foreign) { typ=state_result_type(b,d,0) }
@@ -257,14 +261,14 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
                     case "type_of","size_of","align_of","offset_of","offset_of_member","typeid_of":
                         return {} // compile-time operands, not runtime reads
                     case "len","cap": reason=.None
-                    case "append","clear","ordered_remove","unordered_remove","remove_range":
-                        mutator=n!=r.selector_call && r.first_parameter<len(b.parameters)
                     case "make","new":
                         if len(args)>0 {
                             typ=state_type(b,r.entry,args[0])
                             if name=="new" { typ.pointers+=1 }
                             args=args[1:] // the type operand is not evaluated
                         }
+                    case:
+                        if _,plain:=callee.derived.(^ast.Ident); analyze && plain { model=state_builtin_model(name) }
                     }
                 }
             }
@@ -274,7 +278,10 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
         if emit {
             first:=len(b.arguments)
             for arg,i in args {
-                if mutator && state_mutator_argument(r,callee,arg,i) { continue }
+                if model.pkg!=.None {
+                    if !state_model_argument(r,model,target,callee,arg,i) { state_parameter_walk(r,arg,.Call) }
+                    continue
+                }
                 if target!=nil && r.first_parameter<len(b.parameters) && state_call_argument(r,n,target,arg,i) { continue }
                 state_parameter_walk(r,arg,reason)
             }

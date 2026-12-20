@@ -78,6 +78,7 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
         profile.edges,profile.merges,profile.largest,profile.limits,scratch.peak_memory_allocated,
         time.duration_milliseconds(profile.solve))
     fmt.printf(" returned_paths=%d return_projections=%d",profile.returns,profile.projections)
+    fmt.printf(" model_reads=%d model_writes=%d",profile.model_reads,profile.model_writes)
     for n,reason in reasons { if reason!=.None { fmt.printf(" reason_%v=%d",reason,n) } }
     fmt.println()
     if !details { return }
@@ -113,6 +114,7 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
             if u.reason!=.None { fmt.printf(" unknown=%v",u.reason) }
             if u.conditional { fmt.print(" conditional") }
             if u.deferred { fmt.print(" deferred") }
+            if u.model!=.None { fmt.printf(" model=%s.%s",e.state_model_package(u.model),e.source_slice(d.file,u.token)) }
             fmt.println()
         }
     }
@@ -156,6 +158,7 @@ parameter_trace :: proc(c:^e.Catalog,name:string) {
                 if h.use.via_alias { fmt.print(" via_alias") }
                 if h.use.conditional { fmt.print(" conditional") }
                 if h.use.deferred { fmt.print(" deferred") }
+                if h.use.model!=.None { fmt.printf(" model=%s.%s",e.state_model_package(h.use.model),e.source_slice(key.entry.file,h.use.token)) }
                 fmt.println()
             }
         }
