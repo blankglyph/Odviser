@@ -121,14 +121,17 @@ parameter_report :: proc(c:^e.Catalog,details:bool) {
 }
 parameter_trace :: proc(c:^e.Catalog,name:string) {
     idx:=e.build_state_index(c)
+    review:=e.state_project_contracts(&idx)
+    if review.problem!="" { fmt.eprintln(review.problem); os.exit(1) }
     found:=false
     for &p in idx.parameters {
         d:=p.key.entry
         if fmt.tprintf("%s.%s[%d]",d.package_name,d.name,p.key.position)!=name { continue }
         found=true
         fmt.printf("%s %v\n",name,p.effect)
-        if check,status:=e.state_contract_query(&idx,p.key); status==.Ready && check!=nil {
+        if check,saved:=e.state_review_input(&review,&p); check!=nil {
             fmt.printf("Read-only contract %v at %s:%d\n",check.status,snapshot_path(c.root,check.source.file),check.source.line)
+            if saved { fmt.println("Expected read-only in .odviser/readonly.json") }
         }
         for effect in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
             trace:=e.state_parameter_explain(&idx,p.key,effect)

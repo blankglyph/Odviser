@@ -179,6 +179,32 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         }
         label:=time.duration_milliseconds(time.tick_since(start))
         if !testing.expectf(t,p.inputs.parameter!=nil && p.inputs.effect==.Indirect && map_test_text(a,"Indirect mutation",false),"Parameter result %s",p.error) { return }
+        if input=="expectations" {
+            // Exercise an actual metadata edit only on the disposable desktop
+            // benchmark snapshot. Do not replace any existing expectations.
+            items,problem:=e.read_state_expectations(a.root)
+            if !testing.expect(t,problem=="" && len(items)==0 && map_test_text(a,"Expect read-only")) { return }
+            start=time.tick_now()
+            state_bench_click(a,"Expect read-only"); ui_frame(a)
+            save:=time.duration_milliseconds(time.tick_since(start))
+            if !testing.expectf(t,map_test_text(a,"Contract violated",false) && map_test_text(a,"Remove expectation"),"%s",a.status) { return }
+            if capture!="" { _=os.write_entire_file(e.cat(capture,"-saved.png"),gfx.screenshot_png()) }
+            start=time.tick_now()
+            main_menu_run(a,.ReadOnlyContracts); service_editor_tab_request(a); ui_frame(a)
+            review:=time.duration_milliseconds(time.tick_since(start))
+            list:=state_page(a)
+            if !testing.expect(t,list!=nil && list.contracts && len(list.rows)==1 && map_test_text(a,"Remove saved")) { return }
+            if capture!="" { _=os.write_entire_file(e.cat(capture,"-review.png"),gfx.screenshot_png()) }
+            for _ in 0..<20 { ui_frame(a) }
+            start=time.tick_now()
+            state_bench_click(a,"Remove saved"); ui_frame(a)
+            remove:=time.duration_milliseconds(time.tick_since(start))
+            items,problem=e.read_state_expectations(a.root)
+            testing.expect(t,problem=="" && len(items)==0 && len(list.rows)==0 && v.builds==1 && v.queries==2 && v.explanations==1)
+            fmt.printf("mode=%s first_label_ms=%.3f save_ms=%.3f review_ms=%.3f remove_ms=%.3f builds=%d queries=%d\n",
+                mode,label,save,review,remove,v.builds,v.queries)
+            return
+        }
         trace:=&p.inputs.traces[.Indirect]
         if !testing.expect(t,trace.more==deep && len(trace.hops)==(STATE_INPUT_PAGE if deep else 2)) { return }
         if input=="core" {

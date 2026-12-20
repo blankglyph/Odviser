@@ -34,6 +34,36 @@ class StateBenchTests(unittest.TestCase):
     def bench(self, project, *args):
         return subprocess.check_output([self.exe, project, *args], cwd=ROOT, text=True)
 
+    def test_saved_expectations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / ".odviser" / "readonly.json"
+            path.parent.mkdir()
+            source = root / "main.odin"
+            item = dict(file="main.odin", package_name="demo", procedure="inspect", parameter="p", input=1)
+            path.write_text(json.dumps([item]))
+            for body, code, label in (("_=p^", 0, "Verified"), ("p^=2", 1, "Violated"),
+                                      ("f(p)", 1, "Unverified")):
+                source.write_text("package demo\ninspect :: proc(p:^int,f:proc(^int)) { " + body + " }\n")
+                result = subprocess.run([self.exe, tmp, "--check-readonly"], cwd=ROOT,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(f"{label} demo.inspect(p)  saved", result.stdout)
+                trace = self.bench(tmp, "--parameter-trace:demo.inspect[0]")
+                self.assertIn(f"Read-only contract {label}", trace)
+                self.assertIn(".odviser/readonly.json", trace)
+            self.assertEqual(path.read_text(), json.dumps([item]))
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            source.write_text("package demo\ninspect :: proc(q:^int) { _=q^ }\n")
+            for data, msg in (([item], "Invalid demo.inspect(p)"), ([item, item], "duplicate"),
+                              (dict(), "Invalid or unsupported"), ([dict(item, file="../x.odin")], "Invalid")):
+                path.write_text(json.dumps(data))
+                result = subprocess.run([self.exe, tmp, "--check-readonly"], cwd=ROOT,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(msg, result.stdout)
+                self.assertEqual(path.read_text(), json.dumps(data))
+
     def test_contract_evidence_and_target(self):
         project = "tests/fixtures/state_contracts"
         for target, verified, violated in (("linux_amd64", 4, 5), ("windows_amd64", 3, 6)):

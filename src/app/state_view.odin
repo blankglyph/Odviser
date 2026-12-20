@@ -38,7 +38,8 @@ state_rows_ui :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
     if len(p.rows)==0 {
         row(ctx,30)
         if p.contracts {
-            if len(p.inputs.index.contracts)==0 { ui.label(ctx,"No read-only contracts found in the active scope.") }
+            if p.review.problem!="" { ui.label(ctx,"Saved expectations could not be checked.") }
+            else if len(p.review.contracts)==0 { ui.label(ctx,"No read-only contracts found in the active scope.") }
             else { ui.label(ctx,"No contracts need review in this scope.") }
         }
         else if p.inputs.through { ui.label(ctx,"No resolved call paths found for this field in this search.") }
@@ -74,7 +75,10 @@ state_rows_ui :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
         ui.list_row_background(ctx,rect,p.selected==i,ctx.focus_id==id && p.selected==i)
         label,detail:=state_row_text(p,r)
         role:=ui.Role.ACCENT if r.kind==.More || r.kind==.Caller else ui.Role.TEXT
-        if r.kind==.Contract && p.inputs.index.contracts[r.index].status!=.Verified { role=.ACCENT }
+        if r.kind==.Contract {
+            checks:=p.review.contracts if p.contracts else p.inputs.index.contracts
+            if checks[r.index].status!=.Verified { role=.ACCENT }
+        }
         if r.kind==.Group {
             fold:=p.folded[state_group(p,r.index).entry]
             ui.draw_icon(ctx,.COLLAPSED if fold else .EXPANDED,{rect.x+3,rect.y+(height-16)/2,16,16},ctx.style.colors[.TEXT])

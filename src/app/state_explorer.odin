@@ -29,6 +29,8 @@ State_Build :: struct {
     stop:bool,
     arena:mem.Dynamic_Arena,
     index:e.State_Index,
+    review_arena:mem.Dynamic_Arena,
+    review:e.State_Contract_Review,
     missing_collections:string,
     badge_entry:^e.Catalog_Entry,
     badges:[dynamic]^e.State_Parameter,
@@ -45,6 +47,7 @@ State_Page :: struct {
     error:string,
     paused:bool,
     contracts,issues_only:bool,
+    review:^e.State_Contract_Review,
     arena:mem.Dynamic_Arena,
     result:e.State_Query_Result,
     inputs:State_Input_View,
@@ -89,6 +92,7 @@ state_worker :: proc(t:^thread.Thread) {
     context.allocator=mem.dynamic_arena_allocator(&b.arena)
     b.index=e.build_state_index(b.catalog,{include_tests=b.tests,include_dependencies=b.dependencies,stop=&b.stop})
     if !b.index.ready { return }
+    state_read_review(b)
     seen:map[string]bool
     for &d in b.catalog.entries {
         if d.kind!=.Import || !e.projection_entry_visible(b.catalog,&d,{include_tests=b.tests,include_dependencies=b.dependencies}) { continue }
@@ -116,6 +120,7 @@ retire_state :: proc(a:^Editor,joining:bool) {
         thread.destroy(b.worker)
     }
     delete(b.badges)
+    mem.dynamic_arena_destroy(&b.review_arena)
     mem.dynamic_arena_destroy(&b.arena)
     free(b,runtime.heap_allocator())
     a.state_explorer.build=nil
@@ -130,7 +135,7 @@ invalidate_state :: proc(a:^Editor,refresh:bool) {
     for tab in a.tabs.items {
         p:=tab.state_page
         if p==nil { continue }
-        p.result={}; p.inputs={}; p.rows=nil; p.folded=nil; p.scroll=0; p.selected=0
+        p.result={}; p.inputs={}; p.review=nil; p.rows=nil; p.folded=nil; p.scroll=0; p.selected=0
         // Pending token strings belong to this arena until resolution.
         if p.contracts || refresh || p.key.owner!="" { mem.dynamic_arena_free_all(&p.arena) }
         if p.contracts { p.error=""; continue }
@@ -155,7 +160,7 @@ open_state_tab :: proc(a:^Editor,request:State_Request) {
         tab.map_kind=.State; tab.state_page=new_state_page()
         tab.state_page.contracts=true
         a.definition_links_enabled=true
-        a.status="State Explorer · Select a contract for evidence. Ctrl+Enter opens its comment in Source."
+        a.status="State Explorer · Select a contract for evidence. Ctrl+Enter opens its source."
         service_state(a)
         return
     }
@@ -208,6 +213,7 @@ open_state_tab :: proc(a:^Editor,request:State_Request) {
 state_resolve_page :: proc(a:^Editor,p:^State_Page,b:^State_Build) {
     if p.contracts {
         p.inputs.index=&b.index
+        p.review=&b.review
         p.result={status=.Ready,scope=b.index.scope,project_incomplete=e.state_contract_source_errors(&b.index)}
         a.state_explorer.queries+=1
         state_filter_rows(p)
@@ -271,6 +277,10 @@ service_state :: proc(a:^Editor) {
     if b:=v.build; b!=nil && b.worker!=nil {
         if !thread.is_done(b.worker) { return }
         thread.destroy(b.worker); b.worker=nil
+        if b.review.problem!="" { set_status(a,"%s",b.review.problem) }
+        else if issues:=len(b.review.contracts)-b.review.counts[.Verified]; issues>0 {
+            set_status(a,"Read-only contracts · %d need review · %d violated",issues,b.review.counts[.Violated])
+        }
     }
     p:=state_page(a)
     if p==nil || p.paused || p.error!="" || p.result.status==.Ready { return }
@@ -282,6 +292,7 @@ service_state :: proc(a:^Editor) {
         b.catalog=a.catalog; b.configuration=a.catalog.analysis_configuration
         b.tests=a.include_tests; b.dependencies=a.include_dependencies
         mem.dynamic_arena_init(&b.arena,heap,heap)
+        mem.dynamic_arena_init(&b.review_arena,heap,heap)
         b.worker=thread.create(state_worker,name="State Explorer")
         b.worker.data=b
         v.build=b; v.builds+=1

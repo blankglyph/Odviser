@@ -91,7 +91,9 @@ state_input_controls :: proc(a:^Editor,d:^e.Catalog_Entry) {
         label:=STATE_INPUT_ACTION
         if badge!=nil {
             label=state_effect_label(badge.effect)
-            if badge.contract!=0 { label=state_contract_label(a.state_explorer.build.index.contracts[badge.contract-1].status) }
+            if check,_:=e.state_review_input(&a.state_explorer.build.review,badge); check!=nil {
+                label=state_contract_label(check.status)
+            }
         }
         else if a.catalog.syntax_stale || a.catalog.cancelled || len(badges)>0 { label="Unavailable" }
         else if b:=a.state_explorer.build; b!=nil && !sync.atomic_load(&b.stop) { label="Pending…" }
@@ -118,13 +120,27 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     ctx:=&a.ui
     v:=&p.inputs; param:=v.parameter
     d:=param.key.entry
-    ui.layout_row(ctx,{-83-ctx.style.spacing,82},28)
+    b:=a.state_explorer.build
+    check,saved:=e.state_review_input(&b.review,param)
+    editable:=saved || check==nil && d.project_source && !d.nested_literal && p.key.field!="_"
+    if editable { ui.layout_row(ctx,{-263-2*ctx.style.spacing,180,82},28) }
+    else { ui.layout_row(ctx,{-83-ctx.style.spacing,82},28) }
     label:=state_effect_label(param.effect)
     if !v.uses && v.effect==.Indirect { label=state_effect_label(.Indirect) }
-    if param.contract!=0 { label=fmt.tprintf("%s · %s",state_contract_label(v.index.contracts[param.contract-1].status),label) }
+    if check!=nil { label=fmt.tprintf("%s · %s",state_contract_label(check.status),label) }
     name:=fmt.tprintf("%s  ·  %s.%s(%s)",label,d.package_name,d.name,p.key.field)
     if param.returns_alias { name=fmt.tprintf("%s  ·  Returns alias",name) }
     state_line(ctx,name,ui.layout_next(ctx),.ACCENT)
+    if editable {
+        action:="Remove expectation" if saved else "Expect read-only"
+        enabled:=b.review.problem=="" && !a.protected_project && !a.persistence.session_only
+        if ui.action_button(ctx,action,enabled) {
+            context.allocator=context.temp_allocator
+            if item,ok:=e.state_expectation(b.catalog,param); ok { state_edit_expectation(a,item,!saved) }
+            else { a.status="Select a named input declared in the project." }
+            return
+        }
+    }
     if button(ctx,"Refresh") { refresh_index(a); return }
     state_scope_line(ctx,p.result.scope)
     trace:=&v.traces[v.effect]
@@ -154,11 +170,12 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     } else if param.effect==.Unknown {
         note="A write through this input is still possible."
     }
-    if param.contract!=0 {
-        check:=&v.index.contracts[param.contract-1]
+    if check!=nil {
         if check.problem!="" { note=check.problem }
-        note=fmt.tprintf("Read-only contract on line %d · %s",check.source.line,note)
+        if param.contract!=0 { note=fmt.tprintf("Read-only contract on line %d · %s",check.source.line,note) }
+        if saved { note=fmt.tprintf("Expected read-only · Saved in project · %s",note) }
     }
+    if b.review.problem!="" { note=b.review.problem }
     state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
     columns(ctx,2 if ui.get_layout(ctx).body.w<530 else 4,26)
     if ui.action_button(ctx,"Uses",true,v.uses) { state_input_rows(a,p,param.effect,true) }
@@ -183,19 +200,30 @@ state_contract_label :: proc(status:e.State_Contract_Status) -> string {
 
 state_contract_header :: proc(a:^Editor,p:^State_Page) {
     ctx:=&a.ui
-    idx:=p.inputs.index
-    n:=idx.contract_counts
-    ui.layout_row(ctx,{-83-ctx.style.spacing,82},28)
+    view:=p.review
+    n:=view.counts
+    item:^e.State_Expectation
+    if p.selected>=0 && p.selected<len(p.rows) { item=view.saved[p.rows[p.selected].index] }
+    if item!=nil { ui.layout_row(ctx,{-226-2*ctx.style.spacing,142,82},28) }
+    else { ui.layout_row(ctx,{-83-ctx.style.spacing,82},28) }
     state_line(ctx,"Read-only contracts",ui.layout_next(ctx),.ACCENT)
+    if item!=nil && ui.action_button(ctx,"Remove saved",!a.protected_project && !a.persistence.session_only) {
+        state_edit_expectation(a,item^,false)
+        return
+    }
     if button(ctx,"Refresh") { refresh_index(a); return }
     state_scope_line(ctx,p.result.scope)
     row(ctx,22)
-    state_line(ctx,fmt.tprintf("%d verified · %d violated · %d unverified · %d invalid",
-        n[.Verified],n[.Violated],n[.Unverified],n[.Invalid]),ui.layout_next(ctx),.TEXT)
+    counts:=fmt.tprintf("%d verified · %d violated · %d unverified · %d invalid",
+        n[.Verified],n[.Violated],n[.Unverified],n[.Invalid])
+    if view.skipped>0 { counts=fmt.tprintf("%s · %d saved outside scope",counts,view.skipped) }
+    state_line(ctx,counts,ui.layout_next(ctx),.TEXT)
     row(ctx,22)
-    note:="Select a contract to inspect the evidence. Ctrl+Enter opens the comment."
-    if len(idx.contracts)==0 { note="Add // odviser:readonly p above a procedure with pointer or slice input p." }
+    note:="Select a contract to inspect the evidence. Ctrl+Enter opens its source."
+    if len(view.contracts)==0 { note="Choose Expect read-only on a parameter tab or add // odviser:readonly p above a procedure." }
+    if item!=nil { note=fmt.tprintf("Saved · %s · %s.%s(%s) · input %d",item.file,item.package_name,item.procedure,item.parameter,item.input) }
     if p.result.project_incomplete { note="Partial · Source errors may have hidden declarations. Refresh after correcting them." }
+    if view.problem!="" { note=fmt.tprintf("Partial · %s",view.problem) }
     state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
     columns(ctx,2,26)
     if ui.action_button(ctx,"All contracts",true,!p.issues_only) { p.issues_only=false; state_filter_rows(p) }
