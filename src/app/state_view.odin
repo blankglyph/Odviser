@@ -37,7 +37,8 @@ state_rows_ui :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
     defer { ui.end_window(ctx); cnt.content_size=size }
     if len(p.rows)==0 {
         row(ctx,30)
-        if p.filters.gaps { ui.label(ctx,"No project diagnostics in this scope.") }
+        if p.inputs.through { ui.label(ctx,"No resolved call paths to this field in the sampled explanations.") }
+        else if p.filters.gaps { ui.label(ctx,"No project diagnostics in this scope.") }
         else if p.result.empty_message!="" { ui.label(ctx,p.result.empty_message) }
         else { ui.label(ctx,"No sites match these filters.") }
         return
@@ -63,12 +64,12 @@ state_rows_ui :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
         if ui.pressed_over(ctx,rect) {
             ui.set_focus(ctx,id)
             state_activate_row(a,p,i,.CTRL in ctx.key_down_bits || gfx.mouse_press_modifiers(.LEFT).ctrl)
-            if r.kind==.Group { break }
+            if r.kind==.Group || r.kind==.More { break }
         }
         if r.kind==.Group { ui.draw_rect(ctx,rect,ctx.style.colors[.PANEL_BG]) }
         ui.list_row_background(ctx,rect,p.selected==i,ctx.focus_id==id && p.selected==i)
         label,detail:=state_row_text(p,r)
-        role:=ui.Role.TEXT
+        role:=ui.Role.ACCENT if r.kind==.More || r.kind==.Caller else ui.Role.TEXT
         if r.kind==.Group {
             fold:=p.folded[state_group(p,r.index).entry]
             ui.draw_icon(ctx,.COLLAPSED if fold else .EXPANDED,{rect.x+3,rect.y+(height-16)/2,16,16},ctx.style.colors[.TEXT])
@@ -94,7 +95,7 @@ state_loading :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
     row(ctx,32); ui.heading(ctx,"State Explorer")
     text:=p.error
     if text=="" {
-        if p.paused { text="Open the saved declaration to find direct writers in the current build." }
+        if p.paused { text="Run the saved search against the current build." }
         else if a.catalog==nil { text="Waiting for the source catalog…" }
         else if a.catalog.syntax_stale || a.catalog.cancelled { text="Source catalog is stale. Refresh to continue." }
         else if a.catalog.syntax_pending { text="Waiting for project syntax…" }
@@ -102,11 +103,11 @@ state_loading :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
     }
     row(ctx,56); ui.text(ctx,text)
     if p.paused {
-        row(ctx,28); if button(ctx,STATE_ACTION) { p.paused=false }
+        row(ctx,28); if button(ctx,STATE_INPUT_ACTION if p.key.input>0 else STATE_ACTION) { p.paused=false }
     } else if p.error!="" || a.catalog!=nil && (a.catalog.syntax_stale || a.catalog.cancelled) {
         row(ctx,28); if button(ctx,"Refresh source index") { refresh_index(a) }
     }
-    row(ctx,60); ui.text(ctx,"Right-click a struct field or global in Source, Outline or a type card and choose Find state writers. A field search includes all instances.")
+    row(ctx,60); ui.text(ctx,"Choose a parameter in Visual Code, or right-click a field or global in Source and choose Find state writers.")
 }
 
 state_count :: proc(n:int,noun:string) -> string {
@@ -118,29 +119,33 @@ state_header :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle,narrow:bool) {
     if !panel(ctx,"State Explorer",area) { return }
     defer ui.end_window(ctx)
     q:=&p.result
+    if p.inputs.parameter!=nil { state_input_header(a,p); return }
     d:=q.target.owner
     name:=fmt.tprintf("%s.%s",d.package_name,d.name)
     if q.target.field!="" { name=fmt.tprintf("%s.%s",name,q.target.field) }
-    ui.layout_row(ctx,{-1,82},28)
+    if q.target.field!="" { ui.layout_row(ctx,{-216-2*ctx.style.spacing,133,82},28) } else { ui.layout_row(ctx,{-83-ctx.style.spacing,82},28) }
     state_line(ctx,fmt.tprintf("%s  ·  %s",name,q.scope_label),ui.layout_next(ctx),.ACCENT)
+    if q.target.field!="" && ui.action_button(ctx,"Through calls",true,p.inputs.through) { state_through_calls(p) }
     if button(ctx,"Refresh") { refresh_index(a); return }
-    target:=q.scope.target
-    if target=="" { target=fmt.tprintf("%v_%v",ODIN_OS,ODIN_ARCH) }
-    scope:=fmt.tprintf("%s · active only · tests %s · dependencies %s",target,
-        "on" if q.scope.include_tests else "off","on" if q.scope.include_dependencies else "off")
-    if len(q.scope.defines)>0 { scope=fmt.tprintf("%s · %s",scope,strings.join(q.scope.defines,", ",context.temp_allocator)) }
-    row(ctx,20); state_line(ctx,scope,ui.layout_next(ctx),.SECONDARY_TEXT)
+    state_scope_line(ctx,q.scope)
     row(ctx,22)
     counts:=fmt.tprintf("%s · %s · %s",state_count(q.writers,"writer"),state_count(q.readers,"reader"),state_count(len(q.occurrences),"occurrence"))
+    if p.inputs.through {
+        state_line(ctx,fmt.tprintf("%s · Through calls · %s",state_count(q.writers,"direct writer"),state_count(len(p.inputs.callers),"input")),ui.layout_next(ctx),.TEXT)
+        row(ctx,22)
+        state_line(ctx,fmt.tprintf("One example per input · resolved paths only · %d long or incomplete paths omitted",p.inputs.truncated),ui.layout_next(ctx),.SECONDARY_TEXT)
+        row(ctx,26); if button(ctx,"Back to direct sites") { state_through_calls(p) }
+        return
+    }
     if !p.filters.gaps {
         counts=fmt.tprintf("%s   /   Showing %s · %s",counts,state_count(p.visible_sites,"site"),state_count(p.visible_procedures,"procedure"))
     } else {
         counts=fmt.tprintf("%d unresolved selector destinations · %d unbound indirect stores across the project",q.unresolved_destinations,q.unbound_stores)
     }
     state_line(ctx,counts,ui.layout_next(ctx),.TEXT)
-    coverage:="Direct only · Calls and aliases untraced"
+    coverage:="Direct sites only · Caller evidence is separate"
     if q.project_incomplete || len(q.scope.excluded)>0 {
-        coverage=fmt.tprintf("Partial · %s · %s · %d excluded · Calls and aliases untraced",
+        coverage=fmt.tprintf("Partial · %s · %s · %d excluded · Direct sites only",
             state_count(len(q.possible_destinations),"possible destination"),state_count(len(q.project_gaps),"project gap"),len(q.scope.excluded))
     }
     if missing:=a.state_explorer.build.missing_collections; missing!="" { coverage=fmt.tprintf("Missing collection: %s · %s",missing,coverage) }
@@ -188,4 +193,13 @@ state_explorer_ui :: proc(a:^Editor,p:^State_Page,w,h:f32) {
     a.graph_workspace={x,top+38,area.width,preview-38}
     source_view_ui(a,a.popup==.None)
     a.graph_workspace=saved
+}
+
+state_scope_line :: proc(ctx:^ui.Context,settings:e.State_Scope) {
+    target:=settings.target
+    if target=="" { target=fmt.tprintf("%v_%v",ODIN_OS,ODIN_ARCH) }
+    scope:=fmt.tprintf("%s · active only · tests %s · dependencies %s",target,
+        "on" if settings.include_tests else "off","on" if settings.include_dependencies else "off")
+    if len(settings.defines)>0 { scope=fmt.tprintf("%s · %s",scope,strings.join(settings.defines,", ",context.temp_allocator)) }
+    row(ctx,20); state_line(ctx,scope,ui.layout_next(ctx),.SECONDARY_TEXT)
 }

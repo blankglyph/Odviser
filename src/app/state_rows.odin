@@ -7,7 +7,7 @@ import "core:strings"
 import e "../engine"
 
 State_Filters :: struct { writes,reads,initializers,addresses,local,gaps:bool }
-State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion }
+State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion, Binding, Use, Alias, Hop, More, Caller }
 State_Row :: struct {
     kind:State_Row_Kind,
     index:int, // group (-1 for package), occurrence, gap or exclusion
@@ -40,7 +40,9 @@ state_filter_rows :: proc(p:^State_Page) {
     clear(&p.rows)
     p.visible_procedures=0; p.visible_sites=0
     q:=&p.result
-    if p.filters.gaps {
+    if p.inputs.through {
+        for i in p.inputs.callers { append(&p.rows,State_Row{kind=.Caller,index=i}) }
+    } else if p.filters.gaps {
         name:=q.target.field if q.target.field!="" else q.target.owner.name
         for gap,i in q.project_gaps {
             if gap.destination==name { append(&p.rows,State_Row{.Candidate,i,0}) }
@@ -79,7 +81,8 @@ state_row_source :: proc(p:^State_Page,row:State_Row) -> e.Source_Location {
     switch row.kind {
     case .Site: return p.result.occurrences[row.index].site.source
     case .Candidate,.Gap: return p.result.project_gaps[row.index].source
-    case .Group,.Exclusion:
+    case .Binding,.Use,.Alias,.Hop,.Caller: return state_input_source(p,row)
+    case .Group,.Exclusion,.More:
     }
     return {}
 }
@@ -88,6 +91,11 @@ state_activate_row :: proc(a:^Editor,p:^State_Page,index:int,new_tab:bool) {
     if index<0 || index>=len(p.rows) { return }
     p.selected=index
     r:=p.rows[index]
+    if r.kind==.More { state_input_rows(a,p,p.inputs.effect,false,true); return }
+    if r.kind==.Caller {
+        state_request(a,{parameter=p.inputs.index.parameters[r.index].key})
+        return
+    }
     if r.kind==.Group {
         context.allocator=mem.dynamic_arena_allocator(&p.arena)
         d:=state_group(p,r.index).entry
@@ -135,6 +143,7 @@ state_site_text :: proc(row:e.State_Occurrence) -> (code,detail:string) {
 state_row_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
     q:=&p.result
     switch r.kind {
+    case .Binding,.Use,.Alias,.Hop,.More,.Caller: label,detail=state_input_text(p,r)
     case .Group:
         d:=state_group(p,r.index).entry
         label="Package initialization" if d==nil else fmt.tprintf("%s.%s",d.package_name,d.name)

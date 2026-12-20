@@ -385,6 +385,10 @@ draw_node :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
             c:=widget_rect(a.canvas); gfx.set_clip(c.x,c.y,c.w,c.h)
         }
     }
+    badges:[]^e.State_Parameter
+    if a.state_explorer.build!=nil && (n.kind==.Entry || procedure_root_view(a)) {
+        badges=state_input_badges(a,state_graph_procedure(a,n))
+    }
     for s,i in n.inputs {
         pos:=socket_position(a,g,n,s.id,false); color:=socket_color(s)
         if s.kind==.Execution { gfx.rect_i(i32(pos.x-4),i32(pos.y-4),8,8,color) } else { gfx.connector_dot(pos,5*g.zoom,arrow_width(g.zoom,false),color) }
@@ -401,9 +405,13 @@ draw_node :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
             }
             continue
         }
+        if n.kind==.Call && i<len(badges) && badges[i]!=nil {
+            label=state_socket_label(s.name,badges[i].effect)
+        }
         label=fit_text(label,(r.width/2)-20*g.zoom,detail_size)
         draw_text(label,pos.x+12*g.zoom,pos.y-f32(detail_size)/2,detail_size,muted)
     }
+    input_index:=0
     for s,i in n.outputs {
         pos:=socket_position(a,g,n,s.id,true); color:=socket_color(s)
         if s.kind==.Execution { gfx.rect_i(i32(pos.x-4),i32(pos.y-4),8,8,color) } else { gfx.connector_dot(pos,5*g.zoom,arrow_width(g.zoom,false),color) }
@@ -412,6 +420,10 @@ draw_node :: proc(a:^Editor,g:^e.Graph,n:^e.Node) {
         if (g.read_only || operator_card(n) || variable_card(n) || e.text_literal_node(n)) && s.kind==.Value {
             label=node_typed_socket_label(s,available,detail_size)
             if operator_card(n) && gfx.measure(ui_font,label,f32(detail_size)).x>available { label=s.type_name }
+        }
+        if n.kind==.Entry && s.kind==.Value {
+            if input_index<len(badges) && badges[input_index]!=nil { label=state_socket_label(s.name,badges[input_index].effect) }
+            input_index+=1
         }
         label=fit_text(label,available,detail_size)
         width:=gfx.measure(ui_font,label,f32(detail_size)).x

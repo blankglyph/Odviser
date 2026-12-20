@@ -23,12 +23,12 @@ edit :: proc(x: ^Row) {
 reset :: proc() { second = {} }
 `
 
-    state_fixture :: proc(t:^testing.T) -> (^Editor,string) {
+    state_fixture :: proc(t:^testing.T,source:=STATE_SAMPLE) -> (^Editor,string) {
         home:=test_project_path(t,"state-editor")
         root:=e.join_path(home,"project")
         testing.expect(t,os.make_directory_all(root)==nil)
         file:=e.join_path(root,"main.odin")
-        testing.expect(t,os.write_entire_file(file,STATE_SAMPLE)==nil)
+        testing.expect(t,os.write_entire_file(file,source)==nil)
         testing.expect(t,os.write_entire_file(e.join_path(root,"extra_test.odin"),"package probe\ntest_only :: proc(x:^Row) { x.value = 6 }\n")==nil)
         a:=switch_test_open(t,home,root)
         a.memory_preload_disabled=true
@@ -65,7 +65,7 @@ reset :: proc() { second = {} }
         state_request(a,selection); service_editor_tab_request(a)
         p:=await_state(t,a)
         if !testing.expectf(t,p!=nil && p.result.writers==2,"Result error %s",p.error) { return }
-        testing.expect(t,p.key==State_Key{"main.odin","Row","value"} && p.result.scope_label=="All instances")
+        testing.expect(t,p.key==State_Key{"main.odin","Row","value",0} && p.result.scope_label=="All instances")
         testing.expect(t,p.visible_sites==4 && len(p.rows)==6)
         testing.expect(t,memory_overview_click_text(a,state_test_panel,"Reads",true))
         testing.expect(t,p.filters.reads && p.visible_sites==5)
@@ -185,12 +185,12 @@ reset :: proc() { second = {} }
         _=restore_editor_workspace(a)
         service_state(a)
         restored:=state_page(a)
-        if !testing.expect(t,restored!=nil && restored.paused && restored.key==State_Key{"main.odin","Row","value"}) { return }
+        if !testing.expect(t,restored!=nil && restored.paused && restored.key==State_Key{"main.odin","Row","value",0}) { return }
         testing.expect(t,restored.token=={} && a.source_location=={} && a.state_explorer.build==nil)
         restored.paused=false
         p=await_state(t,a)
         testing.expect(t,p.result.status==.Ready && p.result.writers==2)
-        bad:=Workspace_Tab_State{mode=.Source,map_kind=.State,state_target=State_Key{"../out.odin","Row","value"}}
+        bad:=Workspace_Tab_State{mode=.Source,map_kind=.State,state_target=State_Key{"../out.odin","Row","value",0}}
         testing.expect(t,!valid_workspace_tab(&bad))
     }
 
@@ -260,5 +260,209 @@ observe :: proc(r:Row, unknown:^Missing) {
         state_activate_row(a,p,0,false); service_editor_tab_request(a)
         testing.expect(t,a.source_location.file==file && a.source_view_target_line==6)
         testing.expect(t,a.state_explorer.queries==1 && a.state_explorer.builds==1)
+    }
+}
+when ODIN_TEST {
+    STATE_INPUT_SAMPLE :: `package probe
+Row :: struct { value:int }
+Other :: struct { value:int }
+put :: proc(n:^int) {
+    n^ = 42
+}
+relay :: proc(r:^Row) {
+    q := r
+    put(&q.value)
+}
+other :: proc(o:^Other) { put(&o.value) }
+mix :: proc(a, b, c, d:^Row, n:int, callback:proc(^Row)) {
+    a.value = n
+    relay(b)
+    _ = c.value
+    callback(d)
+}
+forward :: proc(r:^Row) { test_only(r) }
+`
+
+    state_input_entry :: proc(a:^Editor,name:string) -> ^e.Catalog_Entry {
+        return a.catalog.navigation.names[{a.catalog.root,name}]
+    }
+
+    state_test_inputs :: proc(a:^Editor) {
+        if !panel(&a.ui,"Input test",{0,0,420,480}) { return }
+        defer ui.end_window(&a.ui)
+        state_input_controls(a,state_graph_procedure(a,&a.view.nodes[0]))
+    }
+
+    state_press :: proc(a:^Editor,key:ui.Key) {
+        ui.input_key_down(&a.ui,key)
+        ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+        ui.input_key_up(&a.ui,key)
+        service_editor_tab_request(a)
+    }
+
+    @test
+    state_input_labels_navigation_and_idle :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a,file:=state_fixture(t,STATE_INPUT_SAMPLE); defer switch_test_close(a)
+        relay:=state_input_entry(a,"relay"); mix:=state_input_entry(a,"mix")
+        if !testing.expect(t,relay!=nil && mix!=nil) { return }
+        testing.expect_value(t,state_source_input(a,file,strings.index(STATE_INPUT_SAMPLE,"r:^Row")),e.State_Parameter_Key{relay,0})
+        a.view_mode=.VisualCode; open_procedure_root(a,relay)
+        original:=a.tabs.active
+        testing.expect(t,memory_overview_click_text(a,state_test_inputs,STATE_INPUT_ACTION,true))
+        testing.expect(t,a.state_explorer.build==nil)
+        service_editor_tab_request(a)
+        p:=await_state(t,a)
+        if !testing.expectf(t,p.inputs.parameter!=nil && p.inputs.parameter.effect==.Indirect && len(p.rows)==3,"Input error %s, rows %d",p.error,len(p.rows)) { return }
+        testing.expect(t,p.rows[0].kind==.Alias && p.rows[1].kind==.Hop && p.rows[2].kind==.Hop)
+        testing.expect_value(t,state_path_text(p.inputs.traces[.Indirect].path[:]),".value")
+        ui.set_focus(&a.ui,0)
+        for line,i in ([3]int{8,9,5}) {
+            if i>0 { state_press(a,.DOWN) }
+            state_press(a,.RETURN)
+            testing.expect_value(t,a.source_view_target_line,line)
+            testing.expect(t,state_page(a)==p && a.source_location.file==file)
+        }
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Uses",true))
+        testing.expect(t,p.inputs.uses && p.rows[0].kind==.Binding)
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Through calls",true))
+        testing.expect(t,!p.inputs.uses && len(p.rows)==3 && a.state_explorer.explanations==1)
+        switch_editor_tab(a,original)
+        open_procedure_root(a,mix)
+        ui.begin(&a.ui); state_test_inputs(a); ui.end(&a.ui)
+        for effect in e.State_Parameter_Effect { testing.expectf(t,map_test_text(a,state_effect_label(effect)),"Missing %v",effect) }
+        testing.expect(t,!map_test_text(a,"n") && !map_test_text(a,"callback"))
+        total:=a.state_explorer.badge_queries
+        for _ in 0..<10 {
+            service_state(a)
+            ui.begin(&a.ui); state_test_inputs(a); ui.end(&a.ui)
+        }
+        testing.expect(t,total==a.state_explorer.badge_queries && a.state_explorer.queries==1 && a.state_explorer.builds==1)
+        testing.expect(t,memory_overview_click_text(a,state_test_inputs,"Unknown",true))
+        service_editor_tab_request(a)
+        p=await_state(t,a)
+        if !testing.expect(t,p.inputs.parameter!=nil && p.inputs.parameter.effect==.Unknown && len(p.rows)==1) { return }
+        _,detail:=state_row_text(p,p.rows[0])
+        testing.expect(t,strings.contains(detail,"Unresolved or unmodeled call") && state_row_source(p,p.rows[0]).line==16)
+        testing.expect(t,a.state_explorer.builds==1 && a.state_explorer.queries==2 && a.cleanup_review.pending==nil && !a.cleanup_review.ready)
+    }
+
+    @test
+    state_field_call_witnesses_are_separate :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a,file:=state_fixture(t,STATE_INPUT_SAMPLE); defer switch_test_close(a)
+        state_request(a,{file=file,offset=strings.index(STATE_INPUT_SAMPLE,"value:int")}); service_editor_tab_request(a)
+        p:=await_state(t,a)
+        if !testing.expect(t,p.result.writers==1 && p.visible_sites==1 && !p.inputs.checked) { return }
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Through calls",true))
+        if !testing.expect(t,p.inputs.through && len(p.rows)==2 && p.result.writers==1 && p.visible_sites==0) { return }
+        for r in p.rows {
+            testing.expect(t,r.kind==.Caller && p.inputs.index.parameters[r.index].key.entry.name!="other")
+        }
+        state_activate_row(a,p,0,false); service_editor_tab_request(a)
+        caller:=await_state(t,a)
+        testing.expect(t,caller.inputs.parameter!=nil && caller.inputs.effect==.Indirect && a.state_explorer.builds==1)
+        switch_editor_tab(a,a.tabs.active-1)
+        state_through_calls(p)
+        testing.expect(t,!p.inputs.through && p.visible_sites==1 && p.result.writers==1)
+    }
+
+    @test
+    state_input_scope_refresh_restore :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a,file:=state_fixture(t,STATE_INPUT_SAMPLE); defer switch_test_close(a)
+        state_request(a,{parameter={state_input_entry(a,"forward"),0}}); service_editor_tab_request(a)
+        p:=await_state(t,a)
+        if !testing.expect(t,p.inputs.parameter!=nil && p.inputs.effect==.Unknown) { return }
+        a.include_tests=true; catalog_visibility_changed(a)
+        testing.expect(t,p.inputs.parameter==nil && p.result.status!=.Ready && len(p.rows)==0)
+        p=await_state(t,a)
+        testing.expect(t,p.inputs.effect==.Indirect && p.result.scope.include_tests)
+        state_request(a,{parameter={state_input_entry(a,"relay"),0}}); service_editor_tab_request(a)
+        p=await_state(t,a)
+        readonly,_:=strings.replace_all(STATE_INPUT_SAMPLE,"n^ = 42","_ = n^")
+        for value in ([3]bool{true,false,true}) {
+            testing.expect(t,os.write_entire_file(file,readonly if value else STATE_INPUT_SAMPLE)==nil)
+            refresh_index(a)
+            testing.expect(t,p.inputs.parameter==nil && len(p.rows)==0 && a.state_explorer.build==nil)
+            p=await_state(t,a)
+            if !testing.expectf(t,p.inputs.parameter!=nil,"Refresh failed %s",p.error) { return }
+            testing.expect_value(t,p.inputs.effect,e.State_Parameter_Effect.Read_Only if value else .Indirect)
+            d:=state_input_entry(a,"relay")
+            badges:=state_input_badges(a,d)
+            if !testing.expect(t,len(badges)==1 && badges[0]==p.inputs.parameter) { return }
+        }
+        if !testing.expect_value(t,write_editor_workspace(a),"") { return }
+        load_editor_workspace(a); _=restore_editor_workspace(a); service_state(a)
+        saved:=state_page(a)
+        if !testing.expect(t,saved!=nil && saved.paused && saved.key==State_Key{"main.odin","relay","r",1} && saved.inputs.parameter==nil && a.state_explorer.build==nil) { return }
+        saved.paused=false
+        p=await_state(t,a)
+        testing.expect(t,p.inputs.effect==.Read_Only)
+        changed,_:=strings.replace_all(STATE_INPUT_SAMPLE,"relay :: proc(r:","relay :: proc(flag:bool, r:")
+        testing.expect(t,os.write_entire_file(file,changed)==nil)
+        refresh_index(a)
+        p=await_state(t,a)
+        testing.expect(t,p.error!="" && p.inputs.parameter==nil && len(p.rows)==0)
+    }
+}
+when ODIN_TEST {
+    @test
+    state_input_cached_cancel_switch :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a,_:=state_fixture(t,STATE_INPUT_SAMPLE); defer switch_test_close(a)
+        invalidate_tab_catalogs(a)
+        a.catalog=nil; e.destroy_job(a.index_job); a.index_job=nil; e.destroy_syntax_store(&a.syntax_store)
+        refresh_index(a)
+        for !e.job_done(a.index_job) { time.sleep(time.Millisecond) }
+        service_index_job(a); service_state(a)
+        if !testing.expect(t,a.catalog!=nil && a.catalog.syntax_pending && !a.index_job.full_syntax_requested) { return }
+        d:=state_input_entry(a,"mix")
+        a.view_mode=.VisualCode; open_procedure_root(a,d)
+        original:=a.tabs.active
+        ui.begin(&a.ui); state_test_inputs(a); ui.end(&a.ui)
+        testing.expect(t,map_test_text(a,STATE_INPUT_ACTION) && !a.index_job.full_syntax_requested && a.state_explorer.build==nil)
+        state_request(a,{parameter={d,2}}); service_editor_tab_request(a)
+        if !testing.expect(t,a.index_job.full_syntax_requested && a.state_explorer.builds==0) { return }
+        p:=await_state(t,a)
+        if !testing.expect(t,p.inputs.parameter!=nil && p.inputs.effect==.Read_Only) { return }
+        a.catalog.syntax_stale=true
+        testing.expect(t,state_input_badges(a,d)==nil)
+        service_state(a)
+        testing.expect(t,p.inputs.parameter==nil && len(p.rows)==0)
+        a.catalog.syntax_stale=false
+        a.include_dependencies=true; catalog_visibility_changed(a); service_state(a)
+        testing.expect(t,state_input_badges(a,d)==nil)
+        switch_editor_tab(a,original)
+        for _ in 0..<4000 {
+            service_state(a)
+            if a.state_explorer.build!=nil && a.state_explorer.build.worker==nil { break }
+            time.sleep(time.Millisecond)
+        }
+        testing.expect(t,p.inputs.parameter==nil && a.state_explorer.queries==1)
+        if !testing.expect(t,len(state_input_badges(a,d))==6) { return }
+        testing.expect(t,state_input_badges(a,d)[2].effect==.Read_Only)
+        switch_editor_tab(a,len(a.tabs.items)-1)
+        p=await_state(t,a)
+        testing.expect(t,p.result.scope.include_dependencies && p.inputs.effect==.Read_Only)
+        a.include_tests=true; catalog_visibility_changed(a); service_state(a)
+        close_editor_tab(a,a.tabs.active)
+        testing.expect(t,state_input_badges(a,d)==nil)
+        for _ in 0..<1000 {
+            service_state(a)
+            if a.state_explorer.build==nil { break }
+            time.sleep(time.Millisecond)
+        }
+        testing.expect(t,a.state_explorer.build==nil && a.cleanup_review.pending==nil)
+        state_request(a,{parameter={d,2}}); service_editor_tab_request(a)
+        testing.expect(t,a.state_explorer.build!=nil)
+        root:=e.join_path(a.local_root,"next")
+        testing.expect(t,os.make_directory_all(root)==nil && os.write_entire_file(e.join_path(root,"n.odin"),"package next\n")==nil)
+        testing.expect(t,open_project_directory(a,root))
+        testing.expect(t,a.state_explorer.build==nil && state_page(a)==nil && a.state_explorer.menu=={})
     }
 }

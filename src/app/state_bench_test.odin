@@ -19,7 +19,8 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         context.allocator=mem.dynamic_arena_allocator(&arena)
         root:=os.get_env("ODVISER_STATE_SNAPSHOT",context.allocator)
         mode:=os.get_env("ODVISER_STATE_MODE",context.allocator)
-        if !testing.expect(t,root!="" && os.is_file(e.join_path(root,"engine","jobs.odin"))) { return }
+        input:=os.get_env("ODVISER_STATE_INPUT",context.allocator)
+        if !testing.expect(t,root!="" && (input=="deep" || os.is_file(e.join_path(root,"engine","jobs.odin")))) { return }
         capture:=os.get_env("ODVISER_STATE_CAPTURE",context.allocator)
         if !testing.expect(t,gfx.open_window(1440,920,"State Explorer",capture!="")) { return }
         defer gfx.close_window()
@@ -40,6 +41,10 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if !testing.expect(t,a.catalog!=nil) { return }
         if mode!="cached" { _=request_project_syntax(a); index_cache_test_service(t,a) }
         ensure_editor_tab(a)
+        if input!="" {
+            state_bench_input(t,a,input=="deep",mode,capture)
+            return
+        }
         open_source(a,{file=e.join_path(root,"engine","jobs.odin"),line=25},.New_Tab)
         a.definition_links_enabled=false
         a.source_side_tab=.Outline
@@ -58,17 +63,7 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if mode=="idle" { return }
         if !testing.expect(t,a.state_explorer.build==nil && (mode=="cached")==a.catalog.syntax_pending) { return }
         if mode=="preload" { a.memory_preload_disabled=false; service_memory_preload(a) }
-        click :: proc(a:^Editor) {
-            for command in a.ui.commands {
-                if text,ok:=command.variant.(ui.Command_Text); ok && text.str==STATE_ACTION {
-                    x,y:=text.pos.x+3,text.pos.y+3
-                    ui.input_mouse_down(&a.ui,x,y,.LEFT); ui.input_mouse_up(&a.ui,x,y,.LEFT)
-                    break
-                }
-            }
-            ui_frame(a)
-            service_editor_tab_request(a)
-        }
+        click :: proc(a:^Editor) { state_bench_click(a,STATE_ACTION) }
         start:=time.tick_now()
         click(a)
         p:=state_page(a)
@@ -102,5 +97,78 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         testing.expect(t,state_page(a).result.status==.Ready && a.state_explorer.builds==1 && a.state_explorer.queries==2)
         fmt.printf("mode=%s first_paint_ms=%.3f reused_paint_ms=%.3f results_p50_ms=%.3f results_p95_ms=%.3f memory_pending=%t builds=%d queries=%d\n",
             mode,painted,reuse,ready[9],ready[18],pending,a.state_explorer.builds,a.state_explorer.queries)
+    }
+}
+when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
+    state_bench_click :: proc(a:^Editor,label:string) {
+        for command in a.ui.commands {
+            if text,ok:=command.variant.(ui.Command_Text); ok && text.str==label {
+                x,y:=text.pos.x+3,text.pos.y+3
+                ui.input_mouse_down(&a.ui,x,y,.LEFT); ui.input_mouse_up(&a.ui,x,y,.LEFT)
+                break
+            }
+        }
+        ui_frame(a)
+        service_editor_tab_request(a)
+    }
+
+    state_bench_input :: proc(t:^testing.T,a:^Editor,deep:bool,mode,capture:string) {
+        pkg:=a.root if deep else e.join_path(a.root,"engine")
+        d:=a.catalog.navigation.names[{pkg,"step_9999" if deep else "body_input"}]
+        if !testing.expect(t,d!=nil) { return }
+        a.view_mode=.VisualCode
+        open_procedure_root(a,d)
+        original:=a.tabs.active
+        a.profile.count=1; a.profile.selected=true
+        a.local_root=""
+        for _ in 0..<20 { ui_frame(a) }
+        pending:=a.catalog.syntax_pending
+        v:=&a.state_explorer
+        if !testing.expect(t,v.builds==0 && v.queries==0 && v.badge_queries==0 && pending==(mode=="cached")) { return }
+        if !testing.expect(t,map_test_text(a,STATE_INPUT_ACTION)) { return }
+        if mode=="preload" { a.memory_preload_disabled=false; service_memory_preload(a) }
+        start:=time.tick_now()
+        state_bench_click(a,STATE_INPUT_ACTION)
+        p:=state_page(a)
+        if !testing.expect(t,p!=nil) { return }
+        for _ in 0..<1200 {
+            ui_frame(a)
+            if p.error!="" || p.result.status==.Ready { break }
+        }
+        label:=time.duration_milliseconds(time.tick_since(start))
+        if !testing.expectf(t,p.inputs.parameter!=nil && p.inputs.effect==.Indirect && map_test_text(a,"Indirect mutation",false),"Parameter result %s",p.error) { return }
+        trace:=&p.inputs.traces[.Indirect]
+        if !testing.expect(t,trace.more==deep && len(trace.hops)==(STATE_INPUT_PAGE if deep else 3)) { return }
+        if capture!="" { _=os.write_entire_file(e.cat(capture,"-input.png"),gfx.screenshot_png()) }
+        for _ in 0..<20 { ui_frame(a) }
+        testing.expect(t,v.builds==1 && v.queries==1 && v.explanations==1)
+        switch_editor_tab(a,original); ui_frame(a)
+        if !testing.expect(t,map_test_text(a,"Indirect mutation")) { return }
+        if capture!="" { _=os.write_entire_file(e.cat(capture,"-badge.png"),gfx.screenshot_png()) }
+        badge_queries:=v.badge_queries
+        for _ in 0..<20 { ui_frame(a) }
+        testing.expect(t,v.badge_queries==badge_queries && v.queries==1)
+        start=time.tick_now()
+        state_bench_click(a,"Indirect mutation"); ui_frame(a)
+        reuse:=time.duration_milliseconds(time.tick_since(start))
+        second:=state_page(a)
+        if !testing.expect(t,second!=nil && second!=p && second.inputs.effect==.Indirect && v.builds==1 && v.queries==2) { return }
+        // Independently measure a fresh explanation on a ready index. Deep
+        // graphs also exercise continuation without replaying earlier hops.
+        state_input_rows(a,second,.Indirect,true)
+        second.inputs.traces[.Indirect]={}
+        ui_frame(a)
+        start=time.tick_now()
+        state_bench_click(a,"Through calls")
+        explain:=time.duration_milliseconds(time.tick_since(start))
+        page:=&second.inputs.traces[.Indirect]
+        if !testing.expect(t,!second.inputs.uses && len(page.hops)==len(trace.hops) && v.explanations==3) { return }
+        if deep {
+            state_activate_row(a,second,len(second.rows)-1,false)
+            testing.expect(t,page.more && len(page.hops)==2*STATE_INPUT_PAGE && len(trace.hops)==STATE_INPUT_PAGE)
+        }
+        if mode!="preload" { testing.expect(t,a.cleanup_review.pending==nil && !a.cleanup_review.ready) }
+        fmt.printf("mode=%s first_label_ms=%.3f second_input_ms=%.3f explanation_ms=%.3f syntax_pending=%t hops=%d builds=%d queries=%d badge_queries=%d\n",
+            mode,label,reuse,explain,pending,len(trace.hops),v.builds,v.queries,v.badge_queries)
     }
 }

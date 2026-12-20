@@ -1,0 +1,154 @@
+package main
+
+import "base:runtime"
+import "core:fmt"
+import ast "core:odin/ast"
+import "core:strings"
+import "core:sync"
+import e "../engine"
+import ui "../ui"
+
+STATE_INPUT_ACTION :: "Analyze parameter"
+
+// A cheap signature check can offer the action on a cached catalog. A badge
+// is always sourced from the completed analysis, never from this hint.
+state_input_candidate :: proc(c:^e.Catalog,d:^e.Catalog_Entry,name:string) -> bool {
+    typ:=strings.trim_space(name)
+    if strings.has_prefix(typ,"^") || strings.has_prefix(typ,"[]") { return true }
+    pkg:=d.package_path
+    local,sep,member:=strings.partition(typ,".")
+    if sep!="" { pkg=c.navigation.body_imports[{d.file,local}]; typ=member }
+    entry:=c.navigation.names[{pkg,typ}]
+    return entry!=nil && entry.kind==.Type &&
+        (strings.has_prefix(entry.members,"^") || strings.has_prefix(entry.members,"[]"))
+}
+
+state_source_input :: proc(a:^Editor,file:string,offset:int) -> e.State_Parameter_Key {
+    c:=a.catalog
+    if c==nil || c.syntax_stale || c.cancelled { return {} }
+    at:=offset
+    if a.source_links.ready && a.source_links.catalog==c {
+        def:=a.source_links.targets[offset]
+        if def.kind=="Parameter" && def.source.file==file { at=def.source.offset }
+    }
+    source:=c.navigation.files[file]
+    if source==nil || !e.ensure_file_syntax(c,source) { return {} }
+    for d in c.navigation.file_entries[source] {
+        if d.kind!=.Procedure || d.value==nil || at<d.source.offset || at>=d.source.end_offset { continue }
+        lit,ok:=d.value.derived.(^ast.Proc_Lit)
+        if !ok || lit.type.params==nil { continue }
+        i:=0
+        for field in lit.type.params.list {
+            if len(field.names)==0 { i+=1 }
+            for name in field.names {
+                if name.pos.offset==at && i<len(d.params) && state_input_candidate(c,d,d.params[i].type_name) {
+                    return {d,i}
+                }
+                i+=1
+            }
+        }
+    }
+    return {}
+}
+
+// The same procedure backs the root card, its Inputs node and the Inspector.
+// Do not scan the catalog, touch worker data or issue queries on idle frames.
+state_graph_procedure :: proc(a:^Editor,n:^e.Node) -> ^e.Catalog_Entry {
+    if a.catalog==nil || !a.viewing || a.view_mode!=.VisualCode { return nil }
+    key:=a.body_entry_key
+    if procedure_root_view(a) { key=a.visual_code_root_key }
+    else if n.kind!=.Entry || n.scope!=a.view.root_scope { return nil }
+    d:=a.catalog.navigation.active[key]
+    if d==nil || d.kind!=.Procedure || d.source.file!=n.source.file || d.source.offset!=n.source.offset { return nil }
+    return d
+}
+
+state_input_badges :: proc(a:^Editor,d:^e.Catalog_Entry) -> []^e.State_Parameter {
+    b:=a.state_explorer.build
+    if d==nil || b==nil || b.worker!=nil || sync.atomic_load(&b.stop) || !state_build_current(a,b) ||
+       b.catalog.syntax_pending || !b.index.ready || b.index.cancelled { return nil }
+    if b.badge_entry!=d {
+        context.allocator=runtime.heap_allocator()
+        b.badge_entry=d
+        resize(&b.badges,len(d.params))
+        for &badge,i in b.badges {
+            badge,_=e.state_parameter_query(&b.index,{d,i})
+            a.state_explorer.badge_queries+=1
+        }
+    }
+    return b.badges[:]
+}
+
+state_input_controls :: proc(a:^Editor,d:^e.Catalog_Entry) {
+    if d==nil || d.kind!=.Procedure || a.catalog==nil || !d.active { return }
+    ctx:=&a.ui
+    badges:=state_input_badges(a,d)
+    heading:=false
+    for param,i in d.params {
+        badge:=badges[i] if i<len(badges) else nil
+        if badge==nil && !state_input_candidate(a.catalog,d,param.type_name) { continue }
+        if !heading { row(ctx,24); ui.heading(ctx,"Parameter effects"); heading=true }
+        label:=STATE_INPUT_ACTION
+        if badge!=nil { label=state_effect_label(badge.effect) }
+        else if a.catalog.syntax_stale || a.catalog.cancelled || len(badges)>0 { label="Unavailable" }
+        else if b:=a.state_explorer.build; b!=nil && !sync.atomic_load(&b.stop) { label="Pending…" }
+        ui_id(ctx,i)
+        row(ctx,30)
+        rect:=ui.layout_next(ctx)
+        id:=ui.get_id(ctx,"State input")
+        pressed:=ui.button_pressed(ctx,id,rect)
+        ui.draw_control_frame(ctx,id,rect,.BUTTON)
+        width:=min(rect.w*2/3,ctx.text_width(ctx.style.font,label)+2*ctx.style.padding)
+        state_line(ctx,param.name,{rect.x,rect.y,rect.w-width,rect.h},.TEXT)
+        state_line(ctx,label,{rect.x+rect.w-width,rect.y,width,rect.h},.ACCENT)
+        if ui.hot(ctx,rect) { a.state_explorer.input_tip=true }
+        ui.pop_id(ctx)
+        if pressed && label!="Unavailable" {
+            request:=State_Request{parameter={d,i}}
+            if a.view_mode==.Source { request.file=d.source.file }
+            state_request(a,request)
+        }
+    }
+}
+
+state_input_header :: proc(a:^Editor,p:^State_Page) {
+    ctx:=&a.ui
+    v:=&p.inputs; param:=v.parameter
+    d:=param.key.entry
+    ui.layout_row(ctx,{-83-ctx.style.spacing,82},28)
+    name:=fmt.tprintf("%s  ·  %s.%s(%s)",state_effect_label(param.effect),d.package_name,d.name,p.key.field)
+    state_line(ctx,name,ui.layout_next(ctx),.ACCENT)
+    if button(ctx,"Refresh") { refresh_index(a); return }
+    state_scope_line(ctx,p.result.scope)
+    trace:=&v.traces[v.effect]
+    row(ctx,22)
+    desc:="No writes or unresolved effects through this input in the active scope."
+    if v.uses {
+        if param.effect!=.Read_Only { desc="Local uses and arguments in this procedure." }
+        else if len(param.uses)==0 { desc="Unused input. No writes through this parameter." }
+    } else if trace.more {
+        desc=fmt.tprintf("Showing %d calls · Select the last row to continue",len(trace.hops))
+    } else if len(trace.hops)>0 {
+        last:=trace.hops[len(trace.hops)-1]
+        path:=state_path_text(trace.path[:])
+        if trace.path_limited { path=fmt.tprintf("%s… (partial path)",path) }
+        action:="May write" if v.effect!=.Unknown else state_reason_label(last.use.reason)
+        desc=fmt.tprintf("%s · %s%s · %s",action,p.key.field,path,state_count(len(trace.hops)-1,"call"))
+    }
+    state_line(ctx,desc,ui.layout_next(ctx),.TEXT)
+    row(ctx,22)
+    state_line(ctx,"Analysis follows this input only. Other references can still write to the same data.",ui.layout_next(ctx),.SECONDARY_TEXT)
+    columns(ctx,2 if ui.get_layout(ctx).body.w<530 else 4,26)
+    if ui.action_button(ctx,"Uses",true,v.uses) { state_input_rows(a,p,param.effect,true) }
+    for effect,i in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
+        enabled:=[3]bool{param.direct!=0,param.indirect.use!=0,param.proof[.Unknown].use!=0}
+        labels:=[3]string{"Direct write","Through calls","Unknown"}
+        if ui.action_button(ctx,labels[i],enabled[i],!v.uses && v.effect==effect) {
+            state_input_rows(a,p,effect,false)
+        }
+    }
+}
+state_socket_label :: proc(name:string,effect:e.State_Parameter_Effect) -> string {
+    tags:=[e.State_Parameter_Effect]string{.Direct="write",.Indirect="via call",.Unknown="?",.Read_Only="read-only"}
+    return fmt.tprintf("%s · %s",name,tags[effect])
+}

@@ -349,7 +349,10 @@ main_menu_popup :: proc(a:^Editor,w,h:f32) {
 }
 
 project_access_tooltip :: proc(ctx:^ui.Context,w,h:i32) {
-    lines:=[?]string{PROJECT_AUTHORING_DISABLED_LINE_1,PROJECT_AUTHORING_DISABLED_LINE_2}
+    panel_tooltip(ctx,w,h,{PROJECT_AUTHORING_DISABLED_LINE_1,PROJECT_AUTHORING_DISABLED_LINE_2})
+}
+
+panel_tooltip :: proc(ctx:^ui.Context,w,h:i32,lines:[]string) {
     padding :: i32(8)
     width:=i32(0)
     for line in lines { width=max(width,ctx.text_width(ctx.style.font,line)) }

@@ -92,7 +92,12 @@ draw_compact_card :: proc(a:^Editor,g:^e.Graph,n:^e.Node,r:gfx.Rectangle,title:s
     if n.collapsed { return }
     small:=i32(max(9,14*z))
     if detail!="" && z>=0.42 { draw_text(fit_text(detail,width,small),r.x+pad,r.y+22*z,small,ink) }
+    badges:[]^e.State_Parameter
+    if a.state_explorer.build!=nil && (n.kind==.Entry || procedure_root_view(a)) {
+        badges=state_input_badges(a,state_graph_procedure(a,n))
+    }
     for output in ([2]bool{false,true}) {
+        input_index:=0
         sockets:=n.inputs[:] if !output else n.outputs[:]
         for s in sockets {
             p:=socket_position(a,g,n,s.id,output); tint:=socket_color(s)
@@ -102,7 +107,12 @@ draw_compact_card :: proc(a:^Editor,g:^e.Graph,n:^e.Node,r:gfx.Rectangle,title:s
             route:=s.kind==.Execution && len(n.branch_arms)>0 && (output || e.inline_loop(n) && s.name=="Repeat")
             if z<0.62 && !(route && z>=0.4) { continue }
             font:=i32(max(9,13*z)); available:=r.width-18*z
-            label:=fit_text(compact_socket_label(a,g,n,s,output,available,font),available,font)
+            text:=compact_socket_label(a,g,n,s,output,available,font)
+            if s.kind==.Value && output==(n.kind==.Entry) {
+                if input_index<len(badges) && badges[input_index]!=nil { text=state_socket_label(s.name,badges[input_index].effect) }
+                input_index+=1
+            }
+            label:=fit_text(text,available,font)
             x:=p.x+8*z
             if output { x=p.x-8*z-gfx.measure(ui_font,label,f32(font)).x }
             draw_text(label,x,p.y-gfx.measure(ui_font,label,f32(font)).y/2,font,ink)

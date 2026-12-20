@@ -10,10 +10,14 @@ import e "../engine"
 
 // Only declaration identities cross a refresh. A usage offset is valid until
 // the first resolution, and only against the exact displayed catalog bytes.
-State_Key :: struct { file,owner,field:string }
+State_Key :: struct {
+    file,owner,field:string,
+    input:int `json:"input,omitempty"`, // one-based, field holds the parameter name
+}
 State_Request :: struct {
     file,global_name:string,
     offset:int,
+    parameter:e.State_Parameter_Key,
 }
 State_Build :: struct {
     catalog:^e.Catalog,
@@ -24,10 +28,13 @@ State_Build :: struct {
     arena:mem.Dynamic_Arena,
     index:e.State_Index,
     missing_collections:string,
+    badge_entry:^e.Catalog_Entry,
+    badges:[dynamic]^e.State_Parameter,
 }
 State_Explorer :: struct {
     build:^State_Build,
-    builds,queries:int,
+    builds,queries,explanations,badge_queries:int,
+    input_tip:bool,
     menu:State_Request,
 }
 State_Page :: struct {
@@ -37,6 +44,7 @@ State_Page :: struct {
     paused:bool,
     arena:mem.Dynamic_Arena,
     result:e.State_Query_Result,
+    inputs:State_Input_View,
     rows:[dynamic]State_Row,
     folded:map[^e.Catalog_Entry]bool,
     filters:State_Filters,
@@ -61,7 +69,7 @@ new_state_page :: proc() -> ^State_Page {
 
 set_state_key :: proc(p:^State_Page,key:State_Key) {
     heap:=runtime.heap_allocator()
-    next:=State_Key{strings.clone(key.file,heap),strings.clone(key.owner,heap),strings.clone(key.field,heap)}
+    next:=State_Key{strings.clone(key.file,heap),strings.clone(key.owner,heap),strings.clone(key.field,heap),key.input}
     delete(p.key.file,heap); delete(p.key.owner,heap); delete(p.key.field,heap)
     p.key=next
 }
@@ -91,7 +99,7 @@ state_worker :: proc(t:^thread.Thread) {
 
 state_build_current :: proc(a:^Editor,b:^State_Build) -> bool {
     return a.catalog!=nil && b.catalog==a.catalog && b.configuration==a.catalog.analysis_configuration &&
-        b.tests==a.include_tests && b.dependencies==a.include_dependencies && !a.catalog.syntax_stale && !a.catalog.cancelled
+        b.tests==a.include_tests && b.dependencies==a.include_dependencies && !a.catalog.syntax_stale && !a.catalog.cancelled && !a.catalog.syntax_pending
 }
 
 // Scope changes and tab closure only signal a worker. Catalog teardown must
@@ -104,6 +112,7 @@ retire_state :: proc(a:^Editor,joining:bool) {
         if !joining && !thread.is_done(b.worker) { return }
         thread.destroy(b.worker)
     }
+    delete(b.badges)
     mem.dynamic_arena_destroy(&b.arena)
     free(b,runtime.heap_allocator())
     a.state_explorer.build=nil
@@ -118,7 +127,7 @@ invalidate_state :: proc(a:^Editor,refresh:bool) {
     for tab in a.tabs.items {
         p:=tab.state_page
         if p==nil { continue }
-        p.result={}; p.rows=nil; p.folded=nil; p.scroll=0; p.selected=0
+        p.result={}; p.inputs={}; p.rows=nil; p.folded=nil; p.scroll=0; p.selected=0
         // Pending token strings belong to this arena until resolution.
         if refresh || p.key.owner!="" { mem.dynamic_arena_free_all(&p.arena) }
         if refresh && p.key.owner=="" {
@@ -136,6 +145,11 @@ state_request :: proc(a:^Editor,source:State_Request) {
 open_state_tab :: proc(a:^Editor,request:State_Request) {
     c:=a.catalog
     if c==nil { a.status="Wait for the source catalog and select the field again."; return }
+    if request.parameter.entry!=nil && request.file=="" {
+        // Graph and caller rows are bound to the catalog, not a Source buffer.
+        open_state_input(a,request.parameter)
+        return
+    }
     file:=c.navigation.files[request.file]
     message:=""
     text,first:=a.source_view_content.text,a.source_view_content.first_offset
@@ -146,6 +160,10 @@ open_state_tab :: proc(a:^Editor,request:State_Request) {
     } else if first<0 || first+len(text)>len(file.src) || file.src[first:first+len(text)]!=text {
         message="Displayed source differs from the index. Refresh and select the field or global again."
     }
+    if message=="" && request.parameter.entry!=nil {
+        open_state_input(a,request.parameter)
+        return
+    }
     new_editor_tab(a)
     tab:=a.tabs.items[a.tabs.active]
     tab.map_kind=.State
@@ -154,7 +172,7 @@ open_state_tab :: proc(a:^Editor,request:State_Request) {
     if message=="" {
         // Copy menu strings, which can belong to the previous tab's outline.
         allocator:=mem.dynamic_arena_allocator(&p.arena)
-        p.token={strings.clone(request.file,allocator),strings.clone(request.global_name,allocator),request.offset}
+        p.token={file=strings.clone(request.file,allocator),global_name=strings.clone(request.global_name,allocator),offset=request.offset}
     }
     a.definition_links_enabled=true
     a.status="State Explorer · Select a site to preview it. Ctrl+click opens a Source tab."
@@ -164,6 +182,7 @@ open_state_tab :: proc(a:^Editor,request:State_Request) {
 // Limit rebinding to the saved declaration file, then require an unambiguous
 // owner in the active package. Never select a promoted substitute after edits.
 state_resolve_page :: proc(a:^Editor,p:^State_Page,b:^State_Build) {
+    if p.key.input!=0 { state_resolve_input(a,p,b); return }
     idx:=&b.index
     c:=b.catalog
     context.allocator=mem.dynamic_arena_allocator(&p.arena)
@@ -197,11 +216,12 @@ state_resolve_page :: proc(a:^Editor,p:^State_Page,b:^State_Build) {
         return
     }
     d:=q.target.owner
-    key:=State_Key{e.projection_file_identity(c.root,d.source.file),d.name,q.target.field}
+    key:=State_Key{e.projection_file_identity(c.root,d.source.file),d.name,q.target.field,0}
     if rebind && key!=p.key { p.error="The field declaration changed. Select it again."; return }
     if !rebind { set_state_key(p,key) }
     p.token={}
     p.result=q
+    p.inputs.index=idx
     state_filter_rows(p)
 }
 
@@ -214,6 +234,12 @@ service_state :: proc(a:^Editor) {
             retire_state(a,false)
             if v.build!=nil { return }
         }
+    }
+    // Finish even if the requesting tab has been parked. Visual Code can
+    // then display the shared result without starting another request.
+    if b:=v.build; b!=nil && b.worker!=nil {
+        if !thread.is_done(b.worker) { return }
+        thread.destroy(b.worker); b.worker=nil
     }
     p:=state_page(a)
     if p==nil || p.paused || p.error!="" || p.result.status==.Ready { return }
@@ -230,10 +256,6 @@ service_state :: proc(a:^Editor) {
         v.build=b; v.builds+=1
         thread.start(b.worker)
         return
-    }
-    if b.worker!=nil {
-        if !thread.is_done(b.worker) { return }
-        thread.destroy(b.worker); b.worker=nil
     }
     if !b.index.ready { p.error="State index unavailable. Refresh the source catalog."; return }
     state_resolve_page(a,p,b)

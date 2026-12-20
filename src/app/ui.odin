@@ -660,6 +660,7 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
         row(ctx); if button(ctx,"Browse declarations") { browse_package(a,entry) }
         if a.view_mode==.Relationships { row(ctx); if button(ctx,"Imports / importers") { focus_declaration(a,entry) } }
     } else if entry.signature!="" { row(ctx,80); ui.text(ctx,short_text(entry.signature,500)) }
+    if a.view_mode==.VisualCode || a.view_mode==.Source { state_input_controls(a,entry) }
     if entry.documentation!="" { row(ctx,65); ui.text(ctx,short_text(entry.documentation,350)) }
     if entry.members!="" { row(ctx,65); ui.text(ctx,fmt.tprintf("Members: %s",short_text(entry.members,350))) }
     if a.view_mode==.Source { source_language_actions(a) }
@@ -794,6 +795,7 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
                 row(ctx,24); ui.checkbox_face(ctx,ui.layout_next(ctx),"Address (&)",n.read_address,0,false)
             }
             if n.kind==.Call && n.callee!="" { row(ctx); if button(ctx,"Open called procedure") { enter_selected(a,g,false); return } }
+            if n.kind==.Entry { state_input_controls(a,state_graph_procedure(a,n)) }
             variable_usage_controls(a,n)
             if n.kind==.Defer {
                 row(ctx,44); ui.text(ctx,fmt.tprintf("%s. The last action registered in this block runs first.",n.operation))
@@ -1290,6 +1292,7 @@ ui_frame :: proc(a:^Editor) {
     if !a.framed { frame_graph(a,false); a.framed=true }
     service_index_job(a)
     service_memory_preload(a)
+    a.state_explorer.input_tip=false
     service_state(a)
     service_memory_scope(a)
     service_pending_catalog_save(a)
@@ -1340,6 +1343,11 @@ ui_frame :: proc(a:^Editor) {
         bottom_panel(a,w,h); source_view_ui(a,!popup_at_start)
     }
     draw_panel_dividers(a,w,h); popup_ui(a,w,h); profile_mark(a,.Source)
+    if a.state_explorer.input_tip && a.popup==.None {
+        panel_tooltip(&a.ui,i32(w),i32(h)-24,{"Only writes through this input are tracked.",
+            "Other arguments or globals may refer to the same data.",
+            "Inferred read-only has no compiler enforcement."})
+    }
     if !popup_at_start && a.popup==.None && a.splitter==.None { graph_sidebar_canvas_input(a) }
     if gfx.mouse_released(.LEFT) { a.pending_click_node=0 }
     ui.end(&a.ui)

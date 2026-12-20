@@ -1,24 +1,25 @@
-"""Measure the editor's Find state writers action on a disposable Odviser snapshot."""
+"""Measure State tabs and optional input explanations on disposable snapshots."""
 import argparse
 import json
 import os
 from pathlib import Path
-from statistics import median
+from statistics import median, quantiles
 import subprocess
 import tempfile
 import time
 
+import effects
 import pairs
 from run import ROOT, fingerprint, snapshot
 
 
-def environment(project, mode):
+def environment(project, mode, inputs=""):
     return dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
-                ODVISER_STATE_SNAPSHOT=str(project), ODVISER_STATE_MODE=mode)
+                ODVISER_STATE_SNAPSHOT=str(project), ODVISER_STATE_MODE=mode, ODVISER_STATE_INPUT=inputs)
 
 
-def measure_desktop(exe, project, mode):
-    log = subprocess.check_output([exe], cwd=ROOT, env=environment(project, mode),
+def measure_desktop(exe, project, mode, inputs=""):
+    log = subprocess.check_output([exe], cwd=ROOT, env=environment(project, mode, inputs),
                                   text=True, stderr=subprocess.STDOUT, timeout=120)
     result = {}
     for line in log.splitlines():
@@ -27,9 +28,37 @@ def measure_desktop(exe, project, mode):
                 k, value = item.split("=", 1)
                 result[k] = float(value) if k.endswith("_ms") else (
                     value == "true" if value in ("true", "false") else value if k == "mode" else int(value))
-    if "source_p95_ms" not in result or (mode != "idle" and result.get("mode") != mode):
+    required = "first_label_ms" if inputs else "source_p95_ms"
+    if required not in result or (mode != "idle" and result.get("mode") != mode):
         raise RuntimeError(log)
     return result
+
+
+def measure_inputs(out, exe, project, dataset, repeats):
+    """First desktop implementation. Keep absolute timings separate from direct-query pairs."""
+    for label in ("ready", "cached", "preload", "deep"):
+        source, data, mode, inputs = project, dataset, label, "project"
+        if label == "deep":
+            source, mode, inputs = project.parent / "chain", "ready", "deep"
+            effects.generate_effects(source, "chain", 10000, seed=42)
+            data = fingerprint(source)
+        samples = []
+        for i in range(repeats + 2):
+            row = measure_desktop(exe, source, mode, inputs)
+            if (row["builds"], row["queries"], row["hops"], row["syntax_pending"]) != (
+                    1, 2, 32 if label == "deep" else 3, mode == "cached") or not row["badge_queries"]:
+                raise ValueError(f"Unexpected input lifecycle: {row}")
+            pairs.emit(out, workload="inputs-"+label, dataset=data, repeat=i+1,
+                       warmup=i < 2, inputs=row)
+            if i >= 2:
+                samples.append(row)
+        summary = {}
+        for metric in ("first_label_ms", "second_input_ms", "explanation_ms"):
+            values = [sample[metric] for sample in samples]
+            q1, mid, q3 = quantiles(values, method="inclusive") if repeats > 1 else values * 3
+            summary[metric] = dict(median=mid, q1=q1, q3=q3)
+        pairs.emit(out, workload="inputs-"+label, dataset=data, input_summary=summary)
+        print(label, summary, flush=True)
 
 
 def main():
@@ -37,6 +66,8 @@ def main():
     parser.add_argument("--repeat", type=int, help="measured runs (default 5, 7 pairs with --compare)")
     parser.add_argument("--project", type=Path, default=ROOT / "src",
                         help="Odviser source root containing engine/jobs.odin")
+    parser.add_argument("--parameters", action="store_true",
+                        help="also time Visual Code input labels and explanations on the candidate")
     pairs.arguments(parser)
     args = parser.parse_args()
     exes = pairs.binaries(parser, args)
@@ -64,6 +95,8 @@ def main():
                         return row
                     pairs.measure_pairs(out, exes, mode, dataset, args.repeat, measure,
                                         ("first_paint_ms", "reused_paint_ms", "source_p95_ms", "results_p95_ms"))
+                if args.parameters:
+                    measure_inputs(out, exes[1], project, dataset, args.repeat)
             return
         exe = Path(tmp) / ("paint.exe" if os.name == "nt" else "paint")
         subprocess.run(["odin", "test", "src/app", "-o:speed", "-keep-executable", f"-out:{exe}",
@@ -80,6 +113,8 @@ def main():
                     print(json.dumps(dict(repeat=i+1, **row)), file=out, flush=True)
                     samples.append(row)
                 print(mode, {k: median(x[k] for x in samples) for k in samples[0] if k.endswith("_ms")})
+            if args.parameters:
+                measure_inputs(out, exe, project, dataset, args.repeat)
 
 
 if __name__ == "__main__":

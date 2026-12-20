@@ -191,6 +191,7 @@ STATE_ACTION :: "Find state writers"
 
 documentation_actions :: proc(a:^Editor,w,h:i32,label:string,enabled:bool) -> bool {
     items:=[2]Pointer_Action{{label,enabled},{STATE_ACTION,true}}
+    if a.state_explorer.menu.parameter.entry!=nil { items[1].label=STATE_INPUT_ACTION }
     count:=1 if a.state_explorer.menu.file=="" else 2
     chosen:=pointer_action_list(a,&a.documentation_menu,w,h,items[:count])
     if chosen==2 { state_request(a,a.state_explorer.menu) }
@@ -227,7 +228,7 @@ documentation_menu_ui :: proc(a:^Editor,w,h:i32) {
 source_symbol_pointer :: proc(a:^Editor,line,offset:int,word:string,right:bool) {
     state:State_Request
     if right && word!="" && offset>=0 && strings.has_suffix(a.source_view_content.file,".odin") {
-        state={file=a.source_view_content.file,offset=offset}
+        state={file=a.source_view_content.file,offset=offset,parameter=state_source_input(a,a.source_view_content.file,offset)}
     }
     hit,owner:= -1,-1
     for s,i in a.source_outline.symbols {

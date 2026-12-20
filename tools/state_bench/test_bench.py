@@ -12,6 +12,7 @@ from unittest import mock
 
 import aliases
 import calls
+import desktop
 import effects
 import pairs
 import run
@@ -30,6 +31,27 @@ class StateBenchTests(unittest.TestCase):
 
     def bench(self, project, *args):
         return subprocess.check_output([self.exe, project, *args], cwd=ROOT, text=True)
+
+    def test_desktop_inputs(self):
+        log = io.StringIO()
+
+        def measure(exe, project, mode, inputs):
+            i = mocked.call_count
+            return dict(mode=mode, builds=1, queries=2, badge_queries=2, syntax_pending=mode == "cached",
+                        hops=32 if inputs == "deep" else 3, first_label_ms=i, second_input_ms=2, explanation_ms=1)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                desktop, "measure_desktop", side_effect=measure) as mocked, mock.patch.object(
+                desktop.effects, "generate_effects") as generate, mock.patch.object(
+                desktop, "fingerprint", return_value={"files": 1}):
+            desktop.measure_inputs(log, self.exe, Path(tmp) / "source", {"files": 2}, 3)
+            generate.assert_called_once_with(Path(tmp) / "chain", "chain", 10000, seed=42)
+        rows = [json.loads(line) for line in log.getvalue().splitlines()]
+        self.assertEqual(len(rows), 24)
+        self.assertEqual([row["warmup"] for row in rows[:5]], [True, True, False, False, False])
+        self.assertEqual(rows[5]["input_summary"]["first_label_ms"], dict(median=4, q1=3.5, q3=4.5))
+        self.assertEqual(rows[-1]["workload"], "inputs-deep")
+        self.assertEqual(rows[-1]["dataset"]["files"], 1)
 
     def test_fixture(self):
         project = "tests/fixtures/state_access"
