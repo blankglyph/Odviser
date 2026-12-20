@@ -6,6 +6,7 @@ Sequence_Event :: struct {
     text:string,
     from,to,depth:int,
     group,dashed,arrow:bool,
+    note:enum {None,Over,Left,Right},
 }
 
 sequence_actor :: proc(actors:^[dynamic]string,ids:^map[string]int,raw:string) -> int {
@@ -36,6 +37,28 @@ sequence_parse :: proc(lines:[]string,actors:^[dynamic]string,events:^[dynamic]S
             id:=sequence_actor(actors,&ids,rest)
             if id<0 || alias=="" { return false }
             actors[id]=alias
+        case "Note","note":
+            colon:=strings.index_byte(rest,':')
+            if colon<=0 { return false }
+            e:=Sequence_Event{text=strings.trim_space(rest[colon+1:])}
+            if e.text=="" { return false }
+            target:=strings.trim_space(rest[:colon])
+            switch {
+            case strings.has_prefix(target,"over "): e.note=.Over; target=target[5:]
+            case strings.has_prefix(target,"left of "): e.note=.Left; target=target[8:]
+            case strings.has_prefix(target,"right of "): e.note=.Right; target=target[9:]
+            case: return false
+            }
+            if comma:=strings.index_byte(target,','); comma>=0 {
+                if e.note!=.Over || strings.contains(target[comma+1:],",") { return false }
+                e.from=sequence_actor(actors,&ids,target[:comma])
+                e.to=sequence_actor(actors,&ids,target[comma+1:])
+            } else {
+                e.from=sequence_actor(actors,&ids,target)
+                e.to=e.from
+            }
+            if e.from<0 || e.to<0 { return false }
+            append(events,e)
         case "alt","opt","loop","else","end":
             if word=="else" || word=="end" { depth-=1 }
             if depth<0 || depth>=8 || word=="end" && rest!="" { return false }
@@ -67,8 +90,13 @@ mermaid_sequence :: proc(c:^Context,cache:^Markdown_Layout,lines:[]string,x,y,wi
     if !sequence_parse(lines,&actors,&events) { return 0 }
     step:=clamp((width-8)/i32(len(actors)),148,310)
     span:=step*i32(len(actors))
-    left:=x+max(4,(width-span)/2)
-    cache.extent.x=max(cache.extent.x,left+span+4)
+    before,after:=i32(0),i32(0)
+    for e in events {
+        if e.note==.Left && e.from==0 { before=step/2 }
+        if e.note==.Right && e.from==len(actors)-1 { after=step/2 }
+    }
+    left:=x+max(4,(width-span-before-after)/2)+before
+    cache.extent.x=max(cache.extent.x,left+span+after+4)
     names:=make([]Mermaid_Text,len(actors))
     h:=i32(0)
     for name,i in actors {
@@ -93,6 +121,23 @@ mermaid_sequence :: proc(c:^Context,cache:^Markdown_Layout,lines:[]string,x,y,wi
             continue
         }
         from,to:=first+i32(e.from)*step,first+i32(e.to)*step
+        if e.note!=.None {
+            mid:=(from+to)/2
+            if e.note==.Left { mid-=step/2 }
+            if e.note==.Right { mid+=step/2 }
+            w:=abs(to-from)+step-18
+            label:=mermaid_text(c,cache,e.text,w-18)
+            bottom:=top+label.h+26
+            for _,i in actors {
+                cx:=first+i32(i)*step
+                markdown_box(cache,{cx,top,1,bottom-top},c.style.colors[.BORDER])
+            }
+            markdown_box(cache,{mid-w/2,top+6,w,label.h+14},c.style.colors[.TITLE_BG],4)
+            markdown_box(cache,{mid-w/2,top+8,3,label.h+10},MERMAID_COLORS[2])
+            mermaid_caption(c,cache,label,{mid,top+13+label.h/2},MERMAID_COLORS[2])
+            top=bottom
+            continue
+        }
         half:=max(step,abs(to-from))/2
         label:=mermaid_text(c,cache,e.text,2*half-18)
         mid:=(from+to)/2

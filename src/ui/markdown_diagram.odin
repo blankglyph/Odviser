@@ -72,6 +72,14 @@ mermaid_text :: proc(c:^Context,cache:^Markdown_Layout,raw:string,limit:i32) -> 
                 }
             }
         }
+        part=strings.trim_space(part)
+        if len(part)<=128 {
+            if w:=c.text_width(c.style.font,part); w<=limit {
+                append(&rows,part)
+                label.w=max(label.w,w)
+                continue
+            }
+        }
         for row in text_lines(c,part,limit,fit=cache.fonts.fit) {
             text:=strings.trim_space(part[row.start:row.end])
             append(&rows,text)
@@ -164,4 +172,83 @@ mermaid_pie :: proc(c:^Context,cache:^Markdown_Layout,args:string,body:[]string,
         legend.y+=pitch
     }
     return top+h+14-y
+}
+
+// Explicit Mermaid fences may use front matter and new diagram families.
+// Untagged examples need a known header to avoid treating code as a diagram.
+mermaid_candidate :: proc(language:string,content:[]string) -> bool {
+    if len(content)==0 || len(content)>512 { return false }
+    bytes:=len(content)-1
+    header:=""
+    for line in content {
+        bytes+=len(line)
+        if bytes>65536 { return false }
+        if header=="" {
+            s:=strings.trim_space(line)
+            if !strings.has_prefix(s,"%%") { header=s }
+        }
+    }
+    if header=="" { return false }
+    if strings.equal_fold(language,"mermaid") { return true }
+    name,_:=strings.fields_iterator(&header)
+    switch name {
+    case "graph","flowchart","sequenceDiagram","classDiagram","classDiagram-v2","stateDiagram","stateDiagram-v2",
+         "erDiagram","xychart","xychart-beta","pie","gantt","journey","gitGraph","mindmap","timeline","quadrantChart",
+         "requirementDiagram","C4Context","C4Container","C4Component","C4Dynamic","C4Deployment","sankey-beta","sankey",
+         "block-beta","block","architecture-beta","architecture","kanban","packet-beta","packet","radar-beta","radar",
+         "treemap-beta","treemap","zenuml","treeView","treeView-beta","usecase-beta","venn-beta","ishikawa-beta",
+         "swimlane-beta","wardley-beta","eventmodeling","cynefin-beta","agentflow-beta","railroad-beta","json-beta","yaml-beta":
+        return true
+    }
+    return false
+}
+
+figure_bounds :: proc(fig:Markdown_Figure,x,y,width:i32) -> Rect {
+    if fig.size.x<=0 { return {x+8,y+6,max(1,width-16),clamp(i32(fig.end-fig.start)*20,104,320)} }
+    // Fit modest overflows, but keep text legible in narrow panes and let
+    // the normal horizontal scrollbar handle particularly wide diagrams.
+    w:=min(fig.size.x,max(width,fig.size.x*3/4))
+    h:=max(1,fig.size.y*w/fig.size.x)
+    left:=x+max(0,(width-w)/2)
+    return {left,y+6,w,h}
+}
+
+markdown_figure :: proc(cache:^Markdown_Layout,index:int,x,y,width:i32) -> i32 {
+    fig:=cache.figures[index]
+    if fig.failed { return 0 }
+    rect:=figure_bounds(fig,x,y,width)
+    cache.extent.x=max(cache.extent.x,rect.x+rect.w+4)
+    append(&cache.pieces,Markdown_Piece{rect=rect,figure=i32(index+1)})
+    return rect.h+12
+}
+
+// A completed preview replaces one placeholder. Only translate subsequent
+// geometry, keeping all paragraph measurements and other diagrams intact.
+markdown_figure_ready :: proc(cache:^Markdown_Layout,index:int,size:Vec2) {
+    fig:=&cache.figures[index]
+    if fig.size==size { return }
+    fig.size=size
+    y:=cache.line_y[fig.start-1]
+    rect:=figure_bounds(fig^,4,y,max(1,cache.width-8))
+    height:=rect.h+12
+    delta:=height-(cache.line_y[fig.end]-y)
+    cache.extent.x=max(cache.extent.x,rect.x+rect.w+4)
+    cache.extent.y+=delta
+    cache.max_height=max(cache.max_height,rect.h)
+    for &pos,j in cache.line_y[fig.start:fig.end] { pos=y+height*i32(j)/i32(fig.end-fig.start) }
+    for &pos in cache.line_y[fig.end:] { pos+=delta }
+    lo,hi:=0,len(cache.pieces)
+    for lo<hi {
+        mid:=(lo+hi)/2
+        if cache.pieces[mid].rect.y<rect.y { lo=mid+1 } else { hi=mid }
+    }
+    assert(lo<len(cache.pieces) && cache.pieces[lo].figure==i32(index+1))
+    cache.pieces[lo].rect=rect
+    if delta==0 { return }
+    for &piece in cache.pieces[lo+1:] {
+        piece.rect.y+=delta
+        if piece.triangle!=0 {
+            for &p in cache.triangles[piece.triangle-1] { p.y+=delta }
+        }
+    }
 }

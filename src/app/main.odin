@@ -830,6 +830,7 @@ main :: proc() {
         if a.exploration_smoke { exploration_smoke_input(a,frames); catalog_explorer_smoke_input(a,frames) }
         profile_select(a)
         ui_frame(a); frames+=1
+        when EXTENDED_MERMAID { cancel_hidden_diagrams(a.ui.frame) }
         dispatch_clock:=profile_navigation_dispatch(a)
         service_editor_tab_request(a)
         if dispatch_clock!=0 { a.profile.navigation.sample.dispatch_ms=(gfx.seconds()-dispatch_clock)*1000 }

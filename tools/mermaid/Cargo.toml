@@ -1,0 +1,16 @@
+[package]
+name = "odviser-diagrams"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+merman = { version = "=0.13.1", default-features = false, features = ["all-diagrams", "layout-shoal", "parity-svg"] }
+resvg = { version = "0.47", default-features = false, features = ["text"] }
+
+[profile.release]
+opt-level = 2
+strip = "debuginfo"
+
+[lib]
+crate-type = ["staticlib"]

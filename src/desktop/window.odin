@@ -16,6 +16,7 @@ Window_State :: struct {
     renderer: ^sdl.Renderer,
     text_engine: ^ttf.TextEngine,
     target: ^sdl.Texture,
+    retired_diagrams:[dynamic]^sdl.Texture,
     capture_frames: bool,
     placement:Window_Placement,
     width, height, pixels_w, pixels_h: i32,
@@ -71,6 +72,7 @@ open_window :: proc(width,height:i32,title:cstring,capture_frames:bool,remembere
             }
         }
     }
+    state.retired_diagrams=make([dynamic]^sdl.Texture,allocator=runtime.heap_allocator())
     state.text_engine=ttf.CreateRendererTextEngine(state.renderer)
     if state.text_engine==nil { fmt.eprintln(sdl.GetError()); close_window(); return false }
     state.capture_frames=capture_frames
@@ -96,6 +98,8 @@ close_window :: proc() {
     for cursor in state.cursor { if cursor!=nil { sdl.DestroyCursor(cursor) } }
     strings.builder_destroy(&state.typed)
     delete(vertices)
+    release_diagrams()
+    delete(state.retired_diagrams)
     if state.target!=nil { sdl.DestroyTexture(state.target) }
     if state.text_engine!=nil { ttf.DestroyRendererTextEngine(state.text_engine) }
     sdl.DestroyRenderer(state.renderer)
@@ -294,6 +298,7 @@ end_frame :: proc() {
         _=sdl.RenderTexture(state.renderer,state.target,nil,nil)
     }
     _=sdl.RenderPresent(state.renderer)
+    release_diagrams()
     deadline:=state.tick+1_000_000_000/60
     now:=sdl.GetTicksNS()
     if now<deadline { sdl.DelayPrecise(deadline-now) }

@@ -8,8 +8,16 @@ import e "../engine"
 import gfx "../desktop"
 import ui "../ui"
 
-cached_markdown_layout :: proc(ctx:^ui.Context,owner:^Source_Buffer,doc:ui.Markdown_Document,width:i32) -> ^ui.Markdown_Layout {
-    if owner.markdown_layout==nil { owner.markdown_layout=new(ui.Markdown_Layout,source_buffer_allocator(owner)) }
+cached_markdown_layout :: proc(ctx:^ui.Context,owner:^Source_Buffer,doc:ui.Markdown_Document,width:i32,viewport:^ui.Container) -> ^ui.Markdown_Layout {
+    if owner.markdown_layout==nil {
+        allocator:=source_buffer_allocator(owner)
+        owner.markdown_layout=new(ui.Markdown_Layout,allocator)
+        when EXTENDED_MERMAID {
+            owner.markdown_layout.figures=make([]ui.Markdown_Figure,len(doc.fences),allocator)
+        }
+    } else {
+        when EXTENDED_MERMAID { service_diagrams(ctx,owner.markdown_layout,doc,viewport) }
+    }
     fonts:=ui.Markdown_Fonts{
         fit=proc(font:ui.Font,text:string,width:i32) -> int {
             return gfx.measure_prefix(ui_font_face(font),text,f32(ui_font_size(font)),width)
@@ -84,7 +92,7 @@ markdown_source_ui :: proc(a:^Editor) {
     // Reserve a scrollbar gutter up front so opening a long file doesn't
     // immediately cause a second full layout on the following frame.
     width:=max(1,i32(a.graph_workspace.width)-2*ctx.style.padding-ctx.style.scrollbar_size)
-    layout:=cached_markdown_layout(ctx,a.source_document_buffer,a.markdown,width)
+    layout:=cached_markdown_layout(ctx,a.source_document_buffer,a.markdown,width,cnt)
     cnt.content_size=layout.extent
     if a.source_view_reset_scroll {
         if ctx.autoscroll.target==cnt { ctx.autoscroll={} }

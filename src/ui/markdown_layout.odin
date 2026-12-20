@@ -12,8 +12,20 @@ Markdown_Piece :: struct {
     color:Color,
     corner,triangle:i32, // Triangle indices start at one.
     image:bool,
+    figure:i32, // One-based index into the owning layout.
 }
+// Optional desktop previews. The document owner supplies one stable slot per
+// fence. The texture can be evicted independently of the measured dimensions.
+Markdown_Figure :: struct {
+    start,end:int,
+    size:Vec2,
+    texture,job:rawptr,
+    failed:bool,
+}
+
 Markdown_Layout :: struct {
+    figures:[]Markdown_Figure,
+    dirty:bool,
     pieces:[dynamic]Markdown_Piece,
     line_y:[dynamic]i32,
     triangles:[dynamic][3]Vec2,
@@ -44,13 +56,14 @@ markdown_label :: proc(c:^Context,cache:^Markdown_Layout,font:Font,text:string,p
 // The caller owns the cache for the lifetime of the document, including
 // any fenced-code colors. Reuse the same allocations on width changes.
 markdown_layout :: proc(c:^Context,cache:^Markdown_Layout,doc:Markdown_Document,fonts:Markdown_Fonts,width:i32,scale:f32,allocator:mem.Allocator) {
-    if cache.pieces.allocator.procedure!=nil && cache.width==width && cache.lines==rawptr(raw_data(doc.lines)) &&
+    if !cache.dirty && cache.pieces.allocator.procedure!=nil && cache.width==width && cache.lines==rawptr(raw_data(doc.lines)) &&
        cache.scale==scale && cache.fonts==fonts && cache.style==c.style { return }
     if cache.pieces.allocator.procedure==nil {
         cache.pieces=make([dynamic]Markdown_Piece,allocator=allocator)
         cache.triangles=make([dynamic][3]Vec2,allocator=allocator)
         cache.line_y=make([dynamic]i32,allocator=allocator)
     }
+    cache.dirty=false
     clear(&cache.pieces)
     clear(&cache.triangles)
     resize(&cache.line_y,len(doc.lines))
@@ -85,7 +98,13 @@ markdown_draw :: proc(c:^Context,cache:^Markdown_Layout,interactive:=false) -> (
         if r.y>=top+bounds.h { break }
         if r.y+r.h<=top { continue }
         r.x+=body.x; r.y+=body.y
-        if item.triangle!=0 {
+        if item.figure!=0 {
+            if texture:=cache.figures[item.figure-1].texture; texture!=nil {
+                append(&c.commands,Draw_Item{Command_Image{texture,r},bounds})
+            } else {
+                draw_text(c,c.style.font,"Rendering diagram…",{r.x,r.y},c.style.colors[.SECONDARY_TEXT])
+            }
+        } else if item.triangle!=0 {
             if r.x>=bounds.x+bounds.w || r.x+r.w<=bounds.x { continue }
             points:=cache.triangles[item.triangle-1]
             for &point in points { point+=Vec2{body.x,body.y} }

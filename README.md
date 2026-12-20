@@ -31,6 +31,8 @@ Odviser has also been tested with [Odin `dev-2026-11`](https://github.com/odin-l
 
 Use the matching `core`, `base`, and `vendor` collections. Put the chosen release's `odin` on `PATH` and run `odin version` to verify it before building. The compiler's normal platform prerequisites must also be installed. The Windows build copies SDL3 and SDL3_ttf from that installation into `build` alongside the executable.
 
+For extended Mermaid diagrams, install Rust 1.95 or later with Cargo. The build scripts compile the pinned renderer in `tools/mermaid` and link it into the executable. The first build downloads crate sources and can take several extra minutes. The finished application works offline without Rust or a browser. With no Cargo on PATH the scripts warn and build the basic diagram reader. To choose that smaller build explicitly, use `./build.sh --basic-markdown` or `./build.ps1 -BasicMarkdown`.
+
 Windows, from PowerShell:
 
 ```powershell
@@ -229,7 +231,9 @@ Read mode renders headings, bold and italic text, strikethrough, inline and fenc
 
 For syntax highlighting, put a language identifier after the opening backticks or tildes, as in `~~~odin`. Read mode recognizes Odin (`odin`), NASM (`asm`, `nasm`), C (`c`, `h`), linker scripts (`ld`), Python (`python`, `py`), JSON (`json`), and shell (`bash`, `sh`). Identifiers are case-insensitive. Unknown identifiers leave the code in plain monospace.
 
-Use a `mermaid` fence for diagrams in project files and symbol documentation. Odviser draws a subset of Mermaid locally, including acyclic `flowchart` and `graph` diagrams, basic `sequenceDiagram` messages, `pie` charts with up to eight slices, and single-series `xychart-beta` bar or line charts. The reader also recognizes these diagrams in untagged fences. Use a `text` fence to show the source verbatim. Unsupported or incomplete diagrams fall back to code.
+Use a `mermaid` fence for diagrams in project files and symbol documentation. The basic reader draws simple flowcharts, sequence diagrams with participant notes, pie charts and single-series bar and line charts. It also recognizes untagged fences with familiar diagram headers. Use a `text` fence to show code verbatim.
+
+The full build also renders state, class and entity relationship diagrams, flowcharts with loops or subgraphs, sequences with activations, multi-series charts, timelines, Gantt charts, mind maps, packet layouts and other [diagram examples](tools/mermaid/tests/diagrams.md). Extended previews appear as you scroll into view. Odviser keeps the source visible if a diagram is invalid, unsupported or over the rendering limits. Use **Raw** to inspect the original Markdown at any time.
 
 ```mermaid
 flowchart TD

@@ -40,7 +40,10 @@ source_buffer_release :: proc(slot:^^Source_Buffer) {
         b.refs-=1
         if b.refs>0 { return }
         parent:=b.parent
-        if b.markdown_layout!=nil { ui.markdown_layout_destroy(b.markdown_layout) }
+        if b.markdown_layout!=nil {
+            when EXTENDED_MERMAID { release_document_diagrams(b.markdown_layout) }
+            ui.markdown_layout_destroy(b.markdown_layout)
+        }
         destroy_arena(&b.arena)
         free(b,runtime.heap_allocator())
         b=parent // Drop the reference this buffer held on its text owner.

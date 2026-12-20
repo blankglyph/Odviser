@@ -74,3 +74,89 @@ markdown_diagram_types_and_invalid_fences :: proc(t:^testing.T) {
         if !item.rendered { testing.expect_value(t,len(cache.triangles),0) }
     }
 }
+
+@test
+sequence_notes_keep_participants_and_following_messages :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    doc:=markdown_parse(`~~~mermaid
+sequenceDiagram
+    participant FW as Firmware
+    participant L as Loader
+    participant K as Kernel
+    participant I as Init
+    participant S as Services
+    FW->>L: Load
+    L->>L: Check
+    L->>K: Start
+    Note over FW: Services off
+    K->>K: Tables
+    Note left of FW: Before
+    Note right of S: After
+    Note over L,K: Handoff<br/>complete
+    I->>S: Launch
+~~~
+`)
+    cache:Markdown_Layout
+    defer markdown_layout_destroy(&cache)
+    markdown_layout(&c,&cache,doc,{code=5},1000,1,context.allocator)
+    labels:=make(map[string]Rect,context.temp_allocator)
+    for p in cache.pieces {
+        if p.text!="" { labels[p.text]=p.rect }
+        testing.expect(t,p.font!=5)
+    }
+    for label in ([]string{"Services off","Handoff","complete","Before","After","Tables","Launch"}) {
+        testing.expect(t,label in labels,label)
+    }
+    testing.expect(t,labels["Start"].y<labels["Services off"].y && labels["Services off"].y<labels["Tables"].y)
+    testing.expect(t,labels["Before"].x<labels["Firmware"].x && labels["After"].x>labels["Services"].x)
+    testing.expect(t,labels["Loader"].x<labels["Handoff"].x && labels["Handoff"].x<labels["Kernel"].x)
+    testing.expect(t,labels["Handoff"].y<labels["complete"].y && labels["complete"].y<labels["Launch"].y)
+}
+
+@test
+markdown_async_figure_completion_matches_fresh_layout_without_measuring :: proc(t:^testing.T) {
+    c:Context; init(&c,nil,nil); defer destroy(&c)
+    c.text_width,c.text_height=test_width,test_height
+    doc:=markdown_parse(`# Title
+~~~mermaid
+classDiagram
+Animal <|-- Duck
+~~~
+Text
+~~~mermaid
+flowchart TD
+A --> B
+~~~
+~~~
+stateDiagram-v2
+[*] --> Ready
+~~~
+# End`)
+    slots:[3]Markdown_Figure
+    cache:=Markdown_Layout{figures=slots[:]}
+    defer markdown_layout_destroy(&cache)
+    markdown_layout(&c,&cache,doc,{code=5},640,1,context.allocator)
+    if !testing.expect(t,slots[0].start>0 && slots[1].start==0 && slots[2].start>0) { return }
+    c.text_width=nil
+    markdown_figure_ready(&cache,2,{180,68})
+    markdown_figure_ready(&cache,0,{1100,300})
+    markdown_layout(&c,&cache,doc,{code=5},640,1,context.allocator)
+    c.text_width=test_width
+    other:=Markdown_Layout{figures=slots[:]}
+    defer markdown_layout_destroy(&other)
+    markdown_layout(&c,&other,doc,{code=5},640,1,context.allocator)
+    testing.expect_value(t,cache.extent,other.extent)
+    testing.expect_value(t,len(cache.pieces),len(other.pieces))
+    for line,i in cache.line_y { testing.expect_value(t,line,other.line_y[i]) }
+    for p,i in cache.pieces { testing.expect_value(t,p,other.pieces[i]) }
+    for pts,i in cache.triangles { testing.expect_value(t,pts,other.triangles[i]) }
+    // A rejected preview must go back to literal source on the next layout.
+    slots[0].failed=true; cache.dirty=true
+    markdown_layout(&c,&cache,doc,{code=5},640,1,context.allocator)
+    found:=false
+    for p in cache.pieces { if p.font==5 && p.text=="classDiagram" { found=true } }
+    testing.expect(t,found)
+    testing.expect(t,!mermaid_candidate("",{"package main","main :: proc() {}"}))
+    testing.expect(t,!mermaid_candidate("mermaid",{strings.repeat("X",65537,context.temp_allocator)}))
+}

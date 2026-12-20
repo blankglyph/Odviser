@@ -330,7 +330,16 @@ markdown_blocks :: proc(c:^Context,cache:^Markdown_Layout,document:Markdown_Docu
             width:=max(1,right-left)
             height:i32
             if fence.end<len(lines) && (fence.language=="" || strings.equal_fold(fence.language,"mermaid")) {
-                height=markdown_diagram(c,cache,content,left,y,width)
+                index:=len(document.fences)-len(fences)
+                if index<len(cache.figures) && cache.figures[index].start!=0 {
+                    height=markdown_figure(cache,index,left,y,width)
+                } else {
+                    height=markdown_diagram(c,cache,content,left,y,width)
+                    if height==0 && index<len(cache.figures) && mermaid_candidate(fence.language,content) {
+                        cache.figures[index]={start=fence.start,end=fence.end}
+                        height=markdown_figure(cache,index,left,y,width)
+                    }
+                }
             }
             if height>0 {
                 for &pos,j in positions { pos=y+height*i32(j)/i32(len(positions)) }

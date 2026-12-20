@@ -167,7 +167,7 @@ documentation_panel :: proc(a:^Editor) {
             ui.text(ctx,"No documentation. Project metadata is unavailable." if a.protected_project else "Choose Edit to document this symbol in Markdown.")
         } else {
             doc:=documentation_markdown(&a.documentation_preview,value)
-            layout:=cached_markdown_layout(ctx,a.documentation_preview.buffer,doc,ui.get_layout(ctx).body.w)
+            layout:=cached_markdown_layout(ctx,a.documentation_preview.buffer,doc,ui.get_layout(ctx).body.w,ui.get_layout(ctx).container)
             _,_=ui.markdown_draw(ctx,layout)
         }
         ui.end_panel(ctx)
