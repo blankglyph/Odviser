@@ -20,7 +20,9 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         root:=os.get_env("ODVISER_STATE_SNAPSHOT",context.allocator)
         mode:=os.get_env("ODVISER_STATE_MODE",context.allocator)
         input:=os.get_env("ODVISER_STATE_INPUT",context.allocator)
-        if !testing.expect(t,root!="" && (input=="deep" || os.is_file(e.join_path(root,"engine","jobs.odin")))) { return }
+        expected:=e.join_path(root,"engine","jobs.odin")
+        if input=="core" { expected=e.join_path(root,"bytes","buffer.odin") }
+        if !testing.expect(t,root!="" && (input=="deep" || os.is_file(expected))) { return }
         capture:=os.get_env("ODVISER_STATE_CAPTURE",context.allocator)
         if !testing.expect(t,gfx.open_window(1440,920,"State Explorer",capture!="")) { return }
         defer gfx.close_window()
@@ -42,7 +44,7 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if mode!="cached" { _=request_project_syntax(a); index_cache_test_service(t,a) }
         ensure_editor_tab(a)
         if input!="" {
-            state_bench_input(t,a,input=="deep",mode,capture)
+            state_bench_input(t,a,input,mode,capture)
             return
         }
         open_source(a,{file=e.join_path(root,"engine","jobs.odin"),line=25},.New_Tab)
@@ -112,9 +114,12 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         service_editor_tab_request(a)
     }
 
-    state_bench_input :: proc(t:^testing.T,a:^Editor,deep:bool,mode,capture:string) {
-        pkg:=a.root if deep else e.join_path(a.root,"engine")
-        d:=a.catalog.navigation.names[{pkg,"step_9999" if deep else "body_input"}]
+    state_bench_input :: proc(t:^testing.T,a:^Editor,input,mode,capture:string) {
+        deep:=input=="deep"
+        pkg,name:=e.join_path(a.root,"engine"),"body_input"
+        if deep { pkg,name=a.root,"step_9999" }
+        if input=="core" { pkg,name=e.join_path(a.root,"bytes"),"buffer_write_slice" }
+        d:=a.catalog.navigation.names[{pkg,name}]
         if !testing.expect(t,d!=nil) { return }
         a.view_mode=.VisualCode
         open_procedure_root(a,d)
@@ -139,7 +144,11 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if !testing.expectf(t,p.inputs.parameter!=nil && p.inputs.effect==.Indirect && map_test_text(a,"Indirect mutation",false),"Parameter result %s",p.error) { return }
         trace:=&p.inputs.traces[.Indirect]
         if !testing.expect(t,trace.more==deep && len(trace.hops)==(STATE_INPUT_PAGE if deep else 2)) { return }
-        if !deep {
+        if input=="core" {
+            last:=trace.hops[1]
+            testing.expect(t,last.parameter.key.entry.name=="buffer_write" && last.use.kind==.Write &&
+                state_path_text(trace.path[:])==".last_read" && map_test_text(a,"Partial · Select Unknown",false))
+        } else if !deep {
             last:=trace.hops[1]
             owner:=last.parameter.key.entry
             testing.expect(t,owner.name=="body_link" && last.use.kind==.Read_Write &&
@@ -172,6 +181,16 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if deep {
             state_activate_row(a,second,len(second.rows)-1,false)
             testing.expect(t,page.more && len(page.hops)==2*STATE_INPUT_PAGE && len(trace.hops)==STATE_INPUT_PAGE)
+        }
+        if input=="core" {
+            state_bench_click(a,"Unknown"); ui_frame(a)
+            testing.expect(t,second.inputs.effect==.Unknown && len(second.inputs.traces[.Unknown].hops)>0 &&
+                map_test_text(a,"also has a known write",false))
+            if capture!="" { _=os.write_entire_file(e.cat(capture,"-unknown.png"),gfx.screenshot_png()) }
+            state_request(a,{parameter={a.catalog.navigation.names[{pkg,"buffer_length"}],0}})
+            service_editor_tab_request(a); ui_frame(a)
+            testing.expect(t,state_page(a).inputs.effect==.Read_Only && map_test_text(a,"Odin does not enforce",false))
+            if capture!="" { _=os.write_entire_file(e.cat(capture,"-read.png"),gfx.screenshot_png()) }
         }
         if mode!="preload" { testing.expect(t,a.cleanup_review.pending==nil && !a.cleanup_review.ready) }
         fmt.printf("mode=%s first_label_ms=%.3f second_input_ms=%.3f explanation_ms=%.3f syntax_pending=%t hops=%d builds=%d queries=%d badge_queries=%d\n",

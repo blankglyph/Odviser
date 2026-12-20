@@ -349,6 +349,29 @@ forward :: proc(r:^Row) { test_only(r) }
     }
 
     @test
+    state_input_partial_and_read_only :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        a,_:=state_fixture(t,STATE_INPUT_SAMPLE+"partial :: proc(a:^Row, cb:proc(^Row)) { a.value=1; cb(a) }\n")
+        defer switch_test_close(a)
+        state_request(a,{parameter={state_input_entry(a,"partial"),0}}); service_editor_tab_request(a)
+        p:=await_state(t,a)
+        if !testing.expect(t,p.inputs.parameter!=nil && p.inputs.effect==.Direct) { return }
+        ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+        testing.expect(t,map_test_text(a,"Partial · Select Unknown",false))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Unknown",true))
+        testing.expect(t,p.inputs.effect==.Unknown && len(p.inputs.traces[.Unknown].hops)==1)
+        ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+        testing.expect(t,map_test_text(a,"also has a known write",false))
+        state_request(a,{parameter={state_input_entry(a,"mix"),2}}); service_editor_tab_request(a)
+        p=await_state(t,a)
+        if !testing.expect(t,p.inputs.parameter!=nil && p.inputs.effect==.Read_Only) { return }
+        ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+        testing.expect(t,map_test_text(a,"Odin does not enforce",false) && !map_test_text(a,"Partial ·",false))
+        testing.expect(t,a.state_explorer.builds==1 && a.state_explorer.queries==2)
+    }
+
+    @test
     state_field_call_witnesses_are_separate :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)

@@ -122,10 +122,10 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     state_scope_line(ctx,p.result.scope)
     trace:=&v.traces[v.effect]
     row(ctx,22)
-    desc:="No writes or unresolved effects through this input in the active scope."
+    desc:="No writes found through this input in the active scope."
     if v.uses {
         if param.effect!=.Read_Only { desc="Local uses and arguments in this procedure." }
-        else if len(param.uses)==0 { desc="Unused input. No writes through this parameter." }
+        else if len(param.uses)==0 { desc="No uses found in the active scope." }
     } else if trace.more {
         desc=fmt.tprintf("Showing %d calls · Select the last row to continue",len(trace.hops))
     } else if len(trace.hops)>0 {
@@ -137,7 +137,16 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     }
     state_line(ctx,desc,ui.layout_next(ctx),.TEXT)
     row(ctx,22)
-    state_line(ctx,"Analysis follows this input only. Other references can still write to the same data.",ui.layout_next(ctx),.SECONDARY_TEXT)
+    note:="Other references can still write to the same data."
+    if param.effect==.Read_Only {
+        note="Odin does not enforce this inference. Other references may write."
+    } else if param.effect!=.Unknown && param.proof[.Unknown].use!=0 {
+        if !v.uses && v.effect==.Unknown { note="Partial · This input also has a known write." }
+        else { note="Partial · Select Unknown to inspect unresolved effects on this input." }
+    } else if param.effect==.Unknown {
+        note="A write through this input is still possible."
+    }
+    state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
     columns(ctx,2 if ui.get_layout(ctx).body.w<530 else 4,26)
     if ui.action_button(ctx,"Uses",true,v.uses) { state_input_rows(a,p,param.effect,true) }
     for effect,i in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
