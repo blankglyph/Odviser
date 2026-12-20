@@ -2,11 +2,11 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 3 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 4 will bring parameter labels and explanations to the desktop.
+Phases 0 through 4 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 5 is optional.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
-Deliver phases 0–4 in order. Allow roughly **2–4 engineering weeks** for one developer familiar with the engine. Phase 5 is a set of independent extensions. Re-estimate those from the unknown cases observed in real projects. The existing [State Explorer](../../tools/state_bench/README.md) reports direct accesses only.
+Deliver phases 0–4 in order. Allow roughly **2–4 engineering weeks** for one developer familiar with the engine. Phase 5 is a set of independent extensions. Re-estimate those from the unknown cases observed in real projects. The existing [State Explorer](../../tools/state_bench/README.md) keeps field and global writer counts restricted to direct sites.
 
 ## What the result means
 

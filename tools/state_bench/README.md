@@ -38,9 +38,13 @@ Named queries use the same `state_query` API available to the desktop. **All ins
 
 ## Inspect parameter effects
 
+In **Visual Code**, select the procedure card or the **Inputs** node. In **Inspector → Parameter effects**, click **Analyze parameter**. The same action is available on a parameter declaration in **Source**. A State tab shows the result for the current build. Other procedure inputs show their labels while the index is available. Ordinary browsing leaves analysis idle. Closing the last State tab releases its index.
+
+**Uses** shows the declaration and local uses. **Direct write**, **Through calls** and **Unknown** show one example of each available kind. A local transfer appears as an alias row before its use. Use the arrow keys and **Enter** for a preview, or **Ctrl+Enter** for a Source tab. Select **Show next steps** to extend a long trace by up to 32 more hops. The field tab's **Through calls** view selects only complete examples ending at the exact declared field within the first 32 hops. A procedure can have other effects beyond the displayed examples. Field and global query counts remain direct.
+
 Use `--parameters` to inspect named typed pointer and slice inputs. The first line contains counters and timings. Each header below it shows the parameter declaration, its zero-based position in the full input list and a label. Indented use lines give the source line and column, operation, field or element path and any uncertainty. For example, the [fixture](../../tests/fixtures/state_parameters/main.odin) contains `tuple(flag, a, b, c)`. Only `a` and `b` are direct writers. The two reads of `b` and `c` on the right side do not change `c`'s read-only result.
 
-| Label | Meaning in phase 3 |
+| Label | Meaning |
 | --- | --- |
 | `Direct` | At least one write through this input or a local alias. Inspect other uses for uncertainty. |
 | `Indirect` | A resolved argument reaches a write in a callee. There is no direct write. |
@@ -61,7 +65,7 @@ Use `--parameter-timing` for the first line alone. `formals` counts supported in
 
 `resolved_args` counts links from input uses to supported callee parameters. `unresolved_args` counts uses with a local `Call` gap. One argument can have several possible origins. `facts` counts distinct write and uncertainty facts added across inputs, and `queue_visits` counts processed facts. `propagation_ms` includes linking, propagation and choosing the labels. `explanation_p95_us` times the first 32 rows of each sampled input's headline explanation, including empty read-only results.
 
-The Python runner's `--parameters` option adds separate instrumented runs for the new driver only. It excludes two warm-ups and saves the raw counters, collection and publication times, and the p95 of 200 source-ordered parameter queries. A workload with no supported inputs has zero lookups and a null p95 in the summary. Timers for collecting bindings, paths and uses include clock overhead. Use the paired uninstrumented builds to assess indexing cost. See [phase 3 measurements](../../docs/code/testing/state-effects-calls.md).
+The Python runner's `--parameters` option adds separate instrumented runs for the new driver only. It excludes two warm-ups and saves the raw counters, collection and publication times, and the p95 of 200 source-ordered parameter queries. A workload with no supported inputs has zero lookups and a null p95 in the summary. Timers for collecting bindings, paths and uses include clock overhead. Use the paired uninstrumented builds to assess indexing cost. See [phase 4 measurements](../../docs/code/testing/state-effects-desktop.md).
 
 ## Test and benchmark
 
@@ -83,9 +87,11 @@ The test starts after the catalog is available. It measures from pointer input t
 
 The Source and results frame samples measure CPU time before presentation for 20 idle frames. The test checks that idle frames add no State queries or builds. The JSONL file in `build/state-bench/` includes the dataset fingerprint, timing samples, syntax status and whether Memory was pending when results appeared.
 
+Add `--parameters` to `desktop.py` to time the first parameter label, second parameter tab and first uncached explanation on a ready index. These samples use the candidate alone after the direct comparisons. The project must contain the frozen `engine.body_input` procedure. The driver also creates a shuffled 10,000-call chain, checks that just 32 hops appear initially and extends that explanation by one page. Two warm-ups per workload are excluded from medians and quartiles.
+
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 

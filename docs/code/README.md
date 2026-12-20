@@ -22,7 +22,7 @@ Start with the bundled demo below. It follows one value from a wire on the canva
 | If you want to understand… | Read |
 | --- | --- |
 | Why a branch runs, which value a wire carries, or why a connection broke | [Reading a procedure graph](../guides/procedure-graphs.md) |
-| How State Explorer could follow writes through aliases and calls | [Parameter mutation implementation and test plan](state-parameter-effects-plan.md) |
+| How State Explorer follows parameter writes through aliases and calls | [Parameter mutation implementation and test plan](state-parameter-effects-plan.md) · [Desktop checks](testing/state-effects-desktop.md) |
 | Who owns an allocation, what can retire it, and where the evidence ends | [Using the Memory overview](../guides/procedure-graphs.md#see-where-a-projects-memory-lives) · [Verified cases and current limits](testing/memory-verification.md) · [How the overview is generated](memory-overview-internals.md) |
 | Which Memory workloads were verified and where analysis remains limited | [Tested scope and known limits](testing/memory-verification.md#tested-scope-and-known-limits) |
 | How Odviser finds callers, resolves names, and connects a card to its source | [Following a name from source to the canvas](../tutorials/exploring-source.md) |
