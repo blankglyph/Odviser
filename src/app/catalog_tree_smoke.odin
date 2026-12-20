@@ -113,10 +113,12 @@ catalog_explorer_smoke_input :: proc(a:^Editor,frame:int) {
             }
         }
         smoke_expect(catalog_explorer_smoke_file!="","Explorer groups declarations under their source file")
+    case 14,17:
+        // The panel needs one layout pass after expansion before its scroll
+        // limit includes files below the first screen of the tree.
         _,index,ok:=catalog_explorer_smoke_row(a,catalog_explorer_smoke_file)
         smoke_expect(ok,"Expanded source path reveals its file"); catalog_explorer_smoke_reveal(a,index)
         catalog_explorer_smoke_hover(a,catalog_explorer_smoke_file,true)
-    case 14,17: catalog_explorer_smoke_hover(a,catalog_explorer_smoke_file,true)
     case 15,18: catalog_explorer_smoke_click(a,catalog_explorer_smoke_file,true)
     case 20:
         set_catalog_tree_expansion(&a.catalog_expanded,catalog_explorer_smoke_root,false)
