@@ -135,6 +135,7 @@ clear_editor_tabs :: proc(a:^Editor) {
 
 editor_tab_caption :: proc(a:^Editor) -> (string,Editor_Tab_Symbol) {
     if p:=state_page(a); p!=nil {
+        if p.contracts { return "Read-only contracts",ui.Icon.SEARCH }
         if p.key.owner=="" { return "State Explorer",ui.Icon.SEARCH }
         if p.key.input>0 { return fmt.tprintf("State · %s(%s)",p.key.owner,p.key.field),ui.Icon.SEARCH }
         return fmt.tprintf("State · %s%s%s",p.key.owner,"." if p.key.field!="" else "",p.key.field),ui.Icon.SEARCH

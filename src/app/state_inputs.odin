@@ -74,13 +74,16 @@ state_resolve_input :: proc(a:^Editor,p:^State_Page,b:^State_Build) {
     c:=b.catalog
     context.allocator=context.temp_allocator
     file:=e.resolve_path(c.root,p.key.file)
+    at:=p.key.input-1
     owner:^e.Catalog_Entry
     for d in c.navigation.file_entries[c.navigation.files[file]] {
         if d.name!=p.key.owner || d.kind!=.Procedure || !d.active { continue }
+        // Two when arms can declare the same name. Only the active arm
+        // has a published parameter in this State generation.
+        if d.conditional && (e.State_Parameter_Key{d,at}) not_in b.index.by_parameter { continue }
         if owner!=nil { p.error="Ambiguous procedure. Select a unique procedure input."; return }
         owner=d
     }
-    at:=p.key.input-1
     if owner==nil || at<0 || at>=len(owner.params) || owner.params[at].name!=p.key.field {
         p.error="The procedure or its inputs changed. Select the parameter again."
         return
@@ -118,6 +121,7 @@ state_input_rows :: proc(a:^Editor,p:^State_Page,effect:e.State_Parameter_Effect
     }
     p.reveal=true
     if uses {
+        if param.contract!=0 { append(&p.rows,State_Row{kind=.Contract,index=int(param.contract)-1}) }
         append(&p.rows,State_Row{kind=.Binding})
         for _,i in param.uses { append(&p.rows,State_Row{kind=.Use,index=i}) }
         return

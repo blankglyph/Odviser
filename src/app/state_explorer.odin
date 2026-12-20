@@ -16,6 +16,7 @@ State_Key :: struct {
 }
 State_Request :: struct {
     file,global_name:string,
+    contracts:bool,
     offset:int,
     parameter:e.State_Parameter_Key,
     example:int, // one-based row in the active field tab, never persisted
@@ -43,6 +44,7 @@ State_Page :: struct {
     token:State_Request,
     error:string,
     paused:bool,
+    contracts,issues_only:bool,
     arena:mem.Dynamic_Arena,
     result:e.State_Query_Result,
     inputs:State_Input_View,
@@ -130,7 +132,8 @@ invalidate_state :: proc(a:^Editor,refresh:bool) {
         if p==nil { continue }
         p.result={}; p.inputs={}; p.rows=nil; p.folded=nil; p.scroll=0; p.selected=0
         // Pending token strings belong to this arena until resolution.
-        if refresh || p.key.owner!="" { mem.dynamic_arena_free_all(&p.arena) }
+        if p.contracts || refresh || p.key.owner!="" { mem.dynamic_arena_free_all(&p.arena) }
+        if p.contracts { p.error=""; continue }
         if refresh && p.key.owner=="" {
             p.token={}
             p.error="Source changed before selection completed. Select the field or global again."
@@ -146,6 +149,16 @@ state_request :: proc(a:^Editor,source:State_Request) {
 open_state_tab :: proc(a:^Editor,request:State_Request) {
     c:=a.catalog
     if c==nil { a.status="Wait for the source catalog and select the field again."; return }
+    if request.contracts {
+        new_editor_tab(a)
+        tab:=a.tabs.items[a.tabs.active]
+        tab.map_kind=.State; tab.state_page=new_state_page()
+        tab.state_page.contracts=true
+        a.definition_links_enabled=true
+        a.status="State Explorer · Select a contract for evidence. Ctrl+Enter opens its comment in Source."
+        service_state(a)
+        return
+    }
     if request.example>0 {
         // Resolve the row only after UI dispatch. A scope change discards
         // its generation and must never open a different, default example.
@@ -193,6 +206,13 @@ open_state_tab :: proc(a:^Editor,request:State_Request) {
 // Limit rebinding to the saved declaration file, then require an unambiguous
 // owner in the active package. Never select a promoted substitute after edits.
 state_resolve_page :: proc(a:^Editor,p:^State_Page,b:^State_Build) {
+    if p.contracts {
+        p.inputs.index=&b.index
+        p.result={status=.Ready,scope=b.index.scope,project_incomplete=e.state_contract_source_errors(&b.index)}
+        a.state_explorer.queries+=1
+        state_filter_rows(p)
+        return
+    }
     if p.key.input!=0 { state_resolve_input(a,p,b); return }
     idx:=&b.index
     c:=b.catalog

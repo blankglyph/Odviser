@@ -22,6 +22,7 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         input:=os.get_env("ODVISER_STATE_INPUT",context.allocator)
         expected:=e.join_path(root,"engine","jobs.odin")
         if input=="core" { expected=e.join_path(root,"bytes","buffer.odin") }
+        if input=="contracts" { expected=e.join_path(root,"main.odin") }
         if !testing.expect(t,root!="" && (input=="deep" || os.is_file(expected))) { return }
         capture:=os.get_env("ODVISER_STATE_CAPTURE",context.allocator)
         if !testing.expect(t,gfx.open_window(1440,920,"State Explorer",capture!="")) { return }
@@ -43,6 +44,7 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if !testing.expect(t,a.catalog!=nil) { return }
         if mode!="cached" { _=request_project_syntax(a); index_cache_test_service(t,a) }
         ensure_editor_tab(a)
+        if input=="contracts" { state_bench_contracts(t,a,mode,capture); return }
         if input!="" {
             state_bench_input(t,a,input,mode,capture)
             return
@@ -102,6 +104,41 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
     }
 }
 when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
+    // Run on a disposable copy of tests/fixtures/state_contracts.
+    state_bench_contracts :: proc(t:^testing.T,a:^Editor,mode,capture:string) {
+        v:=&a.state_explorer
+        a.local_root=""
+        open_source(a,{file=e.join_path(a.root,"main.odin"),line=1},.New_Tab)
+        for _ in 0..<10 { ui_frame(a) }
+        if !testing.expect(t,v.builds==0 && v.queries==0) { return }
+        start:=time.tick_now()
+        main_menu_run(a,.ReadOnlyContracts); service_editor_tab_request(a)
+        p:=state_page(a)
+        if !testing.expect(t,p!=nil && p.contracts) { return }
+        for _ in 0..<1200 {
+            ui_frame(a)
+            if p.error!="" || p.result.status==.Ready { break }
+        }
+        first:=time.duration_milliseconds(time.tick_since(start))
+        if !testing.expect(t,len(p.rows)==10 && map_test_text(a,"Violated · state_contracts.indirect(r)")) { return }
+        if capture!="" { _=os.write_entire_file(e.cat(capture,"-contracts.png"),gfx.screenshot_png()) }
+        start=time.tick_now()
+        state_bench_click(a,"Needs review")
+        filter:=time.duration_milliseconds(time.tick_since(start))
+        if !testing.expect(t,p.issues_only && len(p.rows)==6) { return }
+        for _ in 0..<20 { ui_frame(a) }
+        testing.expect(t,v.queries==1 && v.explanations==0 && v.builds==1)
+        start=time.tick_now()
+        state_bench_click(a,"Violated · state_contracts.indirect(r)"); ui_frame(a)
+        opened:=time.duration_milliseconds(time.tick_since(start))
+        page:=state_page(a)
+        if !testing.expect(t,page!=nil && page.inputs.effect==.Indirect && len(page.rows)==4 &&
+            map_test_text(a,"Contract violated",false) && v.queries==2 && v.builds==1) { return }
+        if capture!="" { _=os.write_entire_file(e.cat(capture,"-violation.png"),gfx.screenshot_png()) }
+        fmt.printf("mode=%s contracts_ms=%.3f filter_ms=%.3f violation_ms=%.3f builds=%d queries=%d\n",
+            mode,first,filter,opened,v.builds,v.queries)
+    }
+
     state_bench_click :: proc(a:^Editor,label:string) {
         for command in a.ui.commands {
             if text,ok:=command.variant.(ui.Command_Text); ok && text.str==label {

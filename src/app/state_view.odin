@@ -37,7 +37,11 @@ state_rows_ui :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
     defer { ui.end_window(ctx); cnt.content_size=size }
     if len(p.rows)==0 {
         row(ctx,30)
-        if p.inputs.through { ui.label(ctx,"No resolved call paths found for this field in this search.") }
+        if p.contracts {
+            if len(p.inputs.index.contracts)==0 { ui.label(ctx,"No read-only contracts found in the active scope.") }
+            else { ui.label(ctx,"No contracts need review in this scope.") }
+        }
+        else if p.inputs.through { ui.label(ctx,"No resolved call paths found for this field in this search.") }
         else if p.filters.gaps { ui.label(ctx,"No project diagnostics in this scope.") }
         else if p.result.empty_message!="" { ui.label(ctx,p.result.empty_message) }
         else { ui.label(ctx,"No sites match these filters.") }
@@ -70,6 +74,7 @@ state_rows_ui :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
         ui.list_row_background(ctx,rect,p.selected==i,ctx.focus_id==id && p.selected==i)
         label,detail:=state_row_text(p,r)
         role:=ui.Role.ACCENT if r.kind==.More || r.kind==.Caller else ui.Role.TEXT
+        if r.kind==.Contract && p.inputs.index.contracts[r.index].status!=.Verified { role=.ACCENT }
         if r.kind==.Group {
             fold:=p.folded[state_group(p,r.index).entry]
             ui.draw_icon(ctx,.COLLAPSED if fold else .EXPANDED,{rect.x+3,rect.y+(height-16)/2,16,16},ctx.style.colors[.TEXT])
@@ -103,10 +108,13 @@ state_loading :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
     }
     row(ctx,56); ui.text(ctx,text)
     if p.paused {
-        row(ctx,28); if button(ctx,STATE_INPUT_ACTION if p.key.input>0 else STATE_ACTION) { p.paused=false }
+        action:=STATE_INPUT_ACTION if p.key.input>0 else STATE_ACTION
+        if p.contracts { action="Check read-only contracts" }
+        row(ctx,28); if button(ctx,action) { p.paused=false }
     } else if p.error!="" || a.catalog!=nil && (a.catalog.syntax_stale || a.catalog.cancelled) {
         row(ctx,28); if button(ctx,"Refresh source index") { refresh_index(a) }
     }
+    if p.contracts { return }
     row(ctx,60); ui.text(ctx,"Choose a parameter in Visual Code, or right-click a field or global in Source and choose Find state writers.")
 }
 
@@ -119,6 +127,7 @@ state_header :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle,narrow:bool) {
     if !panel(ctx,"State Explorer",area) { return }
     defer ui.end_window(ctx)
     q:=&p.result
+    if p.contracts { state_contract_header(a,p); return }
     if p.inputs.parameter!=nil { state_input_header(a,p); return }
     d:=q.target.owner
     name:=fmt.tprintf("%s.%s",d.package_name,d.name)

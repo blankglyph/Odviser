@@ -17,6 +17,7 @@ Workspace_Tab_State :: struct {
     initial_navigation:bool,
     mode,preferred_mode:View_Mode,
     map_kind:Tab_Action,
+    state_contracts:bool `json:"state_contracts,omitempty"`,
     state_target:Maybe(State_Key) `json:"state_target,omitempty"`,
     graph:Maybe(Nav_Location),
     selection:View_Selection,
@@ -119,6 +120,7 @@ capture_workspace_tab :: proc(a:^Editor,i:int,active_bookmark:^Nav_Location) -> 
     if p:=tab.state_page; p!=nil {
         if i==a.tabs.active { title,_=editor_tab_caption(a) }
         saved:=Workspace_Tab_State{title=title,mode=.Source,preferred_mode=page.preferred_view_mode,definition_links=true,map_kind=.State}
+        saved.state_contracts=p.contracts
         if p.key.owner!="" && !filepath.is_abs(p.key.file) { saved.state_target=p.key }
         return saved
     }
@@ -312,7 +314,8 @@ stage_editor_workspace :: proc(a:^Editor,state:^Workspace_State) {
         case .State:
             tab.map_kind=.State; tab.symbol=ui.Icon.SEARCH; tab.workspace_tab=nil
             p:=new_state_page(); tab.state_page=p
-            if key,ok:=saved.state_target.?; ok { set_state_key(p,key); p.paused=true }
+            if saved.state_contracts { p.contracts=true; p.paused=true }
+            else if key,ok:=saved.state_target.?; ok { set_state_key(p,key); p.paused=true }
             else { p.error="Select a field or global again to reopen this search." }
         }
         append(&a.tabs.items,tab)

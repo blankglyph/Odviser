@@ -8,7 +8,7 @@ import "core:time"
 // Keys borrow a declaration from the same catalog generation as State_Index.
 // Position counts all input slots, including ordinary by-value inputs.
 State_Parameter_Key :: struct { entry:^Catalog_Entry, position:int }
-State_Parameter_Effect :: enum { Unknown, Read_Only, Direct, Indirect }
+State_Parameter_Effect :: enum u8 { Unknown, Read_Only, Direct, Indirect }
 State_Parameter_Reason :: enum u8 {
     None, Alias, Store, Return, Call, Range, Unresolved, Unsupported, Incomplete, Limit,
 }
@@ -38,11 +38,12 @@ State_Parameter :: struct {
     key:State_Parameter_Key,
     binding:Source_Location,
     effect:State_Parameter_Effect,
+    returns_alias:bool,
+    contract:u32, // one-based in State_Index.contracts, zero for unannotated inputs
     uses:[]State_Parameter_Use,
     proof:[State_Call_Fact]State_Call_Proof,
     indirect:State_Call_Proof, // independent of direct stores and uncertainty
     direct:u32,
-    returns_alias:bool,
 }
 State_Parameter_Draft :: struct {
     key:State_Parameter_Key,

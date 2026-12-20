@@ -127,6 +127,9 @@ parameter_trace :: proc(c:^e.Catalog,name:string) {
         if fmt.tprintf("%s.%s[%d]",d.package_name,d.name,p.key.position)!=name { continue }
         found=true
         fmt.printf("%s %v\n",name,p.effect)
+        if check,status:=e.state_contract_query(&idx,p.key); status==.Ready && check!=nil {
+            fmt.printf("Read-only contract %v at %s:%d\n",check.status,snapshot_path(c.root,check.source.file),check.source.line)
+        }
         for effect in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
             trace:=e.state_parameter_explain(&idx,p.key,effect)
             if trace.status!=.Ready { continue }

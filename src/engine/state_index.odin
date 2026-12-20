@@ -49,6 +49,8 @@ State_Index :: struct {
     sites:[]State_Site,
     parameters:[]State_Parameter,
     calls:[]State_Parameter_Call,
+    contracts:[]State_Contract,
+    contract_counts:[State_Contract_Status]int,
     parameter_path_limit:int,
     by_parameter:map[State_Parameter_Key]int,
     by_target:map[State_Target][]int,
@@ -169,6 +171,8 @@ State_Builder :: struct {
     c:^Catalog, options:State_Options,
     parameters:[dynamic]^State_Parameter_Draft, // stable across delayed return edges
     arguments:[dynamic]State_Argument,
+    contracts:[dynamic]State_Contract,
+    contract_docs:map[Source_Location]^ast.Comment_Group,
     alias_arena:mem.Dynamic_Arena,
     aliases:runtime.Allocator,
     locals:[dynamic]State_Value,
@@ -190,16 +194,26 @@ state_stopping :: proc(b:^State_Builder) -> bool {
     return b.cancelled
 }
 
-state_global_names :: proc(b:^State_Builder,file:^ast.File,stmt:^ast.Stmt) {
-    if stmt==nil { return }
+// Visit only files that need syntax beyond the catalog entries. Retain
+// exact directive positions from declaration docs, including inside when.
+state_file_declarations :: proc(b:^State_Builder,file:^ast.File,stmt:^ast.Stmt) {
+    if stmt==nil || state_stopping(b) { return }
     #partial switch n in stmt.derived {
     case ^ast.Value_Decl:
+        if n.docs!=nil {
+            for token in n.docs.list {
+                if state_contract_comment(token.text) {
+                    b.contract_docs[location(n)]=n.docs
+                    break
+                }
+            }
+        }
         if n.is_mutable {
             for x in n.names { b.globals[{file,n.pos.offset,name_of(x)}]=x }
         }
-    case ^ast.Block_Stmt: for child in n.stmts { state_global_names(b,file,child) }
-    case ^ast.When_Stmt: state_global_names(b,file,n.body); state_global_names(b,file,n.else_stmt)
-    case ^ast.Foreign_Block_Decl: state_global_names(b,file,n.body)
+    case ^ast.Block_Stmt: for child in n.stmts { state_file_declarations(b,file,child) }
+    case ^ast.When_Stmt: state_file_declarations(b,file,n.body); state_file_declarations(b,file,n.else_stmt)
+    case ^ast.Foreign_Block_Decl: state_file_declarations(b,file,n.body)
     }
 }
 
@@ -258,9 +272,10 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         if entry.conditional && choices[entry.source]==.No { continue }
         key:=Catalog_Name{entry.package_path,entry.name}
         b.names[key]=nil if key in b.names else &entry
-        if entry.kind==.Global && entry.file!=nil && !scanned[entry.file] {
+        if entry.file!=nil && !scanned[entry.file] &&
+           (entry.kind==.Global || strings.contains(entry.documentation,STATE_READONLY)) {
             scanned[entry.file]=true
-            for stmt in entry.file.decls { state_global_names(&b,entry.file,stmt) }
+            for stmt in entry.file.decls { state_file_declarations(&b,entry.file,stmt) }
         }
     }
     b.context_record=b.names[{import_destination(&c.analysis_settings,"","base:runtime"),"Context"}]
@@ -275,7 +290,11 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         if state_stopping(&b) { break }
         if !projection_entry_visible(c,&entry,scope) { continue }
         choice:=choices[entry.source] if entry.conditional else Body_When_Choice.Yes
-        if choice!=.No { state_scan_entry(&b,&entry,choice==.Unknown) }
+        if choice==.No { continue }
+        if len(b.contract_docs)>0 {
+            if docs:=b.contract_docs[entry.source]; docs!=nil { state_collect_contracts(&b,&entry,docs,choice==.Unknown) }
+        }
+        state_scan_entry(&b,&entry,choice==.Unknown)
     }
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
     state_solve_returns(&b)
@@ -360,6 +379,7 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
     state_publish_parameters(&b,&index,mem.dynamic_arena_allocator(&scratch))
     if profile!=nil { profile.publish=time.tick_since(tick); tick=time.tick_now() }
     if !state_stopping(&b) { state_propagate_calls(&b,&index,mem.dynamic_arena_allocator(&scratch)) }
+    if !state_stopping(&b) && len(b.contracts)>0 { state_check_contracts(&b,&index) }
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }
     if profile!=nil { profile.propagate=time.tick_since(tick) }
     index.ready=true

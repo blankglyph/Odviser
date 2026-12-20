@@ -592,13 +592,25 @@ cli :: proc(args:[]string) -> bool {
     if len(args)<2 { return false }
     command:=args[1]
     if command=="--help" {
-        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --index DIR      Print the source catalog as tab-separated text\n  --index-c DIR [CONFIG.json]  Print local C symbols, bindings and calls as JSON")
+        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --check-readonly DIR  Check read-only parameter contracts\n  --index DIR      Print the source catalog as tab-separated text\n  --index-c DIR [CONFIG.json]  Print local C symbols, bindings and calls as JSON")
         if !PROJECT_AUTHORING_ENABLED { fmt.println(PROJECT_AUTHORING_DISABLED_REASON) }
         return true
     }
-    if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index" || command=="--index-c") { return false }
+    if !(command=="--demo" || command=="--variable-declarations-demo" || command=="--literals-demo" || command=="--generate" || command=="--check" || command=="--run" || command=="--index" || command=="--check-readonly" || command=="--index-c") { return false }
     if len(args)<3 { fmt.eprintln("Project directory required"); os.exit(2) }
     root:=e.absolute_path(args[2])
+    if command=="--check-readonly" {
+        if len(args)!=3 { fmt.eprintln("Usage: Odviser --check-readonly DIR"); os.exit(2) }
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        catalog,err:=inspect_project_catalog(root,with_syntax=true)
+        if err!="" { fmt.eprintln(err); os.exit(1) }
+        index:=e.build_state_index(&catalog)
+        report,ok:=e.state_contract_report(&index)
+        fmt.print(report)
+        if !ok { os.exit(1) }
+        return true
+    }
     if command=="--index-c" {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)

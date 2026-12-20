@@ -7,7 +7,7 @@ import "core:strings"
 import e "../engine"
 
 State_Filters :: struct { writes,reads,initializers,addresses,local,gaps:bool }
-State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion, Binding, Use, Alias, Returned, Hop, More, Caller }
+State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion, Contract, Binding, Use, Alias, Returned, Hop, More, Caller }
 State_Row :: struct {
     kind:State_Row_Kind,
     index:int, // group (-1 for package), occurrence, gap or exclusion
@@ -40,7 +40,12 @@ state_filter_rows :: proc(p:^State_Page) {
     clear(&p.rows)
     p.visible_procedures=0; p.visible_sites=0
     q:=&p.result
-    if p.inputs.through {
+    if p.contracts {
+        for &check,i in p.inputs.index.contracts {
+            if p.issues_only && check.status==.Verified { continue }
+            append(&p.rows,State_Row{kind=.Contract,index=i})
+        }
+    } else if p.inputs.through {
         for _,i in p.inputs.callers.examples { append(&p.rows,State_Row{kind=.Caller,index=i}) }
     } else if p.filters.gaps {
         name:=q.target.field if q.target.field!="" else q.target.owner.name
@@ -81,6 +86,7 @@ state_row_source :: proc(p:^State_Page,row:State_Row) -> e.Source_Location {
     switch row.kind {
     case .Site: return p.result.occurrences[row.index].site.source
     case .Candidate,.Gap: return p.result.project_gaps[row.index].source
+    case .Contract: return p.inputs.index.contracts[row.index].source
     case .Binding,.Use,.Alias,.Returned,.Hop,.Caller: return state_input_source(p,row)
     case .Group,.Exclusion,.More:
     }
@@ -92,6 +98,13 @@ state_activate_row :: proc(a:^Editor,p:^State_Page,index:int,new_tab:bool) {
     p.selected=index
     r:=p.rows[index]
     if r.kind==.More { state_input_rows(a,p,p.inputs.effect,false,true); return }
+    if r.kind==.Contract && p.contracts && !new_tab {
+        check:=&p.inputs.index.contracts[r.index]
+        if check.status!=.Invalid && check.key in p.inputs.index.by_parameter {
+            state_request(a,{parameter=check.key})
+            return
+        }
+    }
     if r.kind==.Caller {
         state_request(a,{example=r.index+1})
         return
@@ -144,6 +157,18 @@ state_row_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
     q:=&p.result
     switch r.kind {
     case .Binding,.Use,.Alias,.Returned,.Hop,.More,.Caller: label,detail=state_input_text(p,r)
+    case .Contract:
+        check:=&p.inputs.index.contracts[r.index]
+        d:=check.key.entry
+        label=fmt.tprintf("%v · %s.%s(%s)",check.status,d.package_name,d.name,check.name)
+        detail=check.problem
+        if detail=="" {
+            if p.contracts {
+                param:=&p.inputs.index.parameters[p.inputs.index.by_parameter[check.key]]
+                detail=state_effect_label(param.effect)
+                if param.returns_alias { detail=fmt.tprintf("%s · Returns alias",detail) }
+            } else { detail="Read-only contract" }
+        }
     case .Group:
         d:=state_group(p,r.index).entry
         label="Package initialization" if d==nil else fmt.tprintf("%s.%s",d.package_name,d.name)

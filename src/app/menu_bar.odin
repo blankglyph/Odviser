@@ -10,7 +10,7 @@ import ui "../ui"
 Menu_Category :: enum { File, Edit, View, Build, Help }
 Menu_Command :: enum {
     Open, OpenRecent, ProjectAccess, Save, NewFile, NewDirectory, NewProcedure, Exit,
-    Undo, Redo, Settings, Relationships, VisualCode, Source, ProjectPackages, ProjectOverview, MemoryOverview, FitAll, ResetLayout, Sidebar, Refresh,
+    Undo, Redo, Settings, Relationships, VisualCode, Source, ProjectPackages, ProjectOverview, MemoryOverview, ReadOnlyContracts, FitAll, ResetLayout, Sidebar, Refresh,
     Generate, Check, Build, Run, Stop, Shortcuts, CopyReviewDraft,
 }
 Menu_Item :: struct { command:Menu_Command, label, shortcut:string }
@@ -35,6 +35,7 @@ menu_edit := [?]Menu_Item{{.Undo,"Undo","Ctrl+Z"}, {.Redo,"Redo","Ctrl+Y"}, {.Se
 menu_view := [?]Menu_Item{
     {.Relationships,"Relationships",""}, {.VisualCode,"Visual Code",""}, {.Source,"Source",""},
     {.ProjectPackages,"Project packages",""}, {.ProjectOverview,"Project overview",""}, {.MemoryOverview,"Memory overview",""},
+    {.ReadOnlyContracts,"Read-only contracts",""},
     {.FitAll,"Fit all nodes","Home"}, {.ResetLayout,"Reset node layout",""}, {.Sidebar,"Toggle graph sidebar","N"}, {.Refresh,"Refresh index",""},
 }
 menu_build := [?]Menu_Item{
@@ -63,7 +64,7 @@ main_menu_enabled :: proc(a:^Editor,command:Menu_Command) -> bool {
     case .NewFile,.NewDirectory,.NewProcedure: return !a.explore_only && !a.protected_project
     case .Save: return !a.protected_project
     case .CopyReviewDraft: return review_draft_pending(a) && a.review_draft.reason.length>0
-    case .ProjectPackages,.ProjectOverview: return a.catalog!=nil
+    case .ProjectPackages,.ProjectOverview,.ReadOnlyContracts: return a.catalog!=nil
     case .MemoryOverview: return memory_overview_available(a)
     case .Relationships,.VisualCode,.Source:
         // Switching projections needs the current bookmark's resolved selection.
@@ -116,6 +117,7 @@ main_menu_run :: proc(a:^Editor,command:Menu_Command) {
     case .Settings: fill_settings(a); a.popup=.Settings
     case .ProjectPackages: a.tabs.request={kind=.Packages}
     case .ProjectOverview: a.tabs.request={kind=.Overview}
+    case .ReadOnlyContracts: state_request(a,{contracts=true})
     case .MemoryOverview: a.tabs.request={kind=.MemoryOverview}
     case .Relationships: switch_view_mode(a,.Relationships)
     case .VisualCode: switch_view_mode(a,.VisualCode)

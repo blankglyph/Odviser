@@ -34,6 +34,40 @@ class StateBenchTests(unittest.TestCase):
     def bench(self, project, *args):
         return subprocess.check_output([self.exe, project, *args], cwd=ROOT, text=True)
 
+    def test_contract_evidence_and_target(self):
+        project = "tests/fixtures/state_contracts"
+        for target, verified, violated in (("linux_amd64", 4, 5), ("windows_amd64", 3, 6)):
+            result = subprocess.run([self.exe, project, "--check-readonly", f"-target:{target}"],
+                                    cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(f"contracts=10 verified={verified} violated={violated} unverified=1 invalid=0",
+                          result.stdout)
+            self.assertIn("main.odin:12:1 Violated state_contracts.indirect(r)", result.stdout)
+            self.assertIn("state_contracts.relay Call via alias", result.stdout)
+            self.assertIn("state_contracts.unknown Unknown (Call)", result.stdout)
+        trace = self.bench(project, "--parameter-trace:state_contracts.indirect[0]")
+        self.assertIn("Read-only contract Violated at main.odin:12", trace)
+        self.assertNotIn("Read-only contract", self.bench(project, "--parameter-trace:state_contracts.read[0]"))
+
+    def test_contract_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.odin"
+            for directive, body, code, expected in (
+                    ("// odviser:readonly p", "_ = p^", 0, "verified=1"),
+                    ("// odviser:readonly p\n", "p^ = 1", 0, "contracts=0"),
+                    ("// odviser:readonly p", "p^ = 1", 1, "violated=1"),
+                    ("// odviser:readonly p", "f(p)", 1, "unverified=1"),
+                    ("// odviser:readonly q", "_ = p^", 1, "invalid=1"),
+                    ("// odviser:readonly p", "p^ =", 1, "verified=0")):
+                source = f"package probe\n{directive}\nprobe :: proc(p:^int, f:proc(^int)) {{ {body} }}\n"
+                path.write_text(source)
+                result = subprocess.run([self.exe, tmp, "--check-readonly"], cwd=ROOT,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertIn(expected, result.stdout.splitlines()[-1].split())
+                self.assertEqual(path.read_text(), source)
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_desktop_inputs(self):
         log = io.StringIO()
 

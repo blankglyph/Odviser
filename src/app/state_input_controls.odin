@@ -89,7 +89,10 @@ state_input_controls :: proc(a:^Editor,d:^e.Catalog_Entry) {
         if badge==nil && !state_input_candidate(a.catalog,d,param.type_name) { continue }
         if !heading { row(ctx,24); ui.heading(ctx,"Parameter effects"); heading=true }
         label:=STATE_INPUT_ACTION
-        if badge!=nil { label=state_effect_label(badge.effect) }
+        if badge!=nil {
+            label=state_effect_label(badge.effect)
+            if badge.contract!=0 { label=state_contract_label(a.state_explorer.build.index.contracts[badge.contract-1].status) }
+        }
         else if a.catalog.syntax_stale || a.catalog.cancelled || len(badges)>0 { label="Unavailable" }
         else if b:=a.state_explorer.build; b!=nil && !sync.atomic_load(&b.stop) { label="Pending…" }
         ui_id(ctx,i)
@@ -118,6 +121,7 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     ui.layout_row(ctx,{-83-ctx.style.spacing,82},28)
     label:=state_effect_label(param.effect)
     if !v.uses && v.effect==.Indirect { label=state_effect_label(.Indirect) }
+    if param.contract!=0 { label=fmt.tprintf("%s · %s",state_contract_label(v.index.contracts[param.contract-1].status),label) }
     name:=fmt.tprintf("%s  ·  %s.%s(%s)",label,d.package_name,d.name,p.key.field)
     if param.returns_alias { name=fmt.tprintf("%s  ·  Returns alias",name) }
     state_line(ctx,name,ui.layout_next(ctx),.ACCENT)
@@ -150,6 +154,11 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     } else if param.effect==.Unknown {
         note="A write through this input is still possible."
     }
+    if param.contract!=0 {
+        check:=&v.index.contracts[param.contract-1]
+        if check.problem!="" { note=check.problem }
+        note=fmt.tprintf("Read-only contract on line %d · %s",check.source.line,note)
+    }
     state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
     columns(ctx,2 if ui.get_layout(ctx).body.w<530 else 4,26)
     if ui.action_button(ctx,"Uses",true,v.uses) { state_input_rows(a,p,param.effect,true) }
@@ -164,4 +173,31 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
 state_socket_label :: proc(name:string,effect:e.State_Parameter_Effect) -> string {
     tags:=[e.State_Parameter_Effect]string{.Direct="write",.Indirect="via call",.Unknown="?",.Read_Only="read-only"}
     return fmt.tprintf("%s · %s",name,tags[effect])
+}
+
+state_contract_label :: proc(status:e.State_Contract_Status) -> string {
+    labels:=[e.State_Contract_Status]string{.Verified="Contract verified",.Violated="Contract violated",
+        .Unverified="Contract unverified",.Invalid="Invalid contract"}
+    return labels[status]
+}
+
+state_contract_header :: proc(a:^Editor,p:^State_Page) {
+    ctx:=&a.ui
+    idx:=p.inputs.index
+    n:=idx.contract_counts
+    ui.layout_row(ctx,{-83-ctx.style.spacing,82},28)
+    state_line(ctx,"Read-only contracts",ui.layout_next(ctx),.ACCENT)
+    if button(ctx,"Refresh") { refresh_index(a); return }
+    state_scope_line(ctx,p.result.scope)
+    row(ctx,22)
+    state_line(ctx,fmt.tprintf("%d verified · %d violated · %d unverified · %d invalid",
+        n[.Verified],n[.Violated],n[.Unverified],n[.Invalid]),ui.layout_next(ctx),.TEXT)
+    row(ctx,22)
+    note:="Select a contract to inspect the evidence. Ctrl+Enter opens the comment."
+    if len(idx.contracts)==0 { note="Add // odviser:readonly p above a procedure with pointer or slice input p." }
+    if p.result.project_incomplete { note="Partial · Source errors may have hidden declarations. Refresh after correcting them." }
+    state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
+    columns(ctx,2,26)
+    if ui.action_button(ctx,"All contracts",true,!p.issues_only) { p.issues_only=false; state_filter_rows(p) }
+    if ui.action_button(ctx,"Needs review",true,p.issues_only) { p.issues_only=true; state_filter_rows(p) }
 }

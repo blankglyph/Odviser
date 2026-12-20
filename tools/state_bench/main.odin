@@ -12,7 +12,7 @@ import "core:time"
 import e "../../src/engine"
 
 usage :: proc() {
-    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --profile | --audit-read-only | --parameters | --parameter-timing | --parameter-trace:package.proc[position] | --field-examples:package.Type.field | --field-timing] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --profile | --audit-read-only | --check-readonly | --parameters | --parameter-timing | --parameter-trace:package.proc[position] | --field-examples:package.Type.field | --field-timing] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
     os.exit(2)
 }
 
@@ -38,7 +38,7 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
         case:
             if query!="" || arg=="" { usage() }
             switch arg {
-            case "--coverage","--gaps","--queries","--field-timing","--snapshot","--snapshot-cached","--profile","--audit-read-only","--parameters","--parameter-timing":
+            case "--coverage","--gaps","--queries","--field-timing","--snapshot","--snapshot-cached","--profile","--audit-read-only","--check-readonly","--parameters","--parameter-timing":
             case: if strings.has_prefix(arg,"-") { usage() }
             }
             query=arg
@@ -87,6 +87,12 @@ main :: proc() {
         idx=e.build_state_index(&c,options)
     }
     build_ms:=time.duration_milliseconds(time.tick_since(begin))
+    if query=="--check-readonly" {
+        report,ok:=e.state_contract_report(&idx)
+        fmt.print(report)
+        if !ok { os.exit(1) }
+        return
+    }
     if query=="--audit-read-only" { audit_read_only(&idx); return }
     if query=="--profile" {
         if !idx.ready { fmt.eprintln("State index unavailable"); os.exit(2) }
