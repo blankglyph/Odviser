@@ -18,6 +18,7 @@ State_Request :: struct {
     file,global_name:string,
     offset:int,
     parameter:e.State_Parameter_Key,
+    example:int, // one-based row in the active field tab, never persisted
 }
 State_Build :: struct {
     catalog:^e.Catalog,
@@ -145,8 +146,18 @@ state_request :: proc(a:^Editor,source:State_Request) {
 open_state_tab :: proc(a:^Editor,request:State_Request) {
     c:=a.catalog
     if c==nil { a.status="Wait for the source catalog and select the field again."; return }
+    if request.example>0 {
+        // Resolve the row only after UI dispatch. A scope change discards
+        // its generation and must never open a different, default example.
+        p,b:=state_page(a),a.state_explorer.build
+        if p==nil || b==nil || !state_build_current(a,b) || p.inputs.index!=&b.index ||
+           !p.inputs.through || request.example>len(p.inputs.callers.examples) { return }
+        example:=p.inputs.callers.examples[request.example-1]
+        open_state_input(a,example.hops[0].parameter.key,example)
+        return
+    }
     if request.parameter.entry!=nil && request.file=="" {
-        // Graph and caller rows are bound to the catalog, not a Source buffer.
+        // Graph rows are bound to the catalog, not a Source buffer.
         open_state_input(a,request.parameter)
         return
     }

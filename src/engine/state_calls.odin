@@ -260,7 +260,6 @@ state_parameter_append :: proc(index:^State_Index,result:^State_Parameter_Explan
     n:=int(proof.distance)+1
     count:=min(limit,n) if limit>0 else n
     result.more=count<n
-    address:=result.address
     first:=len(result.hops)
     if first+count>cap(result.hops) { reserve(&result.hops,max(first+count,2*cap(result.hops))) }
     resize(&result.hops,first+count)
@@ -268,33 +267,39 @@ state_parameter_append :: proc(index:^State_Index,result:^State_Parameter_Explan
         u:=&p.uses[proof.use-1]
         hop.parameter=p
         hop.use=u
-        // Forwarding an address through a bare parameter preserves it.
-        // Its first explicit dereference merely recovers the actual slot.
-        for step,i in u.path {
-            if result.path_limited { break }
-            if i==0 {
-                consume:=address && step.kind==.Dereference
-                address=false
-                if consume { continue }
-            }
-            if i==0 && step.kind==.Field && len(result.path)>0 && result.path[len(result.path)-1].kind==.Dereference {
-                pop(&result.path)
-            }
-            if len(result.path)>=index.parameter_path_limit {
-                result.path_limited=true
-                break
-            }
-            append(&result.path,step)
-        }
+        state_parameter_extend(index,result,u)
         if u.call==0 { break }
-        if u.projection!=.Value { address=true }
         call:=index.calls[u.call-1]
         hop.call=call.expr
         p=&index.parameters[call.callee]
         proof=p.proof[proof.next]
     }
-    result.address=address
     result.next_parameter=p
     result.next_key=p.key
     result.next_proof=proof
+}
+
+// A field search and the default explanation must compose identical paths.
+state_parameter_extend :: proc(index:^State_Index,result:^State_Parameter_Explanation,u:^State_Parameter_Use) {
+    address:=result.address
+    // Forwarding an address through a bare parameter preserves it.
+    // Its first explicit dereference merely recovers the actual slot.
+    for step,i in u.path {
+        if result.path_limited { break }
+        if i==0 {
+            consume:=address && step.kind==.Dereference
+            address=false
+            if consume { continue }
+        }
+        if i==0 && step.kind==.Field && len(result.path)>0 && result.path[len(result.path)-1].kind==.Dereference {
+            pop(&result.path)
+        }
+        if len(result.path)>=index.parameter_path_limit {
+            result.path_limited=true
+            break
+        }
+        append(&result.path,step)
+    }
+    if u.call!=0 && u.projection!=.Value { address=true }
+    result.address=address
 }

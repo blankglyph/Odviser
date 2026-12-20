@@ -41,7 +41,7 @@ state_filter_rows :: proc(p:^State_Page) {
     p.visible_procedures=0; p.visible_sites=0
     q:=&p.result
     if p.inputs.through {
-        for i in p.inputs.callers { append(&p.rows,State_Row{kind=.Caller,index=i}) }
+        for _,i in p.inputs.callers.examples { append(&p.rows,State_Row{kind=.Caller,index=i}) }
     } else if p.filters.gaps {
         name:=q.target.field if q.target.field!="" else q.target.owner.name
         for gap,i in q.project_gaps {
@@ -93,7 +93,7 @@ state_activate_row :: proc(a:^Editor,p:^State_Page,index:int,new_tab:bool) {
     r:=p.rows[index]
     if r.kind==.More { state_input_rows(a,p,p.inputs.effect,false,true); return }
     if r.kind==.Caller {
-        state_request(a,{parameter=p.inputs.index.parameters[r.index].key})
+        state_request(a,{example=r.index+1})
         return
     }
     if r.kind==.Group {
@@ -159,6 +159,7 @@ state_row_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
         label=x.path; detail=fmt.tprintf("Excluded · %v",x.reason)
     }
     loc:=state_row_source(p,r)
-    if loc.file!="" { detail=fmt.tprintf("%s:%d · %s",filepath.base(loc.file),loc.line,detail) }
+    if r.kind==.Caller { label=fmt.tprintf("%s · %s:%d:%d",label,filepath.base(loc.file),loc.line,loc.column) }
+    else if loc.file!="" { detail=fmt.tprintf("%s:%d · %s",filepath.base(loc.file),loc.line,detail) }
     return
 }

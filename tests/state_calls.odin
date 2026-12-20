@@ -187,6 +187,9 @@ dependency :: proc(p:^int) { m.write(p) }
 imported_result :: proc(p:^int) { m.identity(p)^ = 3 }
 test_result :: proc(p:^int) { test_id(p)^ = 3 }
 extra :: proc(p:^int) { test_write(p) }
+Row :: struct { value:int }
+through_dependency :: proc(p:^Row) { m.write(&p.value) }
+through_test :: proc(p:^Row) { test_write(&p.value) }
 native :: proc(p:^int) { external(p) }
 missing :: proc(p:^int) { unavailable(p) }
 unmodeled :: proc(p:[]^int, q:[]^int) { copy(q,p) }
@@ -197,6 +200,13 @@ unmodeled :: proc(p:[]^int, q:[]^int) { copy(q,p) }
     for deps in ([2]bool{false,true}) {
         for tests in ([2]bool{false,true}) {
             idx:=e.build_state_index(&c,{include_dependencies=deps,include_tests=tests})
+            field:=e.State_Target{state_fixture_entry(&c,"probe","Row"),"value"}
+            found:=e.state_field_examples(&idx,field)
+            testing.expect(t,found.status==.Ready && len(found.examples)==int(deps)+int(tests))
+            for example in found.examples {
+                name:=example.hops[0].parameter.key.entry.name
+                testing.expect(t,deps && name=="through_dependency" || tests && name=="through_test")
+            }
             for name in ([]string{"dependency","extra","native","missing","unmodeled","imported_result","test_result"}) {
                 d:=state_fixture_entry(&c,"probe",name)
                 p,status:=e.state_parameter_query(&idx,{d,0})

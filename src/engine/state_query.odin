@@ -67,15 +67,20 @@ state_selection :: proc(index:^State_Index,selection:State_Selection) -> (State_
     }
 }
 
+state_index_status :: proc(index:^State_Index) -> State_Query_Status {
+    if index==nil || index.catalog==nil { return .Unavailable }
+    c:=index.catalog
+    if index.cancelled || c.cancelled { return .Cancelled }
+    if c.syntax_stale { return .Stale }
+    if !index.ready || c.syntax_pending { return .Unavailable }
+    return .Ready
+}
+
 // Allocate the result in the caller's query arena. Sites, catalog entries and
 // diagnostics are borrowed. Release the arena before its State index retires.
 // No catalog scans, syntax attachment, or call traversal on the query path.
 state_query :: proc(index:^State_Index,selection:State_Selection) -> State_Query_Result {
-    if index==nil || index.catalog==nil { return {status=.Unavailable} }
-    c:=index.catalog
-    if index.cancelled || c.cancelled { return {status=.Cancelled} }
-    if c.syntax_stale { return {status=.Stale} }
-    if !index.ready || c.syntax_pending { return {status=.Unavailable} }
+    if status:=state_index_status(index); status!=.Ready { return {status=status} }
     result:=State_Query_Result{
         scope=index.scope,project_gaps=index.gaps,project_incomplete=index.incomplete,calls_untraced=true,
         unresolved_destinations=index.unresolved_destinations,unbound_stores=index.unbound_stores,

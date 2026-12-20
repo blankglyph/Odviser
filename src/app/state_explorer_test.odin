@@ -435,11 +435,11 @@ update :: proc(r:^Row) {
         a,file:=state_fixture(t,STATE_INPUT_SAMPLE); defer switch_test_close(a)
         state_request(a,{file=file,offset=strings.index(STATE_INPUT_SAMPLE,"value:int")}); service_editor_tab_request(a)
         p:=await_state(t,a)
-        if !testing.expect(t,p.result.writers==1 && p.visible_sites==1 && !p.inputs.checked) { return }
+        if !testing.expect(t,p.result.writers==1 && p.visible_sites==1 && p.inputs.callers.status!=.Ready) { return }
         testing.expect(t,memory_overview_click_text(a,state_test_panel,"Through calls",true))
         if !testing.expect(t,p.inputs.through && len(p.rows)==2 && p.result.writers==1 && p.visible_sites==0) { return }
         for r in p.rows {
-            testing.expect(t,r.kind==.Caller && p.inputs.index.parameters[r.index].key.entry.name!="other")
+            testing.expect(t,r.kind==.Caller && p.inputs.callers.examples[r.index].hops[0].parameter.key.entry.name!="other")
         }
         state_activate_row(a,p,0,false); service_editor_tab_request(a)
         caller:=await_state(t,a)
@@ -544,5 +544,56 @@ when ODIN_TEST {
         testing.expect(t,os.make_directory_all(root)==nil && os.write_entire_file(e.join_path(root,"n.odin"),"package next\n")==nil)
         testing.expect(t,open_project_directory(a,root))
         testing.expect(t,a.state_explorer.build==nil && state_page(a)==nil && a.state_explorer.menu=={})
+    }
+}
+
+when ODIN_TEST {
+    @test
+    state_field_opens_selected_store_even_with_direct_effect :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        source :: `package probe
+Row :: struct { value:int, other:int }
+write :: proc(r:^Row) {
+    r.other = 0
+    r.value = 1
+    r.value += 2
+}
+update :: proc(r:^Row) {
+    r.other = 3
+    q := r
+    write(q)
+}
+`
+        a,file:=state_fixture(t,source); defer switch_test_close(a)
+        state_request(a,{file=file,offset=strings.index(source,"value:int")}); service_editor_tab_request(a)
+        p:=await_state(t,a)
+        field_tab:=a.tabs.active
+        state_through_calls(p)
+        found:=p.inputs.callers
+        if !testing.expect(t,found.inputs==1 && len(p.rows)==2 && p.result.writers==1) { return }
+        _,first:=state_row_text(p,p.rows[0])
+        _,second:=state_row_text(p,p.rows[1])
+        testing.expect(t,strings.contains(first,"write:5:") && strings.contains(second,"write:6:"))
+        state_through_calls(p); state_through_calls(p)
+        testing.expect(t,&found.examples[0]==&p.inputs.callers.examples[0])
+        state_press(a,.DOWN)
+        state_press(a,.RETURN)
+        opened:=await_state(t,a)
+        if !testing.expect(t,opened!=p && opened.inputs.effect==.Indirect && opened.inputs.parameter.effect==.Direct) { return }
+        trace:=&opened.inputs.traces[.Indirect]
+        testing.expect(t,state_path_text(trace.path[:])==".value" && len(trace.hops)==2)
+        testing.expect(t,&trace.hops[0]!=&found.examples[1].hops[0])
+        close_editor_tab(a,field_tab)
+        state_input_rows(a,opened,.Direct,false)
+        testing.expect(t,state_path_text(opened.inputs.traces[.Direct].path[:])==".other")
+        state_input_rows(a,opened,.Indirect,false)
+        if !testing.expect(t,len(opened.rows)==3 && opened.rows[0].kind==.Alias) { return }
+        testing.expect(t,state_row_source(opened,opened.rows[1]).line==11 && state_row_source(opened,opened.rows[2]).line==6)
+        testing.expect(t,a.state_explorer.builds==1 && a.state_explorer.explanations==2)
+        a.include_tests=true; catalog_visibility_changed(a)
+        testing.expect(t,len(trace.hops)==0 && opened.inputs.parameter==nil)
+        opened=await_state(t,a)
+        testing.expect(t,opened.inputs.effect==.Direct && opened.result.scope.include_tests)
     }
 }

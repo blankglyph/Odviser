@@ -173,6 +173,12 @@ state_query_keeps_same_named_writers_and_excludes_callers :: proc(t:^testing.T) 
     result:=e.state_query(&idx,e.State_Target{state_fixture_entry(&c,"model","Task"),"state"})
     testing.expect(t,result.writers==3 && result.readers==1 && result.calls_untraced)
     key:=e.State_Parameter_Key{state_fixture_entry(&c,"state_query","wake_sleepers"),0}
+    examples:=e.state_field_examples(&idx,result.target)
+    if testing.expect_value(t,len(examples.examples),1) {
+        hops:=examples.examples[0].hops
+        testing.expect(t,len(hops)==2 && hops[0].parameter.key==key &&
+            hops[1].parameter.key.entry==state_fixture_entry(&c,"model","wake"))
+    }
     p,status:=e.state_parameter_query(&idx,key)
     if testing.expect(t,status==.Ready && p.effect==.Indirect) {
         trace:=e.state_parameter_explain(&idx,key,.Indirect)

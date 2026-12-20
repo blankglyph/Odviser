@@ -63,11 +63,7 @@ State_Parameter_Profile :: struct {
 }
 
 state_parameter_query :: proc(index:^State_Index,key:State_Parameter_Key) -> (^State_Parameter,State_Query_Status) {
-    if index==nil || index.catalog==nil { return nil,.Unavailable }
-    c:=index.catalog
-    if index.cancelled || c.cancelled { return nil,.Cancelled }
-    if c.syntax_stale { return nil,.Stale }
-    if !index.ready || c.syntax_pending { return nil,.Unavailable }
+    if status:=state_index_status(index); status!=.Ready { return nil,status }
     // Never dereference a key until membership has been established.
     i,ok:=index.by_parameter[key]
     if !ok { return nil,.Invalid }

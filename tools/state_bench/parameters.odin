@@ -130,40 +130,54 @@ parameter_trace :: proc(c:^e.Catalog,name:string) {
         for effect in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
             trace:=e.state_parameter_explain(&idx,p.key,effect)
             if trace.status!=.Ready { continue }
-            fmt.printf("%v hops=%d path=",effect,len(trace.hops)-1)
-            for step in trace.path {
-                switch step.kind {
-                case .Field: fmt.printf(".%s",step.field.field)
-                case .Dereference: fmt.print("^")
-                case .Element: fmt.print("[]")
-                case .Slice: fmt.print("[:]")
-                }
-            }
-            if trace.path_limited { fmt.print("…") }
-            fmt.println()
-            for h in trace.hops {
-                key:=h.parameter.key
-                if callee,via:=e.state_return_source(&idx,h.parameter,h.use); via!=nil {
-                    at:=e.location(via.token)
-                    d:=callee.key.entry
-                    fmt.printf("  %s:%d:%d %s.%s[%d] Return result=%d\n",
-                        snapshot_path(c.root,at.file),at.line,at.column,d.package_name,d.name,callee.key.position,via.result-1)
-                }
-                loc:=e.location(h.call) if h.call!=nil else e.location(h.use.token)
-                fmt.printf("  %s:%d:%d %s.%s[%d] ",snapshot_path(c.root,loc.file),loc.line,loc.column,
-                    key.entry.package_name,key.entry.name,key.position)
-                if h.call!=nil { fmt.print("Call") }
-                else if h.use.reason!=.None { fmt.printf("unknown=%v",h.use.reason) }
-                else { fmt.print(h.use.kind) }
-                if h.use.via_alias { fmt.print(" via_alias") }
-                if h.use.conditional { fmt.print(" conditional") }
-                if h.use.deferred { fmt.print(" deferred") }
-                if h.use.model!=.None { fmt.printf(" model=%s.%s",e.state_model_package(h.use.model),e.source_slice(key.entry.file,h.use.token)) }
-                fmt.println()
-            }
+            print_explanation(&idx,effect,trace)
         }
     }
     if !found { fmt.eprintln("Parameter not found:",name); os.exit(2) }
+}
+
+print_explanation :: proc(idx:^e.State_Index,effect:e.State_Parameter_Effect,trace:e.State_Parameter_Explanation) {
+    c:=idx.catalog
+    fmt.printf("%v hops=%d path=",effect,len(trace.hops)-1)
+    for step in trace.path {
+        switch step.kind {
+        case .Field: fmt.printf(".%s",step.field.field)
+        case .Dereference: fmt.print("^")
+        case .Element: fmt.print("[]")
+        case .Slice: fmt.print("[:]")
+        }
+    }
+    if trace.path_limited { fmt.print("…") }
+    fmt.println()
+    for h in trace.hops {
+        key:=h.parameter.key
+        if callee,via:=e.state_return_source(idx,h.parameter,h.use); via!=nil {
+            at:=e.location(via.token)
+            d:=callee.key.entry
+            fmt.printf("  %s:%d:%d %s.%s[%d] Return result=%d\n",
+                snapshot_path(c.root,at.file),at.line,at.column,d.package_name,d.name,callee.key.position,via.result-1)
+        }
+        loc:=e.location(h.call) if h.call!=nil else e.location(h.use.token)
+        fmt.printf("  %s:%d:%d %s.%s[%d] ",snapshot_path(c.root,loc.file),loc.line,loc.column,
+            key.entry.package_name,key.entry.name,key.position)
+        if h.call!=nil { fmt.print("Call") }
+        else if h.use.reason!=.None { fmt.printf("unknown=%v",h.use.reason) }
+        else { fmt.print(h.use.kind) }
+        if h.use.via_alias { fmt.print(" via_alias") }
+        if h.use.conditional { fmt.print(" conditional") }
+        if h.use.deferred { fmt.print(" deferred") }
+        if h.use.model!=.None { fmt.printf(" model=%s.%s",e.state_model_package(h.use.model),e.source_slice(key.entry.file,h.use.token)) }
+        fmt.println()
+    }
+}
+
+print_field_examples :: proc(idx:^e.State_Index,target:e.State_Target) {
+    found:=e.state_field_examples(idx,target)
+    if found.status!=.Ready { fmt.eprintln("Field unavailable",found.status); os.exit(2) }
+    fmt.printf("examples=%d inputs=%d limited=%t\n",len(found.examples),found.inputs,found.limited)
+    for example in found.examples {
+        print_explanation(idx,.Indirect,e.state_field_explain(idx,example))
+    }
 }
 
 // Check the published conclusions without running the propagation solver

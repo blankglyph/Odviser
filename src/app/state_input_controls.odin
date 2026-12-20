@@ -116,7 +116,9 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     v:=&p.inputs; param:=v.parameter
     d:=param.key.entry
     ui.layout_row(ctx,{-83-ctx.style.spacing,82},28)
-    name:=fmt.tprintf("%s  ·  %s.%s(%s)",state_effect_label(param.effect),d.package_name,d.name,p.key.field)
+    label:=state_effect_label(param.effect)
+    if !v.uses && v.effect==.Indirect { label=state_effect_label(.Indirect) }
+    name:=fmt.tprintf("%s  ·  %s.%s(%s)",label,d.package_name,d.name,p.key.field)
     if param.returns_alias { name=fmt.tprintf("%s  ·  Returns alias",name) }
     state_line(ctx,name,ui.layout_next(ctx),.ACCENT)
     if button(ctx,"Refresh") { refresh_index(a); return }

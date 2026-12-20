@@ -83,3 +83,31 @@ print_query :: proc(idx:^e.State_Index,key:e.State_Target) {
     print_group(&result,result.package_initialization)
     for group in result.procedures { print_group(&result,group) }
 }
+
+// Isolate a field tab's first Through calls request. Each sample starts
+// with an empty result arena and shares a ready, unmodified State index.
+measure_field_examples :: proc(idx:^e.State_Index,keys:[]e.State_Target) {
+    fields:[dynamic]e.State_Target
+    for key in keys { if key.field!="" { append(&fields,key) } }
+    if len(fields)==0 { fmt.eprintln("No fields to sample"); os.exit(2) }
+    arena:mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena,runtime.heap_allocator(),runtime.heap_allocator())
+    defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    elapsed:[200]i64
+    examples,inputs,limited:=0,0,0
+    for &ns,i in elapsed {
+        target:=fields[i*len(fields)/len(elapsed)]
+        mem.dynamic_arena_free_all(&arena)
+        start:=time.tick_now()
+        found:=e.state_field_examples(idx,target)
+        ns=i64(time.tick_since(start))
+        if found.status!=.Ready { fmt.eprintln("Field query failed",found.status); os.exit(2) }
+        examples+=len(found.examples)
+        inputs+=found.inputs
+        if found.limited { limited+=1 }
+    }
+    slice.sort(elapsed[:])
+    fmt.printf("field_samples=%d field_p50_us=%.2f field_p95_us=%.2f field_max_us=%.2f examples=%d inputs=%d limited=%d\n",
+        len(elapsed),f64(elapsed[99])/1000,f64(elapsed[189])/1000,f64(elapsed[199])/1000,examples,inputs,limited)
+}

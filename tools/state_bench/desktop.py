@@ -56,7 +56,10 @@ def measure_inputs(out, exe, project, dataset, repeats):
             if i >= 2:
                 samples.append(row)
         summary = {}
-        for metric in ("first_label_ms", "second_input_ms", "explanation_ms"):
+        metrics = ["first_label_ms", "second_input_ms", "explanation_ms"]
+        if "field_first_ms" in samples[0]:
+            metrics.extend(("field_first_ms", "field_cached_ms", "field_open_ms"))
+        for metric in metrics:
             values = [sample[metric] for sample in samples]
             q1, mid, q3 = quantiles(values, method="inclusive") if repeats > 1 else values * 3
             summary[metric] = dict(median=mid, q1=q1, q3=q3)

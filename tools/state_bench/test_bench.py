@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -64,6 +65,52 @@ class StateBenchTests(unittest.TestCase):
             self.assertIn(f"selectors={total} resolved={total} unresolved=0 ", log)
             self.assertIn("gaps=0 ", log)
         self.assertNotIn("selectors=", self.bench(project))
+
+    def test_field_examples_and_timing(self):
+        project = "tests/fixtures/state_witnesses"
+        report = self.bench(project, "--field-examples:state_witnesses.Row.value")
+        self.assertIn("examples=16 inputs=7 limited=false", report)
+        self.assertEqual(report.count("state_witnesses.root[0] Call"), 4)
+        self.assertNotIn("state_witnesses.other", report)
+        self.assertIn("state_witnesses.slot[0] Return result=0", report)
+        stats = dict(item.split("=") for item in self.bench(project, "--field-timing").splitlines()[-1].split())
+        self.assertEqual(stats["field_samples"], "200")
+        self.assertEqual(stats["limited"], "0")
+        self.assertGreater(int(stats["examples"]), int(stats["inputs"]))
+        self.assertGreaterEqual(float(stats["field_p95_us"]), float(stats["field_p50_us"]))
+
+    def test_field_routes_and_limits(self):
+        def routes(shape, size, seed, limited=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                effects.generate_effects(Path(tmp), shape, size, seed=seed)
+                report = self.bench(tmp, "--field-examples:state_graph.Player.health")
+            self.assertIn("limited=" + str(limited).lower(), report)
+            paths = [tuple(re.findall(r"state_graph\.(\w+)\[0\]", part))
+                     for part in report.split("Indirect hops=")[1:]]
+            self.assertEqual(len(paths), len(set(paths)))
+            return set(paths)
+
+        # Exhaust every route through three diamonds, including alternatives
+        # below a shared first edge. Reorder declarations independently.
+        graph = effects.graph("diamond", 3)
+
+        def walk(node):
+            if not graph[node]:
+                yield (node,)
+            for child in graph[node]:
+                for suffix in walk(child):
+                    yield (node,) + suffix
+
+        expected = {path for node in graph if graph[node] for path in walk(node)}
+        for seed in (5, 17):
+            self.assertEqual(routes("diamond", 3, seed), expected)
+        self.assertEqual(len(routes("chain", 31, 4)), 31)
+        self.assertEqual(len(routes("chain", 32, 4, limited=True)), 31)
+        self.assertEqual(len(routes("cycle", 4, 4)), 5)
+        sample = routes("fanout", 20, 9, limited=True)
+        self.assertEqual(len(sample), 20 + 8)
+        self.assertEqual(sample, routes("fanout", 20, 8, limited=True))
+        self.assertEqual(len(routes("fanout", 2050, 2, limited=True)), 2048)
 
     def test_grouped_results_and_timing(self):
         project = "tests/fixtures/state_query"

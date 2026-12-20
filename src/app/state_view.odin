@@ -37,7 +37,7 @@ state_rows_ui :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle) {
     defer { ui.end_window(ctx); cnt.content_size=size }
     if len(p.rows)==0 {
         row(ctx,30)
-        if p.inputs.through { ui.label(ctx,"No resolved call paths to this field in the sampled explanations.") }
+        if p.inputs.through { ui.label(ctx,"No resolved call paths found for this field in this search.") }
         else if p.filters.gaps { ui.label(ctx,"No project diagnostics in this scope.") }
         else if p.result.empty_message!="" { ui.label(ctx,p.result.empty_message) }
         else { ui.label(ctx,"No sites match these filters.") }
@@ -131,9 +131,13 @@ state_header :: proc(a:^Editor,p:^State_Page,area:gfx.Rectangle,narrow:bool) {
     row(ctx,22)
     counts:=fmt.tprintf("%s · %s · %s",state_count(q.writers,"writer"),state_count(q.readers,"reader"),state_count(len(q.occurrences),"occurrence"))
     if p.inputs.through {
-        state_line(ctx,fmt.tprintf("%s · Through calls · %s",state_count(q.writers,"direct writer"),state_count(len(p.inputs.callers),"input")),ui.layout_next(ctx),.TEXT)
+        found:=&p.inputs.callers
+        state_line(ctx,fmt.tprintf("%s · %s from %s",state_count(q.writers,"direct writer"),
+            state_count(len(found.examples),"example"),state_count(found.inputs,"input")),ui.layout_next(ctx),.TEXT)
         row(ctx,22)
-        state_line(ctx,fmt.tprintf("One example per input · resolved paths only · %d long or incomplete paths omitted",p.inputs.truncated),ui.layout_next(ctx),.SECONDARY_TEXT)
+        note:="Resolved paths only · Select an example to follow its calls to the write."
+        if found.limited { note="Partial · Search limit reached. More paths may exist." }
+        state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
         row(ctx,26); if button(ctx,"Back to direct sites") { state_through_calls(p) }
         return
     }

@@ -13,9 +13,8 @@ State_Input_View :: struct {
     effect:e.State_Parameter_Effect,
     traces:[e.State_Parameter_Effect]e.State_Parameter_Explanation,
     uses:bool,
-    through,checked:bool,
-    callers:[dynamic]int,
-    truncated:int,
+    through:bool,
+    callers:e.State_Field_Examples,
 }
 
 state_effect_label :: proc(effect:e.State_Parameter_Effect) -> string {
@@ -44,7 +43,7 @@ state_reason_label :: proc(reason:e.State_Parameter_Reason) -> string {
     return ""
 }
 
-open_state_input :: proc(a:^Editor,key:e.State_Parameter_Key) {
+open_state_input :: proc(a:^Editor,key:e.State_Parameter_Key,example:=e.State_Field_Example{}) {
     d:=key.entry
     if d==nil || !d.active || key.position<0 || key.position>=len(d.params) { return }
     // Persist the name as well as the position. An edit that reorders two
@@ -53,6 +52,15 @@ open_state_input :: proc(a:^Editor,key:e.State_Parameter_Key) {
     {
         context.allocator=context.temp_allocator
         set_state_key(p,{e.projection_file_identity(a.root,d.source.file),d.name,d.params[key.position].name,key.position+1})
+    }
+    if len(example.hops)>0 {
+        context.allocator=mem.dynamic_arena_allocator(&p.arena)
+        idx:=example.index
+        p.inputs={index=idx,parameter=example.hops[0].parameter}
+        p.inputs.traces[.Indirect]=e.state_field_explain(idx,example)
+        a.state_explorer.explanations+=1
+        p.result={status=.Ready,scope=idx.scope}
+        state_input_rows(a,p,.Indirect,false)
     }
     new_editor_tab(a)
     tab:=a.tabs.items[a.tabs.active]
@@ -136,30 +144,13 @@ state_path_text :: proc(path:[]e.State_Parameter_Step) -> string {
     return strings.to_string(b)
 }
 
-// Only complete witnesses ending at the requested declaration belong here.
-// Do this on explicit request, once per field tab. No reverse call index is
-// retained and a shared leaf never contributes to the direct writer totals.
+// Cache only in the field tab. Refresh clears the rows and examples together.
 state_through_calls :: proc(p:^State_Page) {
     v:=&p.inputs
-    if !v.checked {
-        v.checked=true
+    if v.callers.status!=.Ready {
         context.allocator=mem.dynamic_arena_allocator(&p.arena)
-        scratch:mem.Dynamic_Arena
-        mem.dynamic_arena_init(&scratch)
-        defer mem.dynamic_arena_destroy(&scratch)
-        for &param,i in v.index.parameters {
-            if param.indirect.use==0 { continue }
-            mem.dynamic_arena_reset(&scratch)
-            trace:e.State_Parameter_Explanation
-            {
-                context.allocator=mem.dynamic_arena_allocator(&scratch)
-                trace=e.state_parameter_explain(v.index,param.key,.Indirect,STATE_INPUT_PAGE)
-            }
-            if trace.status!=.Ready || trace.more || trace.path_limited { v.truncated+=1; continue }
-            if len(trace.path)==0 { continue }
-            last:=trace.path[len(trace.path)-1]
-            if last.kind==.Field && last.field==p.result.target { append(&v.callers,i) }
-        }
+        v.callers=e.state_field_examples(v.index,p.result.target)
+        if v.callers.status!=.Ready { return }
     }
     v.through=!v.through
     p.filters.gaps=false
@@ -184,9 +175,7 @@ state_alias_location :: proc(h:e.State_Parameter_Hop) -> e.Source_Location {
 state_input_source :: proc(p:^State_Page,r:State_Row) -> e.Source_Location {
     v:=&p.inputs
     #partial switch r.kind {
-    case .Caller:
-        param:=&v.index.parameters[r.index]
-        return e.location(v.index.calls[param.uses[param.indirect.use-1].call-1].expr)
+    case .Caller: return e.location(v.callers.examples[r.index].hops[0].call)
     case .Binding: return v.parameter.binding
     case .Use: return e.location(v.parameter.uses[r.index].token)
     case .Returned:
@@ -206,10 +195,23 @@ state_input_text :: proc(p:^State_Page,r:State_Row) -> (label,detail:string) {
     v:=&p.inputs
     if r.kind==.More { return "Show next steps",fmt.tprintf("Up to %d more calls",STATE_INPUT_PAGE) }
     if r.kind==.Caller {
-        param:=&v.index.parameters[r.index]
+        hops:=v.callers.examples[r.index].hops
+        param:=hops[0].parameter
+        last:=hops[len(hops)-1]
         d:=param.key.entry
-        return fmt.tprintf("%s.%s(%s)",d.package_name,d.name,d.params[param.key.position].name),
-            fmt.tprintf("%s · Open explanation",state_count(int(param.indirect.distance),"call"))
+        store:=e.location(last.use.token)
+        label=fmt.tprintf("%s.%s(%s)",d.package_name,d.name,d.params[param.key.position].name)
+        detail=fmt.tprintf("%s:%d:%d · %s",last.parameter.key.entry.name,store.line,store.column,state_count(len(hops)-1,"call"))
+        if len(hops)>2 {
+            via:=strings.builder_make(context.temp_allocator)
+            for h,i in hops[1:len(hops)-1] {
+                if i!=0 { strings.write_string(&via," > ") }
+                loc:=e.location(h.call)
+                strings.write_string(&via,fmt.tprintf("%s:%d:%d",h.parameter.key.entry.name,loc.line,loc.column))
+            }
+            detail=fmt.tprintf("%s via %s",detail,strings.to_string(via))
+        }
+        return
     }
     d:=v.parameter.key.entry
     if r.kind==.Binding { return fmt.tprintf("%s.%s(%s)",d.package_name,d.name,p.key.field),"Input declaration" }

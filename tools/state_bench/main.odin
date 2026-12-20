@@ -12,7 +12,7 @@ import "core:time"
 import e "../../src/engine"
 
 usage :: proc() {
-    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --profile | --audit-read-only | --parameters | --parameter-timing | --parameter-trace:package.proc[position]] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
+    fmt.eprintln("Usage: state-bench <source folder> [package.Type.field | package.global | --gaps | --coverage | --queries | --snapshot | --snapshot-cached | --profile | --audit-read-only | --parameters | --parameter-timing | --parameter-trace:package.proc[position] | --field-examples:package.Type.field | --field-timing] [-target:OS_ARCH] [-define:NAME=VALUE] [-collection:NAME=PATH]")
     os.exit(2)
 }
 
@@ -21,7 +21,7 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
     for arg in args {
         option,_,value:=strings.partition(arg,":")
         switch option {
-        case "--parameter-trace":
+        case "--parameter-trace","--field-examples":
             if query!="" || value=="" { usage() }
             query=arg
         case "-target":
@@ -38,7 +38,7 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
         case:
             if query!="" || arg=="" { usage() }
             switch arg {
-            case "--coverage","--gaps","--queries","--snapshot","--snapshot-cached","--profile","--audit-read-only","--parameters","--parameter-timing":
+            case "--coverage","--gaps","--queries","--field-timing","--snapshot","--snapshot-cached","--profile","--audit-read-only","--parameters","--parameter-timing":
             case: if strings.has_prefix(arg,"-") { usage() }
             }
             query=arg
@@ -143,7 +143,9 @@ main :: proc() {
         }
         return
     }
-    parts:=strings.split(query,".")
+    if query=="--field-timing" { measure_field_examples(&idx,keys[:]); return }
+    examples:=strings.has_prefix(query,"--field-examples:")
+    parts:=strings.split(strings.trim_prefix(query,"--field-examples:"),".")
     if len(parts)!=2 && len(parts)!=3 { fmt.eprintln("Expected package.Type.field or package.global"); os.exit(2) }
     owner:^e.Catalog_Entry
     choices:=e.cleanup_declaration_choices(&c)
@@ -156,5 +158,6 @@ main :: proc() {
     }
     if owner==nil { fmt.eprintln("Declaration not found"); os.exit(2) }
     field:=parts[2] if len(parts)==3 else ""
+    if examples { print_field_examples(&idx,{owner,field}); return }
     print_query(&idx,{owner,field})
 }

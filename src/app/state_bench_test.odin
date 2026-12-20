@@ -202,5 +202,46 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if mode!="preload" { testing.expect(t,a.cleanup_review.pending==nil && !a.cleanup_review.ready) }
         fmt.printf("mode=%s first_label_ms=%.3f second_input_ms=%.3f explanation_ms=%.3f syntax_pending=%t hops=%d builds=%d queries=%d badge_queries=%d\n",
             mode,label,reuse,explain,pending,len(trace.hops),v.builds,v.queries,v.badge_queries)
+        if input=="project" { state_bench_field(t,a,mode,capture) }
+    }
+
+    state_bench_field :: proc(t:^testing.T,a:^Editor,mode,capture:string) {
+        // Reopen a field with many callers on the already attached index.
+        new_editor_tab(a)
+        tab:=a.tabs.items[a.tabs.active]
+        tab.map_kind=.State
+        p:=new_state_page(); tab.state_page=p
+        set_state_key(p,{file="engine/model.odin",owner="Node",field="inputs"})
+        service_state(a); ui_frame(a)
+        if !testing.expectf(t,p.result.status==.Ready,"Field result %s",p.error) { return }
+        start:=time.tick_now()
+        state_bench_click(a,"Through calls")
+        first:=time.duration_milliseconds(time.tick_since(start))
+        found:=p.inputs.callers
+        if !testing.expect(t,p.inputs.through && len(found.examples)>found.inputs && found.inputs>0) { return }
+        if capture!="" { _=os.write_entire_file(e.cat(capture,"-field.png"),gfx.screenshot_png()) }
+        state_bench_click(a,"Back to direct sites")
+        if !testing.expect(t,!p.inputs.through) { return }
+        start=time.tick_now()
+        state_bench_click(a,"Through calls")
+        cached:=time.duration_milliseconds(time.tick_since(start))
+        for _ in 0..<20 { ui_frame(a) }
+        v:=&a.state_explorer
+        testing.expect(t,p.inputs.through && &found.examples[0]==&p.inputs.callers.examples[0] &&
+            v.queries==3 && v.builds==1 && v.explanations==3)
+        for example,i in found.examples {
+            if i==0 || example.hops[0].parameter!=found.examples[i-1].hops[0].parameter { continue }
+            start=time.tick_now()
+            state_activate_row(a,p,i,false); service_editor_tab_request(a); ui_frame(a)
+            opened:=time.duration_milliseconds(time.tick_since(start))
+            page:=state_page(a)
+            testing.expect(t,page!=p && page.inputs.effect==.Indirect && v.explanations==4 && v.builds==1 &&
+                slice.equal(page.inputs.traces[.Indirect].hops[:],example.hops))
+            if capture!="" { _=os.write_entire_file(e.cat(capture,"-example.png"),gfx.screenshot_png()) }
+            fmt.printf("mode=%s field_first_ms=%.3f field_cached_ms=%.3f field_open_ms=%.3f examples=%d inputs=%d limited=%t\n",
+                mode,first,cached,opened,len(found.examples),found.inputs,found.limited)
+            return
+        }
+        testing.expect(t,false,"Expected two examples for at least one input")
     }
 }
