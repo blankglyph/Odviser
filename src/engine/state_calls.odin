@@ -199,9 +199,13 @@ State_Parameter_Hop :: struct {
 }
 State_Parameter_Explanation :: struct {
     status:State_Query_Status,
-    hops:[]State_Parameter_Hop,
+    hops:[dynamic]State_Parameter_Hop,
     path:[dynamic]State_Parameter_Step,
     more,path_limited:bool,
+    next_key:State_Parameter_Key,
+    next_parameter:^State_Parameter,
+    next_proof:State_Call_Proof,
+    address:bool,
 }
 
 // Request each kind independently, even on a parameter with a direct store.
@@ -220,11 +224,34 @@ state_parameter_explain :: proc(index:^State_Index,key:State_Parameter_Key,effec
     case .Read_Only: return {status=.Ready} if p.effect==.Read_Only else {status=.Invalid}
     }
     if proof.use==0 { return {status=.Invalid} }
+    result:=State_Parameter_Explanation{status=.Ready,next_proof=proof}
+    state_parameter_append(index,&result,p,limit)
+    return result
+}
+
+// Resume at the next callee, preserving the path and the exact fact selected
+// by the caller. Replaying a prefix or selecting the callee's headline would
+// respectively make deep navigation quadratic or lose the copy projection.
+state_parameter_more :: proc(index:^State_Index,result:^State_Parameter_Explanation,limit:int) -> State_Query_Status {
+    if !result.more || limit<=0 { return .Invalid }
+    p,status:=state_parameter_query(index,result.next_key)
+    if status!=.Ready { return status }
+    if p!=result.next_parameter { return .Invalid }
+    state_parameter_append(index,result,p,limit)
+    return .Ready
+}
+
+state_parameter_append :: proc(index:^State_Index,result:^State_Parameter_Explanation,start:^State_Parameter,limit:int) {
+    p:=start
+    proof:=result.next_proof
     n:=int(proof.distance)+1
     count:=min(limit,n) if limit>0 else n
-    result:=State_Parameter_Explanation{status=.Ready,hops=make([]State_Parameter_Hop,count),more=count<n}
-    address:=false
-    for &hop in result.hops {
+    result.more=count<n
+    address:=result.address
+    first:=len(result.hops)
+    if first+count>cap(result.hops) { reserve(&result.hops,max(first+count,2*cap(result.hops))) }
+    resize(&result.hops,first+count)
+    for &hop in result.hops[first:] {
         u:=&p.uses[proof.use-1]
         hop.parameter=p
         hop.use=u
@@ -253,5 +280,8 @@ state_parameter_explain :: proc(index:^State_Index,key:State_Parameter_Key,effec
         p=&index.parameters[call.callee]
         proof=p.proof[proof.next]
     }
-    return result
+    result.address=address
+    result.next_parameter=p
+    result.next_key=p.key
+    result.next_proof=proof
 }

@@ -24,7 +24,8 @@ State_Alias_Origin :: struct {
     path:[]State_Parameter_Step,
     // An address adds one level of indirection. &copy.x refers to a
     // local slot, whereas &p.x points at storage owned by the caller.
-    address:enum { None, Local, Shared },
+    address:enum u8 { None, Local, Shared },
+    alias_offset:u32,
 }
 State_Alias_Fact :: struct {
     origin:State_Alias_Origin,
@@ -118,7 +119,9 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
         path=joined
     }
     if edge.to!=nil {
-        origin:=State_Alias_Origin{parameter=base.parameter,path=path}
+        origin:=State_Alias_Origin{parameter=base.parameter,path=path,alias_offset=base.alias_offset}
+        // Merge and loop edges have no binding of their own.
+        if use.via_alias && use.token!=nil { origin.alias_offset=u32(use.token.pos.offset+1) }
         if use.kind==.Address {
             origin.address=.Shared if shared else .Local
         } else if len(use.path)==0 {
@@ -131,6 +134,7 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
         // The flow arena is cleared before the next procedure.
         evidence:=use
         evidence.path=slice.clone(path)
+        evidence.alias_offset=base.alias_offset
         if use.call!=0 {
             if use.kind==.Address {
                 evidence.projection=.Address if shared else .Local
@@ -257,7 +261,7 @@ state_alias_rhs :: proc(r:^State_Reader,x:^ast.Expr,dst:State_Value,nested:=fals
         for &p in r.b.parameters[r.first_parameter:] {
             if p.binding.offset!=v.offset { continue }
             to:=new(State_Alias,r.b.aliases)
-            origin:=State_Alias_Origin{parameter=&p,path=v.steps}
+            origin:=State_Alias_Origin{parameter=&p,path=v.steps,alias_offset=u32(source.pos.offset+1)}
             if kind==.Address { origin.address=.Shared }
             state_alias_add(r,to,origin,v.token)
             if profile:=r.b.options.parameter_profile; profile!=nil { profile.edges+=1 }

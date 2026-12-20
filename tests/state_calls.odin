@@ -131,6 +131,15 @@ state_call_path_limit_and_lifetime :: proc(t:^testing.T) {
     testing.expect(t,full.path_limited && len(full.path)==1 && len(full.hops)==3 && !full.more)
     page:=e.state_parameter_explain(&idx,key,.Indirect,1)
     testing.expect(t,page.more && len(page.hops)==1 && page.hops[0].call!=nil)
+    other:=e.build_state_index(&c)
+    testing.expect_value(t,e.state_parameter_more(&other,&page,1),e.State_Query_Status.Invalid)
+    testing.expect_value(t,e.state_parameter_more(&idx,&page,1),e.State_Query_Status.Ready)
+    testing.expect(t,page.more && page.path_limited && len(page.hops)==2)
+    c.syntax_stale=true
+    testing.expect_value(t,e.state_parameter_more(&idx,&page,1),e.State_Query_Status.Stale)
+    c.syntax_stale=false
+    testing.expect_value(t,e.state_parameter_more(&idx,&page,1),e.State_Query_Status.Ready)
+    testing.expect(t,!page.more && len(page.hops)==3 && page.hops[2].use==full.hops[2].use)
     c.syntax_stale=true
     testing.expect_value(t,e.state_parameter_explain(&idx,key,.Indirect).status,e.State_Query_Status.Stale)
     c.syntax_stale=false

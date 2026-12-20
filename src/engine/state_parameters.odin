@@ -24,6 +24,7 @@ State_Parameter_Use :: struct {
     conditional,deferred,via_alias:bool,
     projection:enum u8 { Value, Address, Local },
     call:u32, // one-based argument while building, resolved call in the index
+    alias_offset:u32, // one-based source byte of the last local transfer
 }
 State_Parameter :: struct {
     key:State_Parameter_Key,
