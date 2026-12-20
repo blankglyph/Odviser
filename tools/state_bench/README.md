@@ -59,7 +59,22 @@ Use `'--parameter-trace:package.procedure[position]'` to expand one example of e
 
 The result concerns access through that input in the selected build scope. Another argument or a global may reference the same storage. The desktop continues to show direct field and global queries.
 
-A line marked `via_alias` points to a use of a local and gives its path relative to the original input. For example, in the [alias fixture](../../tests/fixtures/state_aliases/main.odin), `copy_inline` changes only a local field and a local array. In `copy_slice`, the slice still shares storage with the caller. Its write appears as `Read_Write.data[:][] via_alias`. A branch may give several inputs evidence at the same source location. Forwarding an alias to an unmodeled call gives `unknown=Call` at the argument. Returning it or storing it elsewhere gives `Return` or `Store`. A tracking bound gives `Limit`.
+A line marked `via_alias` gives a path relative to the original input. For example, in the [alias fixture](../../tests/fixtures/state_aliases/main.odin), `copy_inline` changes only a local field and a local array. In `copy_slice`, the slice still shares storage with the caller. Its write appears as `Read_Write.data[:][] via_alias`. A branch may give several inputs evidence at the same source location. Forwarding an alias to an unmodeled call gives `unknown=Call` at the argument. An unsupported return or store gives `Return` or `Store`. A tracking bound gives `Limit`.
+
+### Returned aliases
+
+The [return fixture](../../tests/fixtures/state_returns/main.odin) includes `pass(p)`, which calls `set(field(next(p)))`. The helper `field` returns the address of a field. Only `set` writes. To inspect both the returned address and the final store, run
+
+```sh
+odin run tools/state_bench -- tests/fixtures/state_returns --parameters
+odin run tools/state_bench -- tests/fixtures/state_returns '--parameter-trace:state_returns.pass[0]'
+```
+
+`result=0` identifies the first result. `from=state_returns.swap[0]` identifies the first **result** of `swap`. The corresponding trace shows `state_returns.swap[1] Return result=0` because its second **input** supplies that result. The driver counts both from zero. The desktop numbers results from one. A trace shows a representative producing return for a use. Returning an alias does not count as a call to a writer. The helper can be read-only even if a caller writes through its result.
+
+`returned_paths` counts published uses with a modeled result, including repeated returns. `return_projections` counts matches between actual arguments and returned paths before duplicate origins are removed. The [Phase 7 report](../../docs/code/testing/state-effects-returns.md) covers scope, limits and performance.
+
+### Parameter counters
 
 Use `--parameter-timing` for the first line alone. `formals` counts supported inputs. `stores` counts write and read-modify-write evidence per input, including whole-value stores. `unresolved` and the reason counters count uses, even for a parameter already known to be written. `addresses` can overlap unresolved uses. `parameter_bytes` counts allocations retained for the summary array, key map, uses, paths and call links before allocator rounding.
 
@@ -71,7 +86,7 @@ The Python runner's `--parameters` option adds separate instrumented runs for th
 
 ### Inspect build cost and read-only evidence
 
-Run `--profile` to separate name and scope preparation, the syntax walk (including local aliases), site sorting, direct index storage, parameter publication and call propagation. The total also includes setup and cleanup. This mode reads the clock at stage boundaries only. Use the normal paired runs for budgets and `--parameter-timing` separately for detailed counters.
+Run `--profile` to separate name and scope preparation, the syntax walk (including local and returned aliases), site sorting, direct index storage, parameter publication and call propagation. The total also includes setup and cleanup. This mode reads the clock at stage boundaries only. Use the normal paired runs for budgets and `--parameter-timing` separately for detailed counters.
 
 Run `--audit-read-only` to check every read-only result against direct parameter-rooted sites, recorded uses, proofs and resolved calls. An effect confined to the slot of a local copy is allowed. A shared write or unresolved effect is a contradiction. The command prints offending locations and exits unsuccessfully on contradictions. Counts include unused inputs, call edges and the subset of calls writing only to local copies. A clean audit cannot detect an omitted use. Keep the runtime controls and review changed labels too.
 
@@ -135,7 +150,7 @@ SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
 
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md) · [Phase 7 results](../../docs/code/testing/state-effects-returns.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 

@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 6 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core.
+Phases 0 through 7 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core. [Phase 7](testing/state-effects-returns.md) follows returned pointers and slices into the caller.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -76,7 +76,13 @@ The [first two extensions](testing/state-effects-coverage.md) follow array and s
 - Profile preparation, the syntax walk, site sorting, storage for direct queries, parameter publication and call propagation separately. Reduce copying and retained storage while preserving direct results and the identities of steps in parameter paths.
 - Cross-check every inferred read-only input against the published sites, uses and outgoing calls. Add executable cases for both paths of short-circuit loop exits. Show uncertainty alongside known writes in the desktop.
 - Compare Phase 5 and the Phase 0 baseline on frozen inputs. Exercise the full Odin core library and review the desktop output on an external project. Keep the original Odviser budgets below separate from the larger stress workload.
-- See [the results and remaining limits](testing/state-effects-stabilization.md). Returned aliases, additional library models, multiple examples per field and explicit contracts remain separate follow-ups.
+- See [the results and remaining limits](testing/state-effects-stabilization.md). Additional library models, multiple examples per field and explicit contracts remain separate follow-ups.
+
+### 7. Follow returned aliases
+
+- Associate each supported pointer or slice result with its possible input paths. Project the paths into that invocation's result slots. Follow reads, writes, further calls and forwarded returns while keeping effects inside the helper independent.
+- Mark the helper **Returns alias** even when it is read-only. Link the caller's explanation back to a producing return. Keep unsupported escapes and exhausted analysis limits visible.
+- Test separate calls, swapped and ignored results, nested calls, local copies, shared storage, opaque targets, recursion and declaration order. Compare direct snapshots, review newly read-only inputs and measure against Phases 6 and 0. See [the Phase 7 report](testing/state-effects-returns.md).
 
 ## Correctness gates for every phase
 

@@ -301,6 +301,24 @@ a file:1:6 pkg.f[0] p Read_Only
         self.assertIn("Indirect hops=1 path=.link.value", trace)
         self.assertIn("state_returns.field[0] Return result=0", trace)
         self.assertIn("state_returns.set[0] Write", trace)
+        trace = self.bench(root, "--parameter-trace:state_returns.first[1]")
+        self.assertIn("state_returns.swap[1] Return result=0", trace)
+
+    def test_mixed_return_slots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "main.odin").write_text("""package probe
+N :: struct { v:int, p:^N }
+parts :: proc(p:^N) -> (int,^N,^N) { return p.v,p.p,p }
+forward :: proc(p:^N) -> (int,^N,^N) { return parts(p) }
+use :: proc(p:^N) { _,q,r:=forward(p); q.v=r.v }
+""")
+            subprocess.run(["odin", "check", tmp, "-no-entry-point"], cwd=ROOT, check=True)
+            report = self.bench(tmp, "--parameters")
+            self.assertIn("direct=1 read_only=2 unknown=0 indirect=0", report)
+            self.assertIn("Write.p.v via_alias from=probe.forward[1]", report)
+            self.assertIn("Read.v via_alias from=probe.forward[2]", report)
+            trace = self.bench(tmp, "--parameter-trace:probe.use[0]")
+            self.assertIn("probe.forward[0] Return result=1", trace)
 
     def test_return_alternatives_in_both_orders(self):
         types = "package probe\nNode :: struct {value:int, left,right:^Node}\n"
