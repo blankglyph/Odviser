@@ -37,6 +37,10 @@ check_call_inputs :: proc(t:^testing.T,c:^e.Catalog,writes:bool) {
         {"field",0,.Indirect,2,"pass(&p.value)","set","value"},
         {"element",0,.Direct,0,"","element","[]"},
         {"slice_call",0,.Indirect,1,"element(p.data[1:])","element","data[:][]"},
+        {"array_call",0,.Indirect,1,"element(p.fixed[:])","element","fixed[:][]"},
+        {"array_alias",0,.Direct,0,"","array_alias","fixed[:][]"},
+        {"copy_array",0,.Read_Only,0,"","",""},
+        {"copy_slice",0,.Indirect,2,"slice_call(&q)","element","data[:][]"},
         {"both",0,.Indirect,1,"write(p)","write","value"},
         {"copy_slot",0,.Read_Only,0,"","",""},
         {"copy_deep",0,.Indirect,2,"both(&q)","element","data[]"},
@@ -140,6 +144,9 @@ state_call_runtime_controls :: proc(t:^testing.T) {
     a,b:=fx.Cell{value=8,data=data[:]},fx.Cell{value=1}
     fx.copy_slot(&a); fx.copy_deep(&a); fx.pure_a(&a,4)
     testing.expect(t,a.value==8 && data[0]==13)
+    fx.copy_array(&a); fx.copy_slice(&a)
+    testing.expect(t,a.fixed[0]==0 && data[1]==13)
+    data[1]=2
     fx.named(&a,&b)
     testing.expect(t,a.value==2 && b.value==1)
     fx.cycle_a(&a,3)

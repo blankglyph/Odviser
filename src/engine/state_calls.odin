@@ -84,12 +84,16 @@ state_call_project :: proc(u:^State_Parameter_Use,fact:State_Call_Fact) -> (Stat
     if u.projection==.Local && fact==.Slot { return .Slot,false }
     if fact==.Shared { return .Shared,true }
     // A plain pointer argument still needs a dereference in the callee.
-    // An address already names its destination. A subslice only moves the
-    // view and does not introduce another level of shared storage.
-    crossings:=int(u.call!=0 && u.projection==.Value)
+    // An address already names its destination. Slicing selects backing
+    // storage once, at the first slice step. For a fixed array it stays
+    // inline, even when the view is later indexed or passed to a callee.
+    crossings:=0
+    view:=false
     for step in u.path {
-        if step.through && step.kind!=.Slice { crossings+=1 }
+        if !view && step.through { crossings+=1 }
+        view=step.kind==.Slice
     }
+    if !view && u.call!=0 && u.projection==.Value { crossings+=1 }
     return .Shared if crossings>1 else .Slot,true
 }
 

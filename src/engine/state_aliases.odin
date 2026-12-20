@@ -94,7 +94,7 @@ state_alias_project :: proc(r:^State_Reader,base:State_Alias_Origin,edge:^State_
     path,tail:=base.path,use.path
     shared:=false
     for step,i in tail {
-        if i==0 && base.address==.Local { continue }
+        if i==0 && base.address==.Local || i>0 && tail[i-1].kind==.Slice { continue }
         shared=shared || step.through
     }
     write:=use.kind==.Write || use.kind==.Read_Write

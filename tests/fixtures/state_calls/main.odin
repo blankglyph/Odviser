@@ -1,6 +1,6 @@
 package state_calls
 
-Cell :: struct { value:int, data:[]int, next:^Cell }
+Cell :: struct { value:int, data:[]int, next:^Cell, fixed:[2]int }
 Box :: struct { inner:Cell }
 
 set :: proc(n:^int) { n^ = 11 }
@@ -21,6 +21,10 @@ pass :: proc(v:^int) { set(v) }
 field :: proc(p:^Cell) { defer pass(&p.value) }
 element :: proc(xs:[]int) { xs[0] = 13 }
 slice_call :: proc(p:^Cell) { element(p.data[1:]) }
+array_call :: proc(p:^Cell) { element(p.fixed[:]) }
+array_alias :: proc(p:^Cell) { a := p.fixed[:]; a[0] = 5 }
+copy_array :: proc(p:^Cell) { q := p^; array_call(&q); array_alias(&q); element(q.fixed[:][:]) }
+copy_slice :: proc(p:^Cell) { q := p^; slice_call(&q) }
 both :: proc(p:^Cell) { write(p); element(p.data) }
 copy_slot :: proc(p:^Cell) { q := p^; write(&q) }
 copy_deep :: proc(p:^Cell) { q := p^; both(&q) }
