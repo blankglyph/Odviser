@@ -67,6 +67,25 @@ Use `--parameter-timing` for the first line alone. `formals` counts supported in
 
 The Python runner's `--parameters` option adds separate instrumented runs for the new driver only. It excludes two warm-ups and saves the raw counters, collection and publication times, and the p95 of 200 source-ordered parameter queries. A workload with no supported inputs has zero lookups and a null p95 in the summary. Timers for collecting bindings, paths and uses include clock overhead. Use the paired uninstrumented builds to assess indexing cost. See [phase 4 measurements](../../docs/code/testing/state-effects-desktop.md).
 
+### Range elements and dynamic arrays
+
+`for &row in rows { row.value += 1 }` writes to `rows[].value`. Passing `&row` to a writer gives an indirect mutation. A value binding in `for row in rows` copies the element. A slice or pointer inside that copy can still lead to a write. Selecting a range alias in State Explorer takes you to the loop binding. Unmodeled iterators, map ranges and ambiguous iterable expressions can still show a `Range` gap.
+
+For `append`, `clear`, `ordered_remove`, `unordered_remove` and `remove_range`, a recognized dynamic-array destination gives direct evidence at the builtin. A copied dynamic-array header can still share its backing storage. Clearing the copy changes only its length. Removing an element can overwrite the caller's data. A fixed-capacity array stores elements inline. Shadowed names, unsupported destinations and references passed as elements keep the ordinary call rules. A single operation can provide both header and backing evidence in the parameter report. Field and global writer counts still describe textual sites.
+
+### Rank unknowns and review new read-only inputs
+
+Use the same project snapshot and scope for both reports. Each reason counts an unknown input once, even if the operation occurs repeatedly. An input may have multiple reasons. **Sole local reason** ignores gaps in callees. **Propagated only** means the input has no local gap and inherits uncertainty through calls.
+
+```sh
+"$previous/engine" "$base/src" --parameters > "$out/before.txt"
+"$out/engine" "$base/src" --parameters > "$out/after.txt"
+python3 tools/state_bench/unknowns.py "$out/before.txt"
+python3 tools/state_bench/unknowns.py "$out/after.txt" --before "$out/before.txt"
+```
+
+The comparison rejects changed parameter identities, counts each transition and lists every new read-only input. Check the corresponding code or independent labels before treating a reduction in unknowns as an improvement. For focused repeat measurements, `run.py --project-only` skips the generated record controls.
+
 ## Test and benchmark
 
 ```sh
@@ -91,7 +110,7 @@ Add `--parameters` to `desktop.py` to time the first parameter label, second par
 
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 

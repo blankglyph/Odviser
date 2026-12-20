@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 4 are complete. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). Phase 5 is optional.
+Phases 0 through 5 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -68,6 +68,8 @@ Each phase includes its tests and a comparison against both its predecessor and 
 Rank unknown reasons by affected parameters on real projects. Tackle one family at a time, such as returned aliases, references stored in aggregates, container mutators, polymorphic specializations or procedure values with a bounded target set. Keep opaque external calls unknown without a reviewed model.
 
 For each family, add positive, negative and ambiguous fixtures before enabling resolution. Review every transition from unknown to read-only in the labeled corpus. Report the reduction in unknowns, new misclassifications, extra build time and memory against phase 4 and the previous extension. Defer extensions whose cost exceeds the agreed budget.
+
+The [first two extensions](testing/state-effects-coverage.md) follow array and slice range bindings, then model five dynamic-array builtins. The [unknown report](../../tools/state_bench/unknowns.py) ranks distinct inputs with each local gap and lists new read-only classifications for review. Returned aliases, general aggregate storage, polymorphic specialization and bounded procedure values remain separate follow-ups.
 
 ## Correctness gates for every phase
 
