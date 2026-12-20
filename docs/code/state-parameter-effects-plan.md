@@ -2,7 +2,7 @@
 
 **Branch `codex/state-explorer` · Starting revision `72554f4`**
 
-Phases 0 through 5 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations.
+Phases 0 through 6 are complete for the scope below. See [the baseline](testing/state-effects-baseline.md), [direct parameter results](testing/state-effects-direct.md), [local alias results](testing/state-effects-aliases.md), [call propagation results](testing/state-effects-calls.md), [desktop results](testing/state-effects-desktop.md) and [how to inspect a parameter](../../tools/state_bench/README.md#inspect-parameter-effects). The [Phase 5 report](testing/state-effects-coverage.md) covers range bindings and dynamic-array mutations. The [Phase 6 report](testing/state-effects-stabilization.md) covers the read-only audit, performance and testing on Odin core.
 
 Given `update :: proc(player: ^Player)`, can this procedure write to the caller's data through `player`? Show the answer at the parameter and let the reader follow the evidence to a write or to the point where analysis stopped.
 
@@ -70,6 +70,13 @@ Rank unknown reasons by affected parameters on real projects. Tackle one family 
 For each family, add positive, negative and ambiguous fixtures before enabling resolution. Review every transition from unknown to read-only in the labeled corpus. Report the reduction in unknowns, new misclassifications, extra build time and memory against phase 4 and the previous extension. Defer extensions whose cost exceeds the agreed budget.
 
 The [first two extensions](testing/state-effects-coverage.md) follow array and slice range bindings, then model five dynamic-array builtins. The [unknown report](../../tools/state_bench/unknowns.py) ranks distinct inputs with each local gap and lists new read-only classifications for review. Returned aliases, general aggregate storage, polymorphic specialization and bounded procedure values remain separate follow-ups.
+
+### 6. Stabilize and measure the existing analysis
+
+- Profile preparation, the syntax walk, site sorting, storage for direct queries, parameter publication and call propagation separately. Reduce copying and retained storage while preserving direct results and the identities of steps in parameter paths.
+- Cross-check every inferred read-only input against the published sites, uses and outgoing calls. Add executable cases for both paths of short-circuit loop exits. Show uncertainty alongside known writes in the desktop.
+- Compare Phase 5 and the Phase 0 baseline on frozen inputs. Exercise the full Odin core library and review the desktop output on an external project. Keep the original Odviser budgets below separate from the larger stress workload.
+- See [the results and remaining limits](testing/state-effects-stabilization.md). Returned aliases, additional library models, multiple examples per field and explicit contracts remain separate follow-ups.
 
 ## Correctness gates for every phase
 

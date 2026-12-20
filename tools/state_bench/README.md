@@ -13,6 +13,8 @@ odin build tools/state_bench -o:speed -out:build/state-query
 ./build/state-query tests/fixtures/state_parameters --parameters
 ./build/state-query tests/fixtures/state_query '--parameter-trace:state_query.wake_sleepers[0]'
 ./build/state-query src --parameter-timing
+./build/state-query src --profile
+./build/state-query src --audit-read-only
 ```
 
 Use the same target, defines and collections as the code under review. The host target is the default. Pass a separate `-define:NAME=VALUE` or `-collection:NAME=PATH` for each setting. Relative collection paths start at the source folder. For example, use `-collection:os=shared` for an OdinOs root containing `shared/abi`.
@@ -67,6 +69,14 @@ Use `--parameter-timing` for the first line alone. `formals` counts supported in
 
 The Python runner's `--parameters` option adds separate instrumented runs for the new driver only. It excludes two warm-ups and saves the raw counters, collection and publication times, and the p95 of 200 source-ordered parameter queries. A workload with no supported inputs has zero lookups and a null p95 in the summary. Timers for collecting bindings, paths and uses include clock overhead. Use the paired uninstrumented builds to assess indexing cost. See [phase 4 measurements](../../docs/code/testing/state-effects-desktop.md).
 
+### Inspect build cost and read-only evidence
+
+Run `--profile` to separate name and scope preparation, the syntax walk (including local aliases), site sorting, direct index storage, parameter publication and call propagation. The total also includes setup and cleanup. This mode reads the clock at stage boundaries only. Use the normal paired runs for budgets and `--parameter-timing` separately for detailed counters.
+
+Run `--audit-read-only` to check every read-only result against direct parameter-rooted sites, recorded uses, proofs and resolved calls. An effect confined to the slot of a local copy is allowed. A shared write or unresolved effect is a contradiction. The command prints offending locations and exits unsuccessfully on contradictions. Counts include unused inputs, call edges and the subset of calls writing only to local copies. A clean audit cannot detect an omitted use. Keep the runtime controls and review changed labels too.
+
+The desktop marks a known write **Partial** when another effect on the same input is unresolved. Choose **Unknown** to inspect an example. Inferred read-only applies to the selected input in the current scope. Odin does not enforce it.
+
 ### Range elements and dynamic arrays
 
 `for &row in rows { row.value += 1 }` writes to `rows[].value`. Passing `&row` to a writer gives an indirect mutation. A value binding in `for row in rows` copies the element. A slice or pointer inside that copy can still lead to a write. Selecting a range alias in State Explorer takes you to the loop binding. Unmodeled iterators, map ranges and ambiguous iterable expressions can still show a `Range` gap.
@@ -108,9 +118,24 @@ The Source and results frame samples measure CPU time before presentation for 20
 
 Add `--parameters` to `desktop.py` to time the first parameter label, second parameter tab and first uncached explanation on a ready index. These samples use the candidate alone after the direct comparisons. The project must contain the frozen `engine.body_input` procedure. The driver also creates a shuffled 10,000-call chain, checks that just 32 hops appear initially and extends that explanation by one page. Two warm-ups per workload are excluded from medians and quartiles.
 
+### Desktop smoke test on Odin core
+
+With the Odin version in the [Phase 6 report](../../docs/code/testing/state-effects-stabilization.md), the opt-in desktop test follows `bytes.buffer_write_slice` into `buffer_write`, opens the unresolved call and checks the read-only result for `buffer_length`. Point the compiled test at a disposable source snapshot. The editor creates a workspace there. Use an absolute path for the screenshot prefix.
+
+```sh
+mkdir -p build/state-bench
+sample=$(mktemp -d "$PWD/build/state-bench/core.XXXXXXXX")
+cp -R "$(odin root)/core" "$sample/source"
+SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
+  ODVISER_STATE_SNAPSHOT="$sample/source" ODVISER_STATE_MODE=ready \
+  ODVISER_STATE_INPUT=core ODVISER_STATE_CAPTURE="$sample/state" \
+  odin test src/app -o:speed -out:"$sample/test" -define:ODVISER_STATE_BENCH=true \
+    -define:ODIN_TEST_NAMES=state_desktop_benchmark
+```
+
 ## Parameter analysis baseline and paired comparisons
 
-[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md)
+[Implementation plan](../../docs/code/state-parameter-effects-plan.md) · [Phase 0 results](../../docs/code/testing/state-effects-baseline.md) · [Phase 1 results](../../docs/code/testing/state-effects-direct.md) · [Phase 2 results](../../docs/code/testing/state-effects-aliases.md) · [Phase 3 results](../../docs/code/testing/state-effects-calls.md) · [Phase 4 results](../../docs/code/testing/state-effects-desktop.md) · [Phase 5 results](../../docs/code/testing/state-effects-coverage.md) · [Phase 6 results](../../docs/code/testing/state-effects-stabilization.md)
 
 Use the same compiler and host for both builds. The revision labels describe the engine and app being measured. Both benchmark drivers must support the same snapshot format. The new capture code lives entirely in the benchmark package. The app already has an opt-in desktop test. No capture runs during ordinary indexing or timed samples.
 
