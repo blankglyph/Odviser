@@ -143,6 +143,8 @@ The extended build links [Merman and resvg](tools/mermaid/Cargo.toml) behind a s
 
 The main thread uploads completed pixels to SDL and replaces a placeholder in place, shifting the following line positions and drawing geometry. Resizing reuses measured image sizes. A shared cache holds up to 32 entries and 64 MiB of texture data. Hidden tickets are cancelled and the least recently used offscreen textures are evicted first. The document owns its preview slots and releases them before destroying its source buffer. Textures referenced by outstanding draw commands survive through presentation.
 
+**Future option for Mermaid rendering.** Keep the Rust renderer for now. Revisit extending the native Odin renderer to cover the remaining diagram types and remove the Rust build dependency. Use the [Mermaid examples](tools/mermaid/tests/diagrams.md) to compare coverage, rendering speed and scrolling performance before deciding.
+
 Declaration excerpts and file outlines share file-qualified keys so identical import aliases and platform-specific declarations in different files stay independent. Project-local file paths become relative on disk. Members use their parent symbol's key. Repeated names within one file or procedure use their occurrence in source order, so renaming a symbol, moving it to another file, or reordering same-name definitions can change its association.
 
 External source trees open in exploration mode. Layouts, annotations, exported catalogs, analysis caches, and memory reviews belong in the source project’s `.odviser` directory. Metadata writes check for linked path components. The editor disables compiler and authoring actions during exploration.
