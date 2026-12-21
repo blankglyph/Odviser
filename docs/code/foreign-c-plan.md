@@ -24,7 +24,18 @@ Open the project as usual. Odviser reads existing build information in order of 
 2. Without a database, Odviser walks the allowed local C sources. A root `compile_flags.txt` supplies one argument per line for all of them. An explicit C `include_dirs` list or `target` takes precedence over this file and disables inference.
 3. Without those settings, libclang tries its normal search paths. On a missing header, Odviser looks for the requested relative name among project headers in the analysis scope. If no local header matches, it checks installed tools, SDKs, package metadata, Odin vendor packages, library folders and collections. Conventional directory searches run last.
 
-The [search](../../src/engine/c_headers.odin) stops at the first level with a match. If more than one directory supplies a distinct header at that level, Explorer reports the ambiguity. A unique match adds `-idirafter` or `-iframework` to that C file alone. Odviser retries up to eight times per file for nested includes. Inspect `units[].arguments` in the JSON report to see the effective paths. Refreshing the index discards the search results.
+When the project root is a Git worktree, automatic discovery uses `git ls-files` to skip ignored, untracked `.c` files. Tracked files, new files outside ignore rules and included headers remain available. If Git is unavailable or the query fails, Odviser keeps the full scan. Set `roots` or supply a compilation database to include ignored C sources explicitly.
+
+The [search](../../src/engine/c_headers.odin) stops at the first level with a match. If multiple installed directories supply distinct headers, Odviser checks the root `Makefile` for a simple rule like this one.
+
+```make
+viewer: src/viewer.c
+	$(CC) -o $@ $< $$(pkg-config --cflags --libs sdl2)
+```
+
+Odviser reads the literal first prerequisite and a single pkg-config module from the compiler line. It uses that module’s installed include paths only for the named source. It never executes Make or expands variables. If the choice is still ambiguous, Explorer reports it.
+
+A unique match adds `-idirafter` or `-iframework` to that C file alone. Odviser retries up to eight times per file for nested includes. Inspect `units[].arguments` in the JSON report to see the effective paths. Refreshing the index discards the search results.
 
 ### Installed tools and libraries
 

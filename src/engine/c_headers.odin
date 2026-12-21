@@ -7,7 +7,7 @@ import "core:strings"
 
 // One search per index. Share header lookups, never inferred flags, between
 // translation units. A refresh rechecks both successful and failed lookups.
-C_Header_Match :: struct { dir:string, ambiguous,framework:bool }
+C_Header_Match :: struct { dir:string, ambiguous,framework,host_ambiguity:bool }
 C_Header_Search :: struct {
     local:map[string][dynamic]string,
     host:C_Host_Includes,
@@ -174,6 +174,7 @@ c_find_header :: proc(inputs:^C_Inputs,name:string) -> (match:C_Header_Match) {
     // Exact compiler and package paths outrank guesses made by walking
     // installation prefixes. Never break a tie by directory iteration order.
     match=c_match_in_dirs(inputs,search.host.dirs,name)
+    match.host_ambiguity=match.ambiguous
     if match.dir!="" || match.ambiguous { return }
     match=c_match_in_dirs(inputs,search.host.frameworks,name,framework=true)
     if match.dir!="" || match.ambiguous { return }
@@ -188,6 +189,13 @@ c_retry_header :: proc(inputs:^C_Inputs,unit:^C_Unit,diagnostics:[]Diagnostic) -
         name:=c_missing_header(d.message)
         if name=="" { continue }
         match:=c_find_header(inputs,name)
+        // The shared lookup must stay ambiguous for other source files.
+        if match.host_ambiguity {
+            host:=&inputs.search.host
+            if dirs:=host.package_dirs[host.unit_package[unit.file]]; len(dirs)>0 {
+                if selected:=c_match_in_dirs(inputs,dirs,name); selected.dir!="" { match=selected }
+            }
+        }
         if match.ambiguous {
             d.message=cat(d.message," (multiple matching include directories)")
             return false
