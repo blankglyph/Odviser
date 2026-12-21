@@ -120,3 +120,82 @@ foreign_c_probe_boundaries :: proc(t:^testing.T) {
         testing.expect(t,e.c_probe(&probes,tool,{"-v"},stderr=true)=="")
     }
 }
+
+@test
+foreign_c_ignored_entry_points :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=e.canonical_path(test_root(t,"foreign-c-ignored"))
+    catalog:=e.Catalog{root=root}
+    index:e.C_Index
+    inputs:=e.C_Inputs{catalog=&catalog,index=&index}
+    probes:=e.c_probes(&inputs)
+    git:=e.c_tool(&probes,"git")
+    if git=="" { return }
+    _=e.c_probe(&probes,git,{"init","-q","--template=",root})
+    testing.expect(t,os.make_directory_all(e.join_path(root,"docs/outputs"))==nil)
+    cache_test_write(t,root,"docs/outputs/probe.c","void load_font(const char *path); void start(void){load_font();}\n")
+    cache_test_write(t,root,"tracked.c","")
+    _=e.c_probe(&probes,git,{"-C",root,"add","-f","--","tracked.c"})
+    cache_test_write(t,root,".gitignore","/docs/outputs/\ntracked.c\n")
+    cache_test_write(t,root,"new.c","")
+    e.c_collect_inputs(&inputs,{})
+    if !testing.expect_value(t,len(index.units),2) { return }
+    testing.expect(t,strings.has_suffix(index.units[0].file,"/new.c"))
+    testing.expect(t,strings.has_suffix(index.units[1].file,"/tracked.c"))
+
+    for database in ([]bool{false,true}) {
+        config:e.C_Config
+        if database {
+            cache_test_write(t,root,"compile_commands.json",`[{"directory":".","file":"docs/outputs/probe.c","arguments":["cc","docs/outputs/probe.c"]}]`)
+        } else { config.roots=[]string{"docs/outputs"} }
+        index={}
+        inputs={catalog=&catalog,index=&index}
+        e.c_collect_inputs(&inputs,config)
+        testing.expect(t,len(index.units)==1 && strings.has_suffix(index.units[0].file,"/probe.c"))
+    }
+}
+
+@test
+foreign_c_makefile_package_selection :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=e.canonical_path(test_root(t,"foreign-c-makefile"))
+    install:=test_root(t,"foreign-c-versions")
+    catalog:=e.Catalog{root=root}
+    search:=e.C_Header_Search{ready=true}
+    inputs:=e.C_Inputs{catalog=&catalog,search=&search}
+    for name in ([]string{"v1","v2"}) {
+        dir:=e.join_path(install,name)
+        testing.expect(t,os.make_directory_all(dir)==nil)
+        cache_test_write(t,dir,"api.h","")
+        cache_test_write(t,install,e.cat(name,".pc"),e.cat("Cflags: -I${pcfiledir}/",name,"\n"))
+    }
+    cache_test_write(t,root,"Makefile",`one: a.c api.h
+	$(CC) -o $@ $< $$(pkg-config --cflags --libs v1)
+two: b.c
+	$(CC) $$(pkg-config --cflags v2) -o $@ $<
+three: conflict.c
+	$(CC) $< $$(pkg-config --cflags v1)
+four: conflict.c
+	$(CC) $< $$(pkg-config --cflags v2)
+five: dynamic.c
+	$(CC) $< $$(pkg-config --cflags $(VERSION))
+six: other.c
+	echo $< $$(pkg-config --cflags v1)
+`)
+    files:=[]string{"a.c","b.c","conflict.c","dynamic.c","other.c"}
+    for name in files { inputs.files[e.canonical_path(e.join_path(root,name))]=nil }
+    e.c_read_pc_paths(&inputs,&search.host,install,"")
+    for name,i in files {
+        unit:=e.C_Unit{file=e.canonical_path(e.join_path(root,name))}
+        diagnostics:=[]e.Diagnostic{{message="'api.h' file not found"}}
+        retry:=e.c_retry_header(&inputs,&unit,diagnostics)
+        if i<2 {
+            want:=e.join_path(install,"v1" if i==0 else "v2")
+            testing.expect(t,retry && len(unit.arguments)==2 && e.same_path(unit.arguments[1],want))
+        } else {
+            testing.expect(t,!retry && strings.contains(diagnostics[0].message,"multiple matching"))
+        }
+    }
+}

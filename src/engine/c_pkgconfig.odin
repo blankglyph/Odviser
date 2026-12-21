@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:mem"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 
 // A package's name need not resemble any of its headers. Ask the installed
@@ -68,7 +69,57 @@ c_pkg_config :: proc(p:^C_Probes,host:^C_Host_Includes) {
     c_read_pc_paths(p.inputs,host,os.get_env("PKG_CONFIG_PATH",context.temp_allocator),defaults)
 }
 
+// Recognize only a literal first prerequisite compiled with $< and one
+// pkg-config module. No Make expansion, command execution or project flags.
+c_make_packages :: proc(inputs:^C_Inputs,host:^C_Host_Includes) {
+    root:=inputs.catalog.root
+    path:=join_path(root,"Makefile")
+    if validate_plain_path(path)!="" { return }
+    info,err:=os.stat(path,context.temp_allocator)
+    if err!=nil || info.type!=.Regular || info.size>1024*1024 { return }
+    data,read_err:=os.read_entire_file(path,context.temp_allocator)
+    if read_err!=nil { return }
+    text:=string(data)
+    file:string
+    for line in strings.split_lines_iterator(&text) {
+        if !strings.has_prefix(line,"\t") {
+            file=""
+            target,sep,deps:=strings.partition(line,":")
+            if sep=="" || strings.contains_any(target,"#=%$") { continue }
+            words:=strings.fields(deps,context.temp_allocator)
+            if len(words)>0 && strings.has_suffix(words[0],".c") {
+                candidate:=canonical_path(join_path(root,words[0]))
+                if candidate in inputs.files { file=candidate }
+            }
+            continue
+        }
+        if file=="" { continue }
+        recipe,_,_:=strings.partition(line,"#")
+        words:=strings.fields(recipe,context.temp_allocator)
+        if !slice.contains(words,"$<") { continue }
+        switch words[0] {
+        case "$(CC)","cc","gcc","clang":
+        case: continue
+        }
+        _,start,rest:=strings.partition(recipe,"$$(pkg-config ")
+        flags,end,tail:=strings.partition(rest,")")
+        if start=="" || end=="" || strings.contains(tail,"$$(pkg-config ") { continue }
+        args:=strings.fields(flags,context.temp_allocator)
+        if len(args)<2 || len(args)>3 || args[0]!="--cflags" || len(args)==3 && args[1]!="--libs" { continue }
+        name:=args[len(args)-1]
+        if strings.has_prefix(name,"-") || strings.contains_any(name,"$/\\") { continue }
+        if previous,seen:=host.unit_package[file]; seen && previous!=name {
+            host.unit_package[file]=""
+            continue
+        }
+        module:=strings.clone(name)
+        host.unit_package[file]=module
+        host.package_dirs[module]=nil
+    }
+}
+
 c_read_pc_paths :: proc(inputs:^C_Inputs,host:^C_Host_Includes,override,defaults:string) {
+    c_make_packages(inputs,host)
     heap:=runtime.heap_allocator()
     scratch:mem.Dynamic_Arena
     mem.dynamic_arena_init(&scratch,heap,heap); defer mem.dynamic_arena_destroy(&scratch)
@@ -99,7 +150,12 @@ c_read_pc_paths :: proc(inputs:^C_Inputs,host:^C_Host_Includes,override,defaults
                     if read_err!=nil { continue }
                     roots=c_pc_includes(string(bytes),filepath.dir(file))
                 }
-                for root in roots { c_host_dir(host,root) }
+                module:=strings.trim_suffix(item.name,".pc")
+                dirs,wanted:=host.package_dirs[module]
+                for root in roots {
+                    if path:=c_host_dir(host,root); wanted && path!="" { dirs[path]=true }
+                }
+                if wanted { host.package_dirs[strings.clone(module)]=dirs }
             }
         }
     }

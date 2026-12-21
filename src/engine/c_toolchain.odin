@@ -8,17 +8,20 @@ import "core:strings"
 // identify installation roots worth probing in the conventional fallback.
 C_Host_Includes :: struct {
     dirs,frameworks,prefixes:map[string]bool,
+    unit_package:map[string]string,
+    package_dirs:map[string]map[string]bool,
 }
 
-c_host_dir :: proc(host:^C_Host_Includes,path:string,prefix:=false,framework:=false) {
-    if !os.is_absolute_path(path) || strings.contains_any(path,"\r\n\x00") || !os.is_directory(path) { return }
+c_host_dir :: proc(host:^C_Host_Includes,path:string,prefix:=false,framework:=false) -> string {
+    if !os.is_absolute_path(path) || strings.contains_any(path,"\r\n\x00") || !os.is_directory(path) { return "" }
     // Collapse aliases such as lib and lib64 so one package cannot cause
     // a spurious ambiguity by appearing under two physical path spellings.
     dir,err:=os.get_absolute_path(path,context.allocator)
-    if err!=nil || filepath.dir(dir)==dir { return }
-    if framework { host.frameworks[dir]=true; return }
+    if err!=nil || filepath.dir(dir)==dir { return "" }
+    if framework { host.frameworks[dir]=true; return dir }
     host.dirs[dir]=true
     if prefix { host.prefixes[dir]=true }
+    return dir
 }
 
 c_compiler_search :: proc(host:^C_Host_Includes,output:string) {

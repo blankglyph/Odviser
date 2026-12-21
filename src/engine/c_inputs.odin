@@ -39,6 +39,22 @@ c_source_allowed :: proc(inputs:^C_Inputs,path:string,directory:=false) -> bool 
     return false
 }
 
+// Only filter implicit entry points. Ignored generated headers may still
+// be required by real sources, and explicit roots/databases take priority.
+c_skip_ignored_units :: proc(inputs:^C_Inputs) {
+    root:=inputs.catalog.root
+    metadata:=join_path(root,".git")
+    if len(inputs.files)==0 || !os.exists(metadata) || validate_plain_path(metadata)!="" { return }
+    probes:=c_probes(inputs)
+    // Let Git handle tracked exceptions, nested rules and negation. Avoid
+    // optional index writes and repository-configured filesystem monitors.
+    ignored:=c_probe(&probes,c_tool(&probes,"git"),{"--no-optional-locks","-c","core.fsmonitor=false",
+        "-C",root,"ls-files","-z","--others","--ignored","--exclude-standard","--","*.c",":(exclude)build/"})
+    for name in strings.split_iterator(&ignored,"\x00") {
+        if name!="" { delete_key(&inputs.files,canonical_path(join_path(root,name))) }
+    }
+}
+
 c_discover :: proc(inputs:^C_Inputs,root:string) {
     dirs:[dynamic]string; append(&dirs,root)
     for i:=0; i<len(dirs); i+=1 {
@@ -216,6 +232,7 @@ c_collect_inputs :: proc(inputs:^C_Inputs,config:C_Config) {
         use_flags:=automatic && os.exists(flags)
         if automatic && !use_flags { inputs.search=new(C_Header_Search) }
         for dir in inputs.roots { c_discover(inputs,dir) }
+        if len(config.roots)==0 { c_skip_ignored_units(inputs) }
         if use_flags && (len(inputs.files)>0 || len(config.headers)>0) {
             options,ok:=c_read_flags(inputs,flags)
             if !ok { return }
