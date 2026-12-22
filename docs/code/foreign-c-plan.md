@@ -37,6 +37,8 @@ Odviser reads the literal first prerequisite and a single pkg-config module from
 
 A unique match adds `-idirafter` or `-iframework` to that C file alone. Odviser retries up to eight times per file for nested includes. Inspect `units[].arguments` in the JSON report to see the effective paths. Refreshing the index discards the search results.
 
+The [C indexer](../../src/engine/c_index.odin) parses up to six translation units concurrently, subject to CPU count and available memory. Each has its own Clang index and retry count. The indexing thread handles header searches and collects the final results in sorted file order. This keeps shared declarations, source navigation and diagnostics [consistent across runs](../../tests/foreign_c_parallel.odin). Cancellation waits for active Clang calls to finish before releasing their translation units and unloading the library.
+
 ### Installed tools and libraries
 
 | Host | Sources of include paths |
