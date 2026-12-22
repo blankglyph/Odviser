@@ -3,8 +3,11 @@ package engine
 import "base:runtime"
 import "core:dynlib"
 import "core:fmt"
+import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:sync/chan"
+import "core:thread"
 
 // All results belong to the caller's arena. They may borrow Odin strings,
 // but contain no pointers into Clang or into a mutable Odin syntax tree.
@@ -213,43 +216,76 @@ c_visit :: proc "c" (cur,parent:CX_Cursor,data:rawptr) -> u32 {
     return RECURSE
 }
 
-c_parse_unit :: proc(s:^C_Scan,handle:rawptr) {
-    // Clang usually stops at the first missing include. Bound the work
-    // for chains of dependencies and allow cancellation between attempts.
-    MAX_RETRIES :: 8
-    for attempt in 0..=MAX_RETRIES {
-        if s.inputs.job!=nil && is_stopping(s.inputs.job) { return }
-        if !c_parse_attempt(s,handle,attempt<MAX_RETRIES) { return }
+// Each slot has its own Clang index. Only parseTranslationUnit runs on
+// workers. The indexing thread owns header discovery and all catalog writes.
+C_Parse :: struct {
+    handle,tu:rawptr,
+    unit,attempt:int,
+    ready:bool,
+    diagnostics:[dynamic]Diagnostic,
+    failed:bool,
+}
+
+C_Parse_Pool :: struct {
+    api:^Clang_API,
+    job:^Job,
+    units:[]C_Unit,
+    resource_dir:string,
+    pending,done:chan.Chan(^C_Parse),
+}
+
+c_parse_worker :: proc(t:^thread.Thread) {
+    pool:=(^C_Parse_Pool)(t.data)
+    for {
+        task,ok:=chan.recv(pool.pending)
+        if !ok { return }
+        if pool.job==nil || !is_stopping(pool.job) { c_parse_attempt(pool,task) }
+        chan.send(pool.done,task)
     }
 }
 
-c_parse_attempt :: proc(s:^C_Scan,handle:rawptr,can_retry:bool) -> (retry:bool) {
-    api,index:=s.api,s.inputs.index
-    unit:=&index.units[s.unit]
+c_parse_attempt :: proc(pool:^C_Parse_Pool,task:^C_Parse) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    unit:=&pool.units[task.unit]
+    context.allocator=context.temp_allocator
+    resource:=pool.resource_dir
+    argv:=make([]cstring,len(unit.arguments)+int(resource!=""))
+    if resource!="" { argv[len(unit.arguments)]=strings.clone_to_cstring(cat("-resource-dir=",resource)) }
+    for arg,j in unit.arguments { argv[j]=strings.clone_to_cstring(arg) }
+    task.tu=pool.api.parseTranslationUnit(task.handle,strings.clone_to_cstring(unit.file),raw_data(argv),i32(len(argv)),nil,0,0)
+}
+
+c_parse_diagnostics :: proc(s:^C_Scan,task:^C_Parse,can_retry:bool) -> (retry:bool) {
+    api,tu:=s.api,task.tu
+    if tu==nil { return }
+    unit:=&s.inputs.index.units[task.unit]
     s.files=nil
-    argv:=make([]cstring,len(unit.arguments)+int(index.resource_dir!=""),context.temp_allocator)
-    if index.resource_dir!="" {
-        argv[len(unit.arguments)]=strings.clone_to_cstring(cat("-resource-dir=",index.resource_dir),context.temp_allocator)
-    }
-    for arg,i in unit.arguments { argv[i]=strings.clone_to_cstring(arg,context.temp_allocator) }
-    tu:=api.parseTranslationUnit(handle,strings.clone_to_cstring(unit.file,context.temp_allocator),raw_data(argv),i32(len(argv)),nil,0,0)
-    if tu==nil { c_problem(index,unit.file,"libclang could not parse this translation unit"); return }
-    defer api.disposeTranslationUnit(tu)
-    first:=len(index.diagnostics)
-    failed:=false
     for i in 0..<api.getNumDiagnostics(tu) {
         d:=api.getDiagnostic(tu,i)
         defer api.disposeDiagnostic(d)
         loc:=c_location(s,api.getDiagnosticLocation(d))
         if loc.file=="" { loc={file=unit.file} }
         warning:=api.getDiagnosticSeverity(d)<3
-        append(&index.diagnostics,Diagnostic{message=clang_text(api,api.getDiagnosticSpelling(d)),source=loc,warning=warning})
-        if !warning { failed=true }
+        append(&task.diagnostics,Diagnostic{message=clang_text(api,api.getDiagnosticSpelling(d)),source=loc,warning=warning})
+        if !warning { task.failed=true }
     }
-    if failed && can_retry && c_retry_header(s.inputs,unit,index.diagnostics[first:]) {
-        resize(&index.diagnostics,first)
+    if task.failed && can_retry && c_retry_header(s.inputs,unit,task.diagnostics[:]) {
+        api.disposeTranslationUnit(tu)
+        task.tu=nil
+        task.failed=false
+        clear(&task.diagnostics)
         return true
     }
+    return
+}
+
+c_extract_unit :: proc(s:^C_Scan,task:^C_Parse) {
+    api,index,tu:=s.api,s.inputs.index,task.tu
+    unit:=&index.units[task.unit]
+    if tu==nil { c_problem(index,unit.file,"libclang could not parse this translation unit"); return }
+    s.unit=task.unit
+    s.files=nil
+    append(&index.diagnostics,..task.diagnostics[:])
     // Only the final attempt contributes includes, captured source and AST
     // records. Earlier attempts can have different preprocessing results.
     if info:=api.getTranslationUnitTargetInfo(tu); info!=nil {
@@ -260,11 +296,101 @@ c_parse_attempt :: proc(s:^C_Scan,handle:rawptr,can_retry:bool) -> (retry:bool) 
     s.tu=tu
     api.getInclusions(tu,c_inclusion,s)
     // A recovery AST may contain synthesized functions with invented types.
-    if failed { index.incomplete=true; return }
+    if task.failed { index.incomplete=true; return }
     unit.parsed=true
     unit.matches_target=c_matching_target(s.inputs.catalog.build_target,unit.target)
     api.visitChildren(api.getTranslationUnitCursor(tu),c_visit,s)
     return
+}
+
+c_start_parsers :: proc(pool:^C_Parse_Pool,width:int) -> []^thread.Thread {
+    if width<=1 { return nil }
+    err:runtime.Allocator_Error
+    pool.pending,err=chan.create(chan.Chan(^C_Parse),width,context.allocator)
+    if err!=nil { return nil }
+    pool.done,err=chan.create(chan.Chan(^C_Parse),width,context.allocator)
+    if err!=nil { return nil }
+    workers:=make([]^thread.Thread,width)
+    for &worker,i in workers {
+        worker=thread.create(c_parse_worker)
+        if worker==nil { return workers[:i] }
+        worker.data=pool
+        thread.start(worker)
+    }
+    return workers
+}
+
+// A worker owns a slot between send and receive. With one request per slot
+// the completion queue has room for every worker even if we stop reading.
+c_run_parsers :: proc(s:^C_Scan,slots:[]C_Parse) -> bool {
+    MAX_RETRIES :: 8
+    job,api,index:=s.inputs.job,s.api,s.inputs.index
+    pool:=C_Parse_Pool{api=api,job=job,units=index.units[:],resource_dir=index.resource_dir}
+    workers:=c_start_parsers(&pool,len(slots))
+    defer {
+        if len(workers)>0 { chan.close(pool.pending) }
+        for worker in workers { thread.join(worker); thread.destroy(worker) }
+        chan.destroy(pool.pending)
+        chan.destroy(pool.done)
+    }
+    // Use the indexing thread for a single file or if workers are unavailable.
+    width:=1 if len(workers)==0 else len(slots)
+    if width>1 { for &slot in slots { chan.send(pool.pending,&slot) } }
+    for next:=0; next<len(pool.units); {
+        if job!=nil && is_stopping(job) { return false }
+        task:=&slots[0]
+        if width==1 { c_parse_attempt(&pool,task) }
+        else { task,_=chan.recv(pool.done) }
+        if job!=nil && is_stopping(job) { return false }
+        if c_parse_diagnostics(s,task,task.attempt<MAX_RETRIES) {
+            task.attempt+=1
+            if width>1 { chan.send(pool.pending,task) }
+            continue
+        }
+        task.ready=true
+        // Commit in file order, even when later parses finish first.
+        // This keeps shared prototypes, captured headers and diagnostics
+        // identical to a serial scan. Refill each freed slot immediately.
+        for next<len(pool.units) {
+            front:=&slots[next%width]
+            if !front.ready { break }
+            if job!=nil && is_stopping(job) { return false }
+            c_extract_unit(s,front)
+            if front.tu!=nil { api.disposeTranslationUnit(front.tu) }
+            index_advance(job)
+            front^={handle=front.handle,unit=next+width}
+            if width>1 && front.unit<len(pool.units) { chan.send(pool.pending,front) }
+            next+=1
+        }
+    }
+    return true
+}
+
+c_parse_units :: proc(s:^C_Scan) -> bool {
+    // Limit resident Clang trees independently of the project size. Allow
+    // 256 MiB per tree for admission when the host reports available memory.
+    MAX_LIVE :: 6
+    api,index:=s.api,s.inputs.index
+    limit:=min(MAX_LIVE,max(1,os.get_processor_core_count()),len(index.units))
+    when ODIN_OS==.Linux || ODIN_OS==.Windows {
+        if limit>1 { limit=memory_worker_plan(limit,len(index.units),1,memory_available_mib(),256) }
+    }
+    slots:[MAX_LIVE]C_Parse
+    width:=0
+    for i in 0..<limit {
+        handle:=api.createIndex(0,0)
+        if handle==nil { break }
+        slots[i]={handle=handle,unit=i}
+        width+=1
+    }
+    if width==0 { c_problem(index,s.inputs.catalog.root,"Cannot create Clang index"); return false }
+    // c_run_parsers joins all workers before returning, including on
+    // cancellation. A slot may still hold a tree that was never extracted.
+    defer for slot in slots[:width] {
+        if slot.tu!=nil { api.disposeTranslationUnit(slot.tu) }
+        api.disposeIndex(slot.handle)
+    }
+    return c_run_parsers(s,slots[:width])
 }
 
 build_c_index :: proc(c:^Catalog,config:=C_Config{},job:^Job=nil) -> (index:C_Index) {
@@ -285,15 +411,8 @@ build_c_index :: proc(c:^Catalog,config:=C_Config{},job:^Job=nil) -> (index:C_In
         defer dynlib.unload_library(api.__handle)
         index.compiler=clang_text(&api,api.getClangVersion())
         index.resource_dir=clang_resource_dir(index.compiler)
-        handle:=api.createIndex(0,0)
-        if handle==nil { c_problem(&index,c.root,"Cannot create Clang index"); return }
-        defer api.disposeIndex(handle)
         scan:=C_Scan{ctx=context,inputs=&inputs,api=&api}
-        for _,i in index.units {
-            if job!=nil && is_stopping(job) { return }
-            scan.unit=i; c_parse_unit(&scan,handle)
-            index_advance(job)
-        }
+        if !c_parse_units(&scan) { return }
     }
     resolve_c_calls(c,&index,config)
     return
