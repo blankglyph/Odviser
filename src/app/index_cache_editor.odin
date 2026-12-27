@@ -87,6 +87,8 @@ index_snapshot_current :: proc(a:^Editor,job:^e.Job,handoff:bool) -> bool {
     if a.scan_job!=nil {
         if !e.job_done(a.scan_job) { return false }
         changed:=a.scan_job.changed_sources
+        // Ignore changes can affect entire folders with no Odin files.
+        if !e.same_git_ignore(job.catalog.git_ignore,a.scan_job.git_ignore) { changed+=1 }
         if changed==0 && a.scan_job.collect_markdown { set_markdown_paths(a,a.scan_job.markdown_paths[:]) }
         stop_source_scan(a)
         if changed>0 { restart_changed_index(a); return false }
@@ -122,7 +124,9 @@ service_index_job :: proc(a:^Editor) {
         if !index_snapshot_current(a,job,handoff) { return }
     }
     if a.catalog==nil {
+        if a.catalog_tree_cache.hierarchy_valid { invalidate_catalog_tree_cache(&a.catalog_tree_cache) }
         a.catalog=&job.catalog
+        refresh_preview_source(a)
         if idx:=a.catalog.ld_index; idx!=nil {
             files:=a.catalog.file_count+len(idx.files)
             if a.catalog.asm_index!=nil { files+=len(a.catalog.asm_index.files) }

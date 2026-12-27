@@ -58,7 +58,7 @@ directory_changed :: proc(r:^Directory_Read,bytes:u32,scope:bool) -> bool {
         if scope {
             if strings.equal_fold(name,"analysis-exclusions.json") { return true }
         } else if name!=".odviser" && !strings.has_prefix(name,".odviser\\") && !strings.has_prefix(name,".git\\") {
-            if event.Action!=win.FILE_ACTION_MODIFIED || strings.has_suffix(name,".odin") { return true }
+            if event.Action!=win.FILE_ACTION_MODIFIED || strings.has_suffix(name,".odin") || strings.has_suffix(name,".gitignore") { return true }
         }
         if event.NextEntryOffset==0 { break }
         offset+=event.NextEntryOffset

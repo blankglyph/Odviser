@@ -88,7 +88,7 @@ explorer_menu_items :: proc(a:^Editor,read_only:bool) -> []Explorer_Menu_Item {
     }
     scope:=Explorer_Menu_Item{
         label=label,action=.Analysis,
-        enabled=a.catalog!=nil && !a.protected_project && why!=.Tests && why!=.Parent,
+        enabled=(a.catalog!=nil || a.index_job!=nil) && !a.protected_project && why!=.Tests && why!=.Parent,
     }
     if read_only { append(&items,scope) }
     for item,index in base {

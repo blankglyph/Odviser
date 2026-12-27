@@ -11,6 +11,7 @@ import e "../engine"
 // lazily generated leaf rows. Search and reveal project the same hierarchy.
 Catalog_Tree_Cache :: struct {
     arena:mem.Dynamic_Arena,
+    preview:Explorer_Preview,
     initialized,valid,matches_valid,hierarchy_valid,projection_valid,filtering,rows_valid:bool,
     catalog:^e.Catalog,
     layout_hash,match_hash,expansion_revision:u64,
@@ -112,6 +113,7 @@ cached_catalog_neighbors :: proc(a:^Editor,entry:^e.Catalog_Entry) -> ^Catalog_N
 }
 
 invalidate_catalog_tree_cache :: proc(cache:^Catalog_Tree_Cache) {
+    release_explorer_batch(&cache.preview); cache.preview={}
     cache.valid=false; cache.matches_valid=false; cache.hierarchy_valid=false; cache.projection_valid=false; cache.rows_valid=false
     cache.foreign_count=0; cache.catalog=nil; cache.nodes=nil; cache.paths=nil; cache.entries_by_key=nil; cache.next_entry_with_key=nil
     cache.entry_nodes=nil; cache.entry_matches=nil; cache.search_names=nil; cache.leaf_keys=nil
@@ -122,6 +124,7 @@ invalidate_catalog_tree_cache :: proc(cache:^Catalog_Tree_Cache) {
 }
 
 destroy_catalog_tree_cache :: proc(cache:^Catalog_Tree_Cache) {
+    release_explorer_batch(&cache.preview)
     delete(cache.matches); delete(cache.rows)
     if cache.initialized { mem.dynamic_arena_destroy(&cache.arena) }
     if cache.neighbors.initialized { mem.dynamic_arena_destroy(&cache.neighbors.index_arena); mem.dynamic_arena_destroy(&cache.neighbors.row_arena) }
@@ -228,6 +231,15 @@ catalog_tree_collect_matches :: proc(a:^Editor,cache:^Catalog_Tree_Cache) {
     }
 }
 
+initialize_catalog_tree_cache :: proc(cache:^Catalog_Tree_Cache) {
+    if cache.initialized { return }
+    heap:=runtime.default_context().allocator
+    mem.dynamic_arena_init(&cache.arena,heap,heap)
+    cache.matches=make([dynamic]int,heap)
+    cache.rows=make([dynamic]Catalog_Tree_Row,heap)
+    cache.initialized=true
+}
+
 cached_catalog_matches :: proc(a:^Editor) -> [dynamic]int {
     cache:=&a.catalog_tree_cache
     if a.catalog==nil {
@@ -240,13 +252,7 @@ cached_catalog_matches :: proc(a:^Editor) -> [dynamic]int {
         cache.entry_count==len(a.catalog.entries) && cache.file_count==len(a.catalog.files) && cache.directory_count==len(a.catalog.directories) &&
         cache.entry_data==entry_data && cache.file_data==file_data && cache.directory_data==directory_data
     if !same_layout {
-        if !cache.initialized {
-            heap:=runtime.default_context().allocator
-            mem.dynamic_arena_init(&cache.arena,heap,heap)
-            cache.matches=make([dynamic]int,heap)
-            cache.rows=make([dynamic]Catalog_Tree_Row,heap)
-            cache.initialized=true
-        }
+        initialize_catalog_tree_cache(cache)
         invalidate_catalog_tree_cache(cache)
         cache.catalog=a.catalog; cache.layout_hash=layout; cache.valid=true
         cache.entry_count=len(a.catalog.entries); cache.file_count=len(a.catalog.files); cache.directory_count=len(a.catalog.directories)
@@ -388,7 +394,8 @@ catalog_tree_mark_reveal :: proc(cache:^Catalog_Tree_Cache,node:int,shown:bool) 
 
 catalog_tree_reveal_target :: proc(a:^Editor,cache:^Catalog_Tree_Cache,reveal:View_Selection) -> int {
     target,entry:=catalog_tree_target(cache,reveal)
-    if target<0 && reveal.kind==.Container && reveal.path!="" {
+    if a.catalog==nil && target>=0 && !cache.nodes[target].physical { target= -1 }
+    if a.catalog!=nil && target<0 && reveal.kind==.Container && reveal.path!="" && !e.git_ignored(a.catalog.git_ignore,reveal.path) {
         target=catalog_tree_add_reveal_path(a,cache,reveal)
     }
     overlay_node,overlay_entry:int=-1,-1
@@ -421,7 +428,7 @@ catalog_tree_cached_row :: proc(cache:^Catalog_Tree_Cache,index,depth:int,expand
     extra:=cache.reveal_entry
     has_extra:=extra>=0 && cache.entry_nodes[extra]==index+1
     extra_leaf:=has_extra && cache.catalog.entries[extra].kind!=.Package
-    row.has_children=node.visible_count>0 || node.revealed_children || extra_leaf
+    row.has_children=node.visible_count>0 || node.revealed_children || extra_leaf || (node.preview_pending && row.exclusion==.None)
     row.expanded=row.has_children && catalog_tree_branch_open(node,expanded.states,cache.filtering)
     if row.kind==.File {
         if cache.filtering || !node.physical {
@@ -478,9 +485,14 @@ catalog_tree_splice_branch :: proc(cache:^Catalog_Tree_Cache,expanded:^Catalog_T
 cached_catalog_tree :: proc(a:^Editor,expansion:^Catalog_Tree_Expansion,filtering:bool,reveal:View_Selection={},expand_reveal:^Catalog_Tree_Expansion=nil) -> [dynamic]Catalog_Tree_Row {
     _=cached_catalog_matches(a)
     cache:=&a.catalog_tree_cache
-    if a.catalog==nil { return cache.rows }
-    if !cache.hierarchy_valid { catalog_tree_build_hierarchy(a,cache) }
-    if !cache.projection_valid || cache.filtering!=filtering { catalog_tree_project_matches(a,cache,filtering) }
+    if a.catalog==nil {
+        if a.index_job==nil || a.root=="" { return cache.rows }
+        initialize_catalog_tree_cache(cache)
+        explorer_preview_update(a,cache,filtering)
+    } else {
+        if !cache.hierarchy_valid { catalog_tree_build_hierarchy(a,cache) }
+        if !cache.projection_valid || cache.filtering!=filtering { catalog_tree_project_matches(a,cache,filtering) }
+    }
     reveal_parent:=catalog_tree_reveal_target(a,cache,reveal)
     expanded:=expand_reveal if expand_reveal!=nil else expansion
     if cache.expansion!=expanded { cache.rows_valid=false }
@@ -513,6 +525,7 @@ cached_catalog_tree :: proc(a:^Editor,expansion:^Catalog_Tree_Expansion,filterin
         }
         cache.rows_valid=true; cache.row_builds+=1
     }
+    if a.catalog==nil { explorer_preview_request(a,cache) }
     cache.expansion=expanded; cache.expansion_revision=expanded.revision
     return cache.rows
 }

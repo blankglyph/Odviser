@@ -31,10 +31,10 @@ ui_font_face :: proc(font:ui.Font) -> gfx.Font {
     return ui_font
 }
 
-set_source_view_content :: proc(a:^Editor,content:Source_Content) {
+set_source_view_content :: proc(a:^Editor,content:Source_Content,rebuild:=false) {
     a.source_links.ready=false
     a.source_memory={}
-    same_source:=a.source_view_content.available==content.available && a.source_view_content.file==content.file && a.source_view_content.text==content.text && a.source_view_content.first_line==content.first_line && a.source_view_content.whole_file==content.whole_file
+    same_source:=!rebuild && a.source_view_content.available==content.available && a.source_view_content.file==content.file && a.source_view_content.text==content.text && a.source_view_content.first_line==content.first_line && a.source_view_content.whole_file==content.whole_file
     if same_source && content.available {
         // Keep the shared document: the outline and history borrow its text.
         a.source_view_content.declaration_kind=content.declaration_kind
@@ -43,6 +43,7 @@ set_source_view_content :: proc(a:^Editor,content:Source_Content) {
         // Copy from content before releasing the old document; content may
         // point into it. A whole file shares the text buffer that read it.
         document:Source_Document; document.source_view_content=content
+        document.awaiting_index=content.available && a.catalog==nil && (e.ld_source_path(content.file) || e.asm_source_path(content.file) || c_source_path(content.file))
         next:^Source_Buffer
         if content.available {
             parent:^Source_Buffer; if source_text_within(a.source_text,content.text) { parent=a.source_text_buffer }

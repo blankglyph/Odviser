@@ -33,6 +33,7 @@ source_exclusion :: proc(rules:Analysis_Exclusions,root,path:string,directory:=f
 // detection. Excluded directories are never enumerated. File placeholders
 // carry no AST, declarations, source bytes, or memory-analysis inputs.
 analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic]string,explicit_root:=false,markdown_paths:^[dynamic]string=nil) -> Catalog_Package_Files {
+    if git_ignored(s.catalog.git_ignore,path) { return {path=path,excluded=true} }
     // The recursive walk skips links. Direct package probes (including a
     // previous source's directory during verification) bypass that walk.
     if children==nil || explicit_root {
@@ -47,7 +48,7 @@ analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic
     }
     guard_directory(s.guard,path,project_root=path==s.catalog.root)
     start:=len(markdown_paths) if markdown_paths!=nil else 0
-    pkg:=read_catalog_directory(path,children,s.job,markdown_paths)
+    pkg:=read_catalog_directory(path,children,s.job,s.catalog.git_ignore,markdown_paths)
     if len(s.config.exclusions.paths)==0 && !s.config.exclusions.tests { return pkg }
     if markdown_paths!=nil {
         kept:=start

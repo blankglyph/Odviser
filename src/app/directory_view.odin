@@ -108,6 +108,7 @@ directory_item_type :: proc(node:^Catalog_Tree_Node) -> string {
 
 directory_item_details :: proc(node:^Catalog_Tree_Node) -> string {
     if node.row.exclusion!=.None { return "Excluded" }
+    if node.preview_pending { return "" }
     if e.markdown_path(node.row.source_file) { return "Read-only" }
     count:=node.visible_count
     noun:="item" if node.row.kind==.Directory else "symbol"
@@ -142,7 +143,8 @@ directory_view_ui :: proc(a:^Editor) {
     source_history_record(a,cnt.scroll)
     if len(children)==0 {
         message:="No indexed files or folders in this directory."
-        if a.catalog==nil { message="Waiting for the source index…" }
+        if folder!=nil && folder.row.exclusion!=.None { message="This folder is excluded from analysis." }
+        else if a.catalog==nil { message="Loading folder…" if folder==nil || folder.preview_pending else "No matching files or folders." }
         else if folder==nil { message="This folder is no longer in the source index." }
         else if cache.filtering { message="No items match the Explorer filters." }
         row(ctx,32); ui.caption(ctx,message)

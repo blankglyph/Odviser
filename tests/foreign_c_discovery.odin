@@ -144,6 +144,13 @@ foreign_c_ignored_entry_points :: proc(t:^testing.T) {
     testing.expect(t,strings.has_suffix(index.units[0].file,"/new.c"))
     testing.expect(t,strings.has_suffix(index.units[1].file,"/tracked.c"))
 
+    catalog.analysis_settings.exclusions.include_git_ignored=true
+    index={}
+    inputs={catalog=&catalog,index=&index}
+    e.c_collect_inputs(&inputs,{})
+    testing.expect_value(t,len(index.units),3)
+    catalog.analysis_settings.exclusions.include_git_ignored=false
+
     for database in ([]bool{false,true}) {
         config:e.C_Config
         if database {

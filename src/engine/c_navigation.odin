@@ -125,7 +125,7 @@ index_editor_c_sources :: proc(c:^Catalog,job:^Job) {
     // if the excluded source was the last translation unit in the project.
     for path in c.analysis_settings.exclusions.paths {
         if !strings.has_suffix(path,".c") && !strings.has_suffix(path,".h") { continue }
-        if path_is_within(c.root,path) && validate_plain_path(path)=="" && os.is_file(path) &&
+        if !git_ignored(c.git_ignore,path) && path_is_within(c.root,path) && validate_plain_path(path)=="" && os.is_file(path) &&
            analysis_path_exclusion(c.analysis_settings.exclusions.paths,path)==.Path {
             append(&c.excluded,Excluded_Source{path,false,.Path})
         }

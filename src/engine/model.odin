@@ -83,7 +83,10 @@ Graph :: struct {
 Type_Kind :: enum { Struct, Enum }
 Type_Declaration :: struct { id: Id, name, package_dir, package_name: string, kind: Type_Kind, fields: [dynamic]Parameter, values: [dynamic]string }
 Collection :: struct { name, path: string }
-Analysis_Exclusions :: struct { paths:[]string, tests:bool }
+Analysis_Exclusions :: struct {
+    paths:[]string, tests:bool,
+    include_git_ignored:bool `json:"include_git_ignored,omitempty"`,
+}
 Config :: struct {
     exclusions:Analysis_Exclusions `json:"exclusions,omitempty"`,
     compiler, entry_package, working_directory, target, odin_root: string,

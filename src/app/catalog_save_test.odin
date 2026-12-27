@@ -30,6 +30,7 @@ when ODIN_TEST {
         mem.dynamic_arena_init(&j.arena,heap,heap)
         context.allocator=mem.dynamic_arena_allocator(&j.arena)
         j.kind=.Index; j.root=a.root; j.config=e.resolved_config(a.root,a.project.config)
+        j.git_ignore=e.load_git_ignore(j.root,j.config.exclusions)
         e.begin_source_guard(&j.source_guard,j.root,&j.config,&j.scope_guard)
         State :: struct { job:^e.Job, gate:^bool }
         state:=new(State); state^={j,gate}

@@ -110,6 +110,7 @@ index_cache_signature :: proc(root:string,config:^Config) -> u64 {
     for path in config.loaded_packages { fmt.sbprintf(&b,"P%s\x00",path) }
     for collection in config.collections { fmt.sbprintf(&b,"C%s=%s\x00",collection.name,collection.path) }
     for define in config.defines { fmt.sbprintf(&b,"D%s\x00",define) }
+    if config.exclusions.include_git_ignored { strings.write_string(&b,"include-git-ignored\x00") }
     if config.exclusions.tests { strings.write_string(&b,"exclude-tests\x00") }
     for path in config.exclusions.paths { fmt.sbprintf(&b,"X%s\x00",path) }
     return hash.fnv64a(transmute([]u8)strings.to_string(b))
@@ -407,6 +408,8 @@ count_changed_sources :: proc(root:string,config:^Config,sources:[]Catalog_Sourc
     resolved:=resolved_config(root,config^); config:=&resolved
     known:=make(map[string]Catalog_Source,len(sources))
     c:=Catalog{root=canonical_path(root)}
+    c.git_ignore=load_git_ignore(c.root,config.exclusions,job,stop)
+    if job!=nil && job.kind==.Scan { job.git_ignore=c.git_ignore }
     if config.exclusions.tests {
         // Revisit production packages that the last index reached inside a
         // test directory, including packages that were empty at the time.

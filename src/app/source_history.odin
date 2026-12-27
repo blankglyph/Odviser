@@ -10,7 +10,7 @@ import ui "../ui"
 Source_Document :: struct {
     source_view_content:Source_Content,
     markdown:ui.Markdown_Document,
-    markdown_raw:bool,
+    markdown_raw,awaiting_index:bool,
     source_view_lines:[]string,
     source_view_highlights:[][]Source_Highlight_Span,
 }
@@ -116,6 +116,7 @@ source_history_move :: proc(a:^Editor,step:int) {
     a.visual_code_selection_unavailable=p.visual_code_unavailable
     a.source_location=p.source_location; a.source_text=p.source_text
     source_buffer_assign(&a.source_text_buffer,p.text_buffer)
+    refresh_preview_source(a)
     a.source_scroll=max(0,p.source_location.line-1)
     a.source_outline.selected=p.outline_symbol
     a.source_view_target_line=p.target_line

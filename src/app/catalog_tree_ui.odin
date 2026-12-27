@@ -42,6 +42,7 @@ catalog_kind_checkboxes :: proc(a:^Editor) {
 }
 
 catalog_tree_filtering :: proc(a:^Editor) -> bool {
+    if a.catalog==nil { return a.query.length>0 }
     return a.query.length>0 || a.filter_package.length>0 || a.filter_tag.length>0 || a.hidden_catalog_kinds!={} || a.favorite_only
 }
 
@@ -156,7 +157,9 @@ catalog_open_selection :: proc(a:^Editor,selection:View_Selection,entry:^e.Catal
 catalog_tree_select :: proc(a:^Editor,item:Catalog_Tree_Row) {
     selection:=catalog_tree_selection(a,item)
     if selection.kind==.None { return }
-    if cleanup_tab_active(a) { request_explorer_tab(a,selection); return }
+    if cleanup_tab_active(a) || a.catalog==nil && len(a.tabs.items)>0 && a.tabs.items[a.tabs.active].workspace_tab!=nil {
+        request_explorer_tab(a,selection); return
+    }
     catalog_open_selection(a,selection,view_selection_entry(a,selection))
 }
 
@@ -187,6 +190,7 @@ catalog_tree_keyboard :: proc(a:^Editor,tree:[]Catalog_Tree_Row,expanded:^Catalo
         case .RIGHT:
             if !item.has_children { return }
             if !item.expanded { toggle_catalog_tree_branch(expanded,item); return }
+            if index+1>=len(tree) || tree[index+1].depth<=item.depth { return }
             index+=1
         }
     }
@@ -222,7 +226,7 @@ catalog_tree_ui :: proc(a:^Editor) {
         a.catalog_revealed_workspace={}
     }
     tree:=cached_catalog_tree(a,expanded,filtering,a.catalog_revealed_workspace,expand_reveal)
-    if a.explorer_reveal_path!="" {
+    if a.catalog!=nil && a.explorer_reveal_path!="" {
         for item,index in tree { if same_path(item.source_file,a.explorer_reveal_path) || item.directory!="" && same_path(item.directory,a.explorer_reveal_path) { cnt.scroll.y=max(i32(0),i32(index)*CATALOG_TREE_ROW_HEIGHT-area.h/3); break } }
         a.explorer_reveal_path=""
     }
@@ -247,7 +251,11 @@ catalog_tree_ui :: proc(a:^Editor) {
         cnt.content_size={max(0,cnt.body.w-ctx.style.padding*2),i32(max(1,len(tree)))*CATALOG_TREE_ROW_HEIGHT}
     }
     a.catalog_tree_area=cnt.body; a.catalog_scroll=int(cnt.scroll.y/CATALOG_TREE_ROW_HEIGHT)
-    if len(tree)==0 { row(ctx,22); ui.label(ctx,"No matching declarations"); return }
+    if len(tree)==0 {
+        message:="No matching declarations"
+        if a.catalog==nil { message="Searching filenames…" if a.catalog_tree_cache.preview.worker!=nil else "No matching files or folders" }
+        row(ctx,22); ui.label(ctx,message); return
+    }
     tree_id:=ui.get_id(ctx,"tree navigation")
     if .LEFT in ctx.mouse_pressed_bits && !ui.pressed_over(ctx,cnt.body) && ctx.focus_id==tree_id {
         ui.set_focus(ctx,0)

@@ -30,6 +30,7 @@ Catalog_Tree_Node :: struct {
     foreign_file:Foreign_Tree_File,
     foreign_matches:[dynamic]int,
     default_expanded: bool,
+    preview_pending:bool,
     children: [dynamic]int,
     physical, visible, revealed, revealed_children: bool,
     visible_count:int, // Direct items or symbols in the current filter projection.

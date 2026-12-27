@@ -39,28 +39,12 @@ c_source_allowed :: proc(inputs:^C_Inputs,path:string,directory:=false) -> bool 
     return false
 }
 
-// Only filter implicit entry points. Ignored generated headers may still
-// be required by real sources, and explicit roots/databases take priority.
-c_skip_ignored_units :: proc(inputs:^C_Inputs) {
-    root:=inputs.catalog.root
-    metadata:=join_path(root,".git")
-    if len(inputs.files)==0 || !os.exists(metadata) || validate_plain_path(metadata)!="" { return }
-    probes:=c_probes(inputs)
-    // Let Git handle tracked exceptions, nested rules and negation. Avoid
-    // optional index writes and repository-configured filesystem monitors.
-    ignored:=c_probe(&probes,c_tool(&probes,"git"),{"--no-optional-locks","-c","core.fsmonitor=false",
-        "-C",root,"ls-files","-z","--others","--ignored","--exclude-standard","--","*.c",":(exclude)build/"})
-    for name in strings.split_iterator(&ignored,"\x00") {
-        if name!="" { delete_key(&inputs.files,canonical_path(join_path(root,name))) }
-    }
-}
-
-c_discover :: proc(inputs:^C_Inputs,root:string) {
+c_discover :: proc(inputs:^C_Inputs,root:string,ignore:^Git_Ignore) {
     dirs:[dynamic]string; append(&dirs,root)
     for i:=0; i<len(dirs); i+=1 {
         if inputs.job!=nil && is_stopping(inputs.job) { return }
         path:=dirs[i]
-        if !c_source_allowed(inputs,path,true) { continue }
+        if git_ignored(ignore,path) || !c_source_allowed(inputs,path,true) { continue }
         dir,err:=os.open(path)
         if err!=nil { c_problem(inputs.index,path,"Cannot open C source directory"); continue }
         defer os.close(dir)
@@ -73,7 +57,7 @@ c_discover :: proc(inputs:^C_Inputs,root:string) {
                 append(&dirs,join_path(path,item.name))
             } else if item.type==.Regular && strings.has_suffix(item.name,".c") {
                 file:=canonical_path(join_path(path,item.name))
-                if c_source_allowed(inputs,file) { inputs.files[file]=nil }
+                if !git_ignored(ignore,file) && c_source_allowed(inputs,file) { inputs.files[file]=nil }
             } else if inputs.search!=nil && item.type==.Regular && c_header_name(item.name) {
                 // Directory iterators reuse the name buffer. Keep the full
                 // path so a missing <pkg/api.h> can match the entire suffix.
@@ -231,8 +215,13 @@ c_collect_inputs :: proc(inputs:^C_Inputs,config:C_Config) {
         automatic:=len(config.include_dirs)==0 && config.target==""
         use_flags:=automatic && os.exists(flags)
         if automatic && !use_flags { inputs.search=new(C_Header_Search) }
-        for dir in inputs.roots { c_discover(inputs,dir) }
-        if len(config.roots)==0 { c_skip_ignored_units(inputs) }
+        // Explicit roots, databases and headers needed by real sources take priority.
+        ignore:^Git_Ignore
+        if len(config.roots)==0 {
+            ignore=inputs.catalog.git_ignore
+            if ignore==nil { ignore=load_git_ignore(root,inputs.catalog.analysis_settings.exclusions,inputs.job) }
+        }
+        for dir in inputs.roots { c_discover(inputs,dir,ignore) }
         if use_flags && (len(inputs.files)>0 || len(config.headers)>0) {
             options,ok:=c_read_flags(inputs,flags)
             if !ok { return }

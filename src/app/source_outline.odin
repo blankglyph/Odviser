@@ -78,6 +78,7 @@ source_outline_rebuild :: proc(a:^Editor) {
     outline.excluded=editor_source_exclusion(a,a.source_view_content.file)!=.None
     if outline.excluded { outline.error="This file is excluded from analysis."; return }
     if !a.source_view_content.available || !a.source_view_content.whole_file { return }
+    if a.awaiting_index && a.catalog==nil { outline.error="Symbols will appear when indexing finishes."; return }
     started:=profile_navigation_work_start(a)
     defer profile_navigation_work_end(a,.Source_Outline,started)
     if !outline.initialized {

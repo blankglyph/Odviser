@@ -19,6 +19,10 @@ Job :: struct {
     config: Config,
     arena: mem.Dynamic_Arena,
     worker: ^thread.Thread,
+    // Ownership transfers to the replacement worker. Only one generation
+    // may use the project syntax store at a time.
+    previous_index:^Job,
+    git_ignore:^Git_Ignore,
     mutex: sync.Mutex,
     finished, stop_requested: bool,
     index_progress: Index_Progress,
@@ -43,10 +47,15 @@ Job :: struct {
     imported_directories: []string,
     changed_sources: int,
 }
-start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil,owner:=Project_Root{},index_c:=false,index_asm:=false,index_ld:=false,collect_markdown:=false) -> ^Job {
+start_job :: proc(kind:Job_Kind,root:string,config:Config,mappings:[]Source_Map=nil,run_after_build:=false,cache_path:="",sources:[]Catalog_Source=nil,ignore_index_cache:=false,syntax_store:^Syntax_Store=nil,read_only_cache:=false,imported_directories:[]string=nil,owner:=Project_Root{},index_c:=false,index_asm:=false,index_ld:=false,collect_markdown:=false,previous_index:^Job=nil) -> ^Job {
     context.allocator=runtime.default_context().allocator
     j:=new(Job); mem.dynamic_arena_init(&j.arena)
     previous:=context.allocator; context.allocator=mem.dynamic_arena_allocator(&j.arena)
+    if previous_index!=nil {
+        assert(kind==.Index && previous_index.kind==.Index)
+        stop_job(previous_index)
+        j.previous_index=previous_index
+    }
     j.collect_markdown=collect_markdown
     j.index_c=index_c; j.index_asm=index_asm; j.index_ld=index_ld; j.owner=owner; j.kind=kind; j.root=strings.clone(root); j.launch_after_build=run_after_build
     if kind==.Index { j.index_progress.stage=.Discover }
@@ -128,9 +137,25 @@ decode_diagnostics :: proc(text:string,mappings:[]Source_Map) -> [dynamic]Diagno
         append(&result,d)
     }; return result
 }
+// The UI can read this immutable snapshot before the catalog is published.
+job_git_ignore :: proc(j:^Job) -> ^Git_Ignore {
+    if j==nil { return nil }
+    sync.mutex_lock(&j.mutex); defer sync.mutex_unlock(&j.mutex)
+    return j.git_ignore
+}
+
 job_worker :: proc(t:^thread.Thread) {
     j:=(^Job)(t.data); context.allocator=mem.dynamic_arena_allocator(&j.arena)
-    if j.kind==.Index { build_catalog_into(&j.catalog,j.root,&j.config,j,j.cache_path,&j.syntax,ignore_cache=j.ignore_index_cache); j.exit_code=-1 if j.catalog.cancelled || is_stopping(j) else 0 }
+    if j.kind==.Index {
+        if j.git_ignore==nil && !is_stopping(j) {
+            ignore:=load_git_ignore(j.root,j.config.exclusions,j)
+            sync.mutex_lock(&j.mutex); j.git_ignore=ignore; sync.mutex_unlock(&j.mutex)
+        }
+        destroy_job(j.previous_index); j.previous_index=nil
+        if is_stopping(j) { j.catalog.cancelled=true }
+        else { build_catalog_into(&j.catalog,j.root,&j.config,j,j.cache_path,&j.syntax,ignore_cache=j.ignore_index_cache) }
+        j.exit_code=-1 if j.catalog.cancelled || is_stopping(j) else 0
+    }
     else if j.kind==.Scan {
         j.changed_sources=count_changed_sources(j.root,&j.config,j.sources,j,verify_content=true,imported_directories=j.imported_directories)
         j.exit_code=0

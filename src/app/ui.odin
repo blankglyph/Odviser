@@ -480,7 +480,8 @@ catalog_panel :: proc(a:^Editor,h:f32) {
     explorer_heading(a)
     row(ctx,24); index_row:=ui.layout_next(ctx)
     showing_progress:=explorer_index_progress(a,index_row)
-    row(ctx,28); _=ui.textbox_raw(ctx,a.query.bytes[:],&a.query.length,ui.get_id(ctx,"search"),ui.layout_next(ctx),"Search name or package",leading_icon=.SEARCH)
+    placeholder:="Search files or folders" if a.catalog==nil else "Search name or package"
+    row(ctx,28); _=ui.textbox_raw(ctx,a.query.bytes[:],&a.query.length,ui.get_id(ctx,"search"),ui.layout_next(ctx),placeholder,leading_icon=.SEARCH)
     if !a.explore_only && !a.protected_project {
         columns(ctx,2,24)
         if button(ctx,"New file") { explorer_create_under_selection(a,.File) }
@@ -500,9 +501,20 @@ catalog_panel :: proc(a:^Editor,h:f32) {
         columns(ctx,2,24); if .CHANGE in ui.checkbox(ctx,"Favorites",&a.favorite_only) { a.persistence.workspace_dirty=true }
         changed = (.CHANGE in ui.checkbox(ctx,"Inactive",&a.show_inactive)) || changed
         if changed { catalog_visibility_changed(a) }
-        if a.catalog!=nil && !a.protected_project {
-            row(ctx,24); excluded:=a.catalog.analysis_settings.exclusions.tests
-            if .CHANGE in ui.checkbox(ctx,"Exclude test files from analysis",&excluded) { set_analysis_exclusion(a,"",excluded); return }
+        if !a.protected_project && (a.catalog!=nil || a.index_job!=nil) {
+            row(ctx,24)
+            scope:=a.catalog.analysis_settings.exclusions if a.catalog!=nil else a.index_job.config.exclusions
+            if .CHANGE in ui.checkbox(ctx,"Include Git-ignored files",&scope.include_git_ignored) {
+                set_analysis_exclusion(a,"",scope.include_git_ignored,.Include_Git_Ignored)
+                return
+            }
+            ignore:=a.catalog.git_ignore if a.catalog!=nil else e.job_git_ignore(a.index_job)
+            if ignore!=nil && ignore.unavailable {
+                row(ctx,44)
+                ui.text(ctx,"Git ignore rules unavailable. Scanning all other project files.")
+            }
+            row(ctx,24)
+            if .CHANGE in ui.checkbox(ctx,"Exclude test files from analysis",&scope.tests) { set_analysis_exclusion(a,"",scope.tests); return }
         }
     }
     if was_open!=a.catalog_filters_open { a.persistence.workspace_dirty=true }
@@ -516,7 +528,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
             ui.pop_id(ctx)
         }
     }
-    if a.catalog==nil { return }
+    if a.catalog==nil { if a.index_job!=nil { catalog_tree_ui(a) }; return }
     files:=a.catalog.file_count
     if idx:=a.catalog.ld_index; idx!=nil { files+=len(idx.files) }
     if idx:=a.catalog.asm_index; idx!=nil { files+=len(idx.files) }

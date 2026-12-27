@@ -74,6 +74,7 @@ Catalog :: struct {
     build_defines:[]string,
     analysis_configuration:u64,
     analysis_settings:Config,
+    git_ignore:^Git_Ignore,
     imported_directories:[dynamic]string, // includes source-visible imports that had no files yet
     // Set when the owning job asked indexing to stop; the catalog is incomplete.
     cancelled:bool,
@@ -113,7 +114,7 @@ index_file_facts :: proc(s:^Index_State,file:^ast.File) -> Index_File_Facts {
 }
 index_path_exists :: proc(s:^Index_State,path:string) -> bool {
     if exists,known:=s.path_exists[path]; known { return exists }
-    exists:=source_exclusion(s.config.exclusions,s.catalog.root,path,true,s.catalog.test_scope)==.None && os.exists(path); s.path_exists[path]=exists; return exists
+    exists:=!git_ignored(s.catalog.git_ignore,path) && source_exclusion(s.config.exclusions,s.catalog.root,path,true,s.catalog.test_scope)==.None && os.exists(path); s.path_exists[path]=exists; return exists
 }
 // Indexing checks this between files and declarations so destroy_job can join promptly.
 index_cancelled :: proc(s:^Index_State) -> bool {
@@ -438,7 +439,11 @@ markdown_path :: proc(name:string) -> bool {
 
 // Collect non-Odin paths even in directories without an Odin package.
 // Only the editor's project walk supplies a Markdown destination.
-catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]string,name:string,directory:bool,size,modified:i64,markdown_paths:^[dynamic]string) {
+catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]string,name:string,directory:bool,size,modified:i64,markdown_paths:^[dynamic]string,ignore:^Git_Ignore) {
+    if ignore!=nil && len(ignore.paths)>0 {
+        context.allocator=context.temp_allocator
+        if git_ignored(ignore,join_path(pkg.path,name)) { return }
+    }
     if directory {
         if children!=nil && name!="." && name!=".." && !catalog_skip_directory(name) {
             append(children,canonical_path(join_path(pkg.path,name)))
@@ -458,6 +463,7 @@ catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]st
 
 discover_catalog_packages :: proc(s:^Index_State) -> (wave:[dynamic]Catalog_Package_Files) {
     c:=s.catalog
+    if c.git_ignore==nil { c.git_ignore=load_git_ignore(c.root,s.config.exclusions,s.job) }
     roots:[dynamic]string; append(&roots,c.root)
     for root in s.config.library_roots { append(&roots,canonical_path(root)) }
     for base in roots {
@@ -855,7 +861,7 @@ catalog_mark_production_import :: proc(s:^Index_State,path:string) {
     append(&work,path)
     for i:=0; i<len(work); i+=1 {
         pkg:=work[i]
-        if s.catalog.test_scope.production_imports[pkg] || analysis_path_exclusion(s.config.exclusions.paths,pkg)!=.None { continue }
+        if s.catalog.test_scope.production_imports[pkg] || git_ignored(s.catalog.git_ignore,pkg) || analysis_path_exclusion(s.config.exclusions.paths,pkg)!=.None { continue }
         s.catalog.test_scope.production_imports[pkg]=true
         append(&work,..s.pending_test_imports[pkg][:])
         if s.config.exclusions.tests {
@@ -898,6 +904,7 @@ build_catalog_into :: proc(c:^Catalog,root:string,config:^Config,job:^Job,cache_
     resolved:=resolved_config(root,config^); config:=&resolved
     c^=Catalog{root=canonical_path(root),build_target=config.target,build_defines=config.defines[:]}; s:=Index_State{catalog=c,config=config,seen=make(map[string]bool),explicit_packages=make(map[string]bool),binding_paths=make(map[string]string),job=job}
     if job!=nil {
+        c.git_ignore=job.git_ignore
         c.syntax_store=job.syntax_store
         s.guard=&job.source_guard
     }

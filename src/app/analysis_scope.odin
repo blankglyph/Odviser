@@ -37,9 +37,11 @@ read_analysis_scope :: proc(root:string,fallback:e.Analysis_Exclusions,unavailab
 // POSIX record locks are process-wide. Serialize local edits through close too.
 analysis_scope_mutex:sync.Mutex
 
-// An empty target selects the test-file rule. Reload under the lock so two
-// windows editing different paths preserve each other's choices.
-save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string {
+Analysis_Filter :: enum { Exclude_Tests, Include_Git_Ignored }
+
+// Empty targets change a project filter. Reload under the lock so windows
+// editing different rules preserve each other's choices.
+save_analysis_exclusion :: proc(a:^Editor,target:string,enabled:bool,filter:=Analysis_Filter.Exclude_Tests) -> string {
     context.allocator=context.temp_allocator
     if a.protected_project || a.root=="" {
         return "No writable Odviser workspace for analysis settings."
@@ -54,16 +56,21 @@ save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string 
     if !e.lock_metadata_file(lock) { return "Cannot lock analysis settings." }
     scope,message:=read_analysis_scope(a.root,a.project.config.exclusions)
     if message!="" { return message }
-    if target=="" { scope.tests=exclude } else {
+    if target=="" {
+        switch filter {
+        case .Exclude_Tests: scope.tests=enabled
+        case .Include_Git_Ignored: scope.include_git_ignored=enabled
+        }
+    } else {
         resolved:=e.resolve_path(a.root,target)
         paths:[dynamic]string; found:=false
         for rule in scope.paths {
             if rule!="" && e.same_path(e.resolve_path(a.root,rule),resolved) {
-                found=true; if !exclude { continue }
+                found=true; if !enabled { continue }
             }
             append(&paths,rule)
         }
-        if exclude && !found { append(&paths,e.canonical_path(resolved)) }
+        if enabled && !found { append(&paths,e.canonical_path(resolved)) }
         scope.paths=paths[:]
     }
     data,encode_error:=json.marshal(e.disk_analysis_exclusions(a.root,scope),{pretty=true})
@@ -71,7 +78,20 @@ save_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) -> string 
     return e.write_metadata_file(path,data,owner=a.persistence.owner)
 }
 
-set_analysis_exclusion :: proc(a:^Editor,target:string,exclude:bool) {
-    if err:=save_analysis_exclusion(a,target,exclude); err!="" { set_status(a,"%s",err); return }
+set_analysis_exclusion :: proc(a:^Editor,target:string,enabled:bool,filter:=Analysis_Filter.Exclude_Tests) {
+    if err:=save_analysis_exclusion(a,target,enabled,filter); err!="" { set_status(a,"%s",err); return }
+    if a.catalog==nil && a.index_job!=nil {
+        // Nothing from this worker has been installed. Keep the live file,
+        // history, scroll and parked tabs while replacing its analysis.
+        stop_source_scan(a)
+        edit:=a.pending_index_edit
+        start_editor_index(a)
+        if a.index_job!=nil {
+            a.pending_index_edit=edit
+            update_explorer_preview_scope(a)
+        } else { invalidate_catalog_tree_cache(&a.catalog_tree_cache) }
+        refresh_preview_source(a)
+        return
+    }
     refresh_index(a)
 }

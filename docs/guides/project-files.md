@@ -20,7 +20,7 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Explored project | `.odviser/catalog.json` | **Save** exports a [source catalog for inspection](#catalog-export). |
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../../src/engine/index_cache.odin) · [Incremental saves](../../src/engine/index_changes.odin) |
-| Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
+| Project | `.odviser/analysis-exclusions.json` | File, directory and test exclusions, plus the option to include Git-ignored files. Changes save immediately. |
 | Project | `.odviser/cache/memory.bin` or `memory-tests.bin` | Rebuildable Memory Overview snapshots. |
 | Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-snapshot.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
 | OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
@@ -68,7 +68,11 @@ Notes, tags, favorites, and saved graph positions follow project-local declarati
 
 Local compiler paths, entry packages, working directories and exclusions travel with the project. External paths still refer to their original locations. A bare compiler command such as `odin` still uses the system search path.
 
-Until the first exclusion edit, Odviser uses the rules in the project document. Each edit, including a change to **Exclude test files from analysis**, saves the complete rule set in `.odviser/analysis-exclusions.json`. This file takes precedence when reopening the project. Project documents, exclusion settings and Memory report configurations store local rules relative to the project root (for example, `./archive`). Absolute external rules stay absolute.
+**Source Explorer → Filters → Include Git-ignored files** defaults to off, including for existing projects. Odviser asks the installed Git to identify ignored, untracked paths under the project root. Git applies nested `.gitignore` files, exceptions and its standard excludes. A standalone folder with a root `.gitignore` also works without creating a repository in the folder. If Git is unavailable or the query fails, Filters shows a warning and discovery continues with the other exclusions.
+
+Turning this option on sets `include_git_ignored` to `true` and restarts indexing. This also affects `--index` and automatic C discovery. Built-in directory skips and explicit exclusions still apply. Use **Refresh** to pick up edits to ignore rules while Odviser stays focused.
+
+Until the first exclusion edit, Odviser uses the rules in the project document. Each edit, including a change to **Include Git-ignored files** or **Exclude test files from analysis**, saves the complete rule set in `.odviser/analysis-exclusions.json`. This file takes precedence when reopening the project. Project documents, exclusion settings and Memory report configurations store local rules relative to the project root (for example, `./archive`). Absolute external rules stay absolute.
 
 Save the workspace before copying the project, and include its `.odviser` folder. Version 2 of both workspace files stores project-local source bookmarks relative to the opened folder. Active tabs, unopened tabs, and saved navigation resolve those bookmarks against the new location. A missing local file stays unavailable even if the original project still exists.
 

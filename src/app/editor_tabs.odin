@@ -355,6 +355,7 @@ activate_editor_tab :: proc(a:^Editor,index:int) {
         }
     }
     if tab.workspace_tab==nil { tab.reindexed=false }
+    refresh_preview_source(a)
     ui.get_container(&a.ui,"Source view").scroll=tab.source_scroll
     source_outline_container(a).scroll=tab.outline_scroll
     delete(tab.location.selection); tab.location={}; tab.has_graph=false
@@ -441,7 +442,16 @@ service_editor_tab_request :: proc(a:^Editor) {
         a.tabs.request=request; return
     }
     // Wait for the replacement catalog before rebuilding a suspended graph.
-    needs_catalog:=request.kind==.RevealInExplorer || a.workspace_to_restore==nil && (request.kind==.Select || request.kind==.Close)
+    needs_catalog:=request.kind==.RevealInExplorer
+    if a.workspace_to_restore==nil && (request.kind==.Select || request.kind==.Close) {
+        // A tab opened from the filesystem preview has no suspended graph.
+        // Closing the active tab can also activate a suspended neighbor.
+        target:=request.index
+        if request.kind==.Close && target==a.tabs.active && len(a.tabs.items)>1 {
+            target=target+1 if target+1<len(a.tabs.items) else target-1
+        }
+        needs_catalog=target>=0 && target<len(a.tabs.items) && a.tabs.items[target].reindexed
+    }
     if a.index_job!=nil && (a.catalog==nil && needs_catalog || a.catalog!=nil && a.catalog.syntax_pending && a.catalog.syntax_store==nil) {
         a.tabs.request=request; return
     }

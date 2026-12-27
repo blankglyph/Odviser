@@ -526,7 +526,8 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     if a.index_job!=nil && a.persistence.session_only && !a.protected_project {
         a.persistence.session_only= !metadata_writable(a.root,a.persistence.owner)
     }
-    e.destroy_job(a.index_job); a.index_job=nil
+    previous:=a.index_job; a.index_job=nil
+    defer if a.index_job==nil { e.destroy_job(previous) }
     a.index_completion_until=0
     a.pending_index_edit={}
     a.cache_result_reported=false
@@ -536,12 +537,11 @@ start_editor_index :: proc(a:^Editor,ignore_cache:=false) {
     if err!="" { set_status(a,"%s",err); return }
     cache:=editor_index_cache_path(a)
     a.persistence.index_failed=cache=="" && a.local_root!=""
-    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,index_asm=true,index_ld=true,collect_markdown=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner)
+    a.index_job=e.start_job(.Index,a.root,config,cache_path=cache,ignore_index_cache=ignore_cache,syntax_store=&a.syntax_store,index_c=true,index_asm=true,index_ld=true,collect_markdown=true,read_only_cache=a.persistence.session_only,owner=a.persistence.owner,previous_index=previous)
 }
 refresh_index :: proc(a:^Editor,ignore_cache:=false) {
     // A published catalog can already have Memory results while its worker
-    // is saving. Retire all readers before start_editor_index joins that job
-    // and snapshots the latest settings, even if indexing is still underway.
+    // is saving. Retire readers before transferring the job to its successor.
     if a.tabs.request.kind==.Definition || a.tabs.request.kind==.Follow { a.tabs.request={} }
     invalidate_tab_catalogs(a,suspend_views=true)
     memory_forget(&a.memory_view)

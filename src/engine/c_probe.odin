@@ -64,10 +64,11 @@ c_tool :: proc(p:^C_Probes,name:string) -> string {
 // A single pipe is enough. The compiler prints search paths on stderr,
 // package tools on stdout. Read while waiting so a full pipe cannot stall
 // an index. The time and output budgets apply even to broken installations.
-c_probe :: proc(p:^C_Probes,exe:string,args:[]string,stderr:=false) -> string {
+c_probe :: proc(p:^C_Probes,exe:string,args:[]string,stderr:=false,max_bytes:=128*1024,stop:^bool=nil,success:^bool=nil) -> string {
+    if success!=nil { success^=false }
     if exe=="" || !c_installed_path(p.inputs,exe) || !os.is_file(exe) { return "" }
     job:=p.inputs.job
-    if job!=nil && is_stopping(job) || time.tick_since(p.start)>=4*time.Second { return "" }
+    if job!=nil && is_stopping(job) || stop!=nil && sync.atomic_load(stop) || time.tick_since(p.start)>=4*time.Second { return "" }
     command:[dynamic]string
     append(&command,exe); append(&command,..args)
     start:=time.tick_now()
@@ -89,17 +90,20 @@ c_probe :: proc(p:^C_Probes,exe:string,args:[]string,stderr:=false) -> string {
     buf:[4096]u8
     data:[dynamic]u8
     for {
-        if job!=nil && is_stopping(job) || time.tick_since(start)>1500*time.Millisecond ||
+        if job!=nil && is_stopping(job) || stop!=nil && sync.atomic_load(stop) || time.tick_since(start)>1500*time.Millisecond ||
            time.tick_since(p.start)>4*time.Second { return "" }
         if available,_:=os.pipe_has_data(reader); available {
             n,_:=os.read(reader,buf[:])
             if n>0 {
-                if len(data)+n>128*1024 { return "" }
+                if len(data)+n>max_bytes { return "" }
                 append(&data,..buf[:n])
                 continue
             }
         }
-        if done { return string(data[:]) }
+        if done {
+            if success!=nil { success^=true }
+            return string(data[:])
+        }
         state,wait_err:=os.process_wait(process,timeout=0)
         if wait_err!=nil && wait_err!=.Timeout { return "" }
         if state.exited {
