@@ -30,8 +30,11 @@ bad :: proc(p:^Row) {}
         tab:=a.tabs.active
         ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
         testing.expect(t,map_test_text(a,"1 verified · 1 violated · 1 unverified · 1 invalid"))
-        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Needs review",true))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Needs review only",true))
         if !testing.expect(t,p.issues_only && len(p.rows)==3) { return }
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Needs review only",true))
+        testing.expect(t,!p.issues_only && len(p.rows)==4)
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Needs review only",true))
         state_activate_row(a,p,2,false); service_editor_tab_request(a)
         testing.expect(t,a.source_location.file==file && a.source_view_target_line==8)
         state_activate_row(a,p,0,false); service_editor_tab_request(a)

@@ -114,8 +114,7 @@ free_editor_tab :: proc(tab:^Editor_Tab) {
     free_state_page(tab.state_page)
     drop_refresh_bookmark(tab)
     page:=&tab.content
-    source_history_clear(&page.source_history); delete(page.source_history.entries)
-    source_buffer_release(&page.source_document_buffer); source_buffer_release(&page.source_text_buffer)
+    release_source_state(page); delete(page.source_history.entries)
     destroy_source_outline(&page.source_outline)
     delete(page.source_find.matches)
     delete(tab.location.selection)
@@ -317,12 +316,7 @@ invalidate_tab_catalogs :: proc(a:^Editor,suspend_views:=false) {
         if suspend_views { suspend_index_view(a,tab,index,page) }
         if index==a.tabs.active { continue }
         tab.reindexed=true
-        source_history_clear(&page.source_history)
-        if tab.state_page!=nil {
-            source_buffer_release(&page.source_document_buffer); source_buffer_release(&page.source_text_buffer)
-            page.source_document={}; page.source_text=""; page.source_location={}; page.source_view_selection={}
-            destroy_source_outline(&page.source_outline)
-        }
+        if tab.state_page==nil { source_history_clear(&page.source_history) }
     }
     clear_cleanup_review(&a.cleanup_review,keep_rows=true)
 }
@@ -467,9 +461,10 @@ service_editor_tab_request :: proc(a:^Editor) {
     }
     // Wait for the replacement catalog before rebuilding a suspended graph.
     needs_catalog:=request.kind==.RevealInExplorer || a.workspace_to_restore==nil && (request.kind==.Select || request.kind==.Close)
-    closing_state:=request.kind==.Close && request.index>=0 && request.index<len(a.tabs.items) && a.tabs.items[request.index].state_page!=nil
-    if !closing_state && request.kind!=.State && a.index_job!=nil && (a.catalog==nil && needs_catalog || a.catalog!=nil && a.catalog.syntax_pending && a.catalog.syntax_store==nil) {
-        a.tabs.request=request; return
+    if a.index_job!=nil && (a.catalog==nil && needs_catalog || a.catalog!=nil && a.catalog.syntax_pending && a.catalog.syntax_store==nil) {
+        // State tabs manage their own pending syntax and cancellation.
+        closing_state:=request.kind==.Close && request.index>=0 && request.index<len(a.tabs.items) && a.tabs.items[request.index].state_page!=nil
+        if !closing_state && request.kind!=.State { a.tabs.request=request; return }
     }
     switch request.kind {
     case .None:
@@ -528,7 +523,7 @@ editor_tabs_ui :: proc(a:^Editor) {
             tabs.request={kind=.Select,index=(tabs.active+step+count)%count}
         }
         if gfx.key_pressed(.T) && gfx.key_press_modifiers(.T).ctrl { tabs.request={kind=.New} }
-        if ctx.focus_id==0 && gfx.key_pressed(.W) && gfx.key_press_modifiers(.W).ctrl { tabs.request={kind=.Close,index=tabs.active} }
+        if gfx.key_pressed(.W) && gfx.key_press_modifiers(.W).ctrl && editor_shortcuts_available(a) { tabs.request={kind=.Close,index=tabs.active} }
     }
     area:=a.graph_workspace
     if !panel(ctx,"Editor tabs",{area.x,44,area.width,EDITOR_TAB_BAR_HEIGHT},background=.CHROME) { return }

@@ -53,6 +53,8 @@ State_Page :: struct {
     inputs:State_Input_View,
     rows:[dynamic]State_Row,
     folded:map[^e.Catalog_Entry]bool,
+    view:State_Result_View,
+    view_selection:[State_Result_View]int,
     filters:State_Filters,
     selected:int,
     scroll:i32,
@@ -127,15 +129,26 @@ retire_state :: proc(a:^Editor,joining:bool) {
 }
 
 invalidate_state :: proc(a:^Editor,refresh:bool) {
-    if refresh {
+    if refresh || state_page(a)!=nil {
         a.state_explorer.menu={}
-        if state_page(a)!=nil { a.source_view_selection={}; a.explorer_selected_path="" }
         if a.tabs.request.kind==.State || a.tabs.request.kind==.StateSite { a.tabs.request={} }
     }
-    for tab in a.tabs.items {
+    for tab,i in a.tabs.items {
         p:=tab.state_page
         if p==nil { continue }
+        // A preview and its Back/Forward history belong to the old query.
+        // Retire them together even if this tab is currently parked.
+        page:=&tab.content
+        if i==a.tabs.active {
+            page=&a.tab_content
+            a.source_links.ready=false; a.source_links.hovered=false; a.source_memory={}
+        }
+        release_source_state(page)
+        destroy_source_outline(&page.source_outline)
+        page.source_location={}; page.source_view_selection={}; page.explorer_selected_path=""
+        page.source_view_target_line=0; page.source_find.focus=false; page.source_find.dirty=true
         p.result={}; p.inputs={}; p.review=nil; p.rows=nil; p.folded=nil; p.scroll=0; p.selected=0
+        p.view_selection={}
         // Pending token strings belong to this arena until resolution.
         if p.contracts || refresh || p.key.owner!="" { mem.dynamic_arena_free_all(&p.arena) }
         if p.contracts { p.error=""; continue }
@@ -169,7 +182,7 @@ open_state_tab :: proc(a:^Editor,request:State_Request) {
         // its generation and must never open a different, default example.
         p,b:=state_page(a),a.state_explorer.build
         if p==nil || b==nil || !state_build_current(a,b) || p.inputs.index!=&b.index ||
-           !p.inputs.through || request.example>len(p.inputs.callers.examples) { return }
+           p.view!=.Calls || request.example>len(p.inputs.callers.examples) { return }
         example:=p.inputs.callers.examples[request.example-1]
         open_state_input(a,example.hops[0].parameter.key,example)
         return

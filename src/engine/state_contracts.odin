@@ -8,6 +8,25 @@ import "core:strings"
 // A source assertion about writes through a named input, never a fact
 // for the solver. Only line comments attached to declarations count.
 STATE_READONLY :: "odviser:readonly"
+
+// File discovery permits partial targets and falls back to host settings.
+// A contract check must never silently switch targets. Keep the accepted
+// OS, architecture and ABI combinations in sync with odin's -target:? list.
+state_valid_target :: proc(target:string) -> bool {
+    if target=="" { return true } // host
+    switch strings.to_lower(target,context.temp_allocator) {
+    case "darwin_amd64","darwin_arm64",
+         "linux_i386","linux_amd64","linux_arm64","linux_arm32","linux_riscv64",
+         "windows_i386","windows_amd64",
+         "freebsd_i386","freebsd_amd64","freebsd_arm64","netbsd_amd64","netbsd_arm64","openbsd_amd64",
+         "wasi_wasm32","wasi_wasm64p32","js_wasm32","js_wasm64p32","orca_wasm32",
+         "freestanding_wasm32","freestanding_wasm64p32","freestanding_arm64","freestanding_arm32","freestanding_riscv64",
+         "freestanding_amd64_sysv","freestanding_amd64_win64","freestanding_amd64_mingw":
+        return true
+    }
+    return false
+}
+
 State_Contract_Status :: enum u8 { Invalid, Verified, Violated, Unverified }
 State_Contract :: struct {
     key:State_Parameter_Key,
@@ -19,6 +38,38 @@ State_Contract :: struct {
 
 state_contract_comment :: proc(text:string) -> bool {
     return strings.has_prefix(text,"//") && strings.has_prefix(strings.trim_space(text[2:]),STATE_READONLY)
+}
+
+// The parser keeps only the nearest documentation group on a declaration.
+// Recover earlier groups immediately above its attributes from real comment
+// tokens, never by interpreting marker text in strings or procedure bodies.
+state_declaration_docs :: proc(b:^State_Builder,file:^ast.File,n:^ast.Value_Decl) {
+    if n.docs==nil { return }
+    remember :: proc(b:^State_Builder,n:^ast.Value_Decl,group:^ast.Comment_Group) {
+        for token in group.list {
+            if !state_contract_comment(token.text) { continue }
+            _,groups,_,_:=map_entry(&b.contract_docs,location(n))
+            append(groups,group)
+            return
+        }
+    }
+    remember(b,n,n.docs)
+    for attr in n.attributes {
+        lo,hi:=0,len(file.comments)
+        for lo<hi {
+            mid:=(lo+hi)/2
+            if file.comments[mid].pos.offset<attr.pos.offset { lo=mid+1 } else { hi=mid }
+        }
+        if lo==0 { continue }
+        group:=file.comments[lo-1]
+        if group==n.docs || group.end.line+1!=attr.pos.line || group.end.offset>attr.pos.offset { continue }
+        // Exclude a trailing comment on the previous statement and any
+        // group separated from this attribute by another token.
+        start:=strings.last_index_byte(file.src[:group.pos.offset],'\n')+1
+        if strings.trim_space(file.src[start:group.pos.offset])!="" ||
+           strings.trim_space(file.src[group.end.offset:attr.pos.offset])!="" { continue }
+        remember(b,n,group)
+    }
 }
 
 state_collect_contracts :: proc(b:^State_Builder,d:^Catalog_Entry,docs:^ast.Comment_Group,conditional:bool) {
@@ -146,6 +197,9 @@ state_contract_source_errors :: proc(index:^State_Index,report:^strings.Builder=
 state_contract_report :: proc(index:^State_Index) -> (text:string,ok:bool) {
     if status:=state_index_status(index); status!=.Ready {
         return fmt.aprintf("State unavailable (%v)\n",status),false
+    }
+    if !state_valid_target(index.scope.target) {
+        return fmt.aprintf("Unsupported Odin target %q\n",index.scope.target),false
     }
     b:strings.Builder
     ok= !state_contract_source_errors(index,&b)

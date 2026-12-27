@@ -123,7 +123,7 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         if !testing.expect(t,len(p.rows)==10 && map_test_text(a,"Violated · state_contracts.indirect(r)")) { return }
         if capture!="" { _=os.write_entire_file(e.cat(capture,"-contracts.png"),gfx.screenshot_png()) }
         start=time.tick_now()
-        state_bench_click(a,"Needs review")
+        state_bench_click(a,"Needs review only")
         filter:=time.duration_milliseconds(time.tick_since(start))
         if !testing.expect(t,p.issues_only && len(p.rows)==6) { return }
         for _ in 0..<20 { ui_frame(a) }
@@ -281,16 +281,16 @@ when ODIN_TEST && #config(ODVISER_STATE_BENCH,false) {
         state_bench_click(a,"Through calls")
         first:=time.duration_milliseconds(time.tick_since(start))
         found:=p.inputs.callers
-        if !testing.expect(t,p.inputs.through && len(found.examples)>found.inputs && found.inputs>0) { return }
+        if !testing.expect(t,p.view==.Calls && len(found.examples)>found.inputs && found.inputs>0) { return }
         if capture!="" { _=os.write_entire_file(e.cat(capture,"-field.png"),gfx.screenshot_png()) }
-        state_bench_click(a,"Back to direct sites")
-        if !testing.expect(t,!p.inputs.through) { return }
+        state_bench_click(a,"Direct sites")
+        if !testing.expect(t,p.view==.Direct) { return }
         start=time.tick_now()
         state_bench_click(a,"Through calls")
         cached:=time.duration_milliseconds(time.tick_since(start))
         for _ in 0..<20 { ui_frame(a) }
         v:=&a.state_explorer
-        testing.expect(t,p.inputs.through && &found.examples[0]==&p.inputs.callers.examples[0] &&
+        testing.expect(t,p.view==.Calls && &found.examples[0]==&p.inputs.callers.examples[0] &&
             v.queries==3 && v.builds==1 && v.explanations==3)
         for example,i in found.examples {
             if i==0 || example.hops[0].parameter!=found.examples[i-1].hops[0].parameter { continue }

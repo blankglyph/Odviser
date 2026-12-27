@@ -142,6 +142,8 @@ catalog_tree_selection :: proc(a:^Editor,item:Catalog_Tree_Row) -> View_Selectio
 }
 
 catalog_open_selection :: proc(a:^Editor,selection:View_Selection,entry:^e.Catalog_Entry) {
+    // Keep the State results and their source preview together.
+    if state_page(a)!=nil { request_explorer_tab(a,selection); return }
     if d,ok:=foreign_tree_destination(a,selection); ok { source_follow_definition(a,d); return }
     if selection.kind==.Container {
         select_catalog_container(a,selection.container_kind,selection.path,entry)
@@ -156,7 +158,7 @@ catalog_open_selection :: proc(a:^Editor,selection:View_Selection,entry:^e.Catal
 catalog_tree_select :: proc(a:^Editor,item:Catalog_Tree_Row) {
     selection:=catalog_tree_selection(a,item)
     if selection.kind==.None { return }
-    if cleanup_tab_active(a) || state_page(a)!=nil { request_explorer_tab(a,selection); return }
+    if cleanup_tab_active(a) { request_explorer_tab(a,selection); return }
     catalog_open_selection(a,selection,view_selection_entry(a,selection))
 }
 

@@ -15,6 +15,7 @@ state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool)
         state_rhs(&r,entry.value,v)
     case .Procedure:
         // Each body starts with an empty scope. Reuse only the capacity.
+        if entry.nested_literal { r.procedures=b.literal_scopes[entry.value] }
         r.locals=b.locals
         defer { clear(&r.locals); b.locals=r.locals }
         if entry.value==nil || entry.body==nil {
@@ -62,12 +63,12 @@ state_walk :: proc(r:^State_Reader,node:^ast.Node) {
     ast.walk(&v,node)
 }
 
-state_scoped :: proc(r:^State_Reader,node:^ast.Node,conditional:=true,when_arm:=false) {
-    mark,old:=len(r.locals),r.conditional
+state_scoped :: proc(r:^State_Reader,node:^ast.Node,conditional:=true) {
+    mark,old,exited:=len(r.locals),r.conditional,r.flow.exited
     r.conditional=old || conditional
-    if when_arm { state_when_arm(r,node) } else { state_walk(r,node) }
+    state_walk(r,node)
     resize(&r.locals,mark)
-    r.conditional=old
+    r.conditional,r.flow.exited=old,exited
 }
 
 state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt,scoped:=true) {
@@ -75,7 +76,11 @@ state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt,scoped:=true) {
     // when arm contributes its statements directly to the enclosing scope.
     new_scope:=scoped && !r.deferred
     saved,outer:=r.flow.deferred,r.flow.outer_deferred
+    pending:=r.flow.pending
     if new_scope { r.flow.outer_deferred=saved }
+    parent:=r.procedures
+    if scoped { state_predeclare(r,statements,parent) }
+    defer r.procedures=parent
     for stmt in statements {
         before:=r.returns
         state_walk(r,stmt)
@@ -83,6 +88,7 @@ state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt,scoped:=true) {
         // positive evidence of a guard, never a proof of unconditionality.
         if r.returns!=before { r.conditional=true }
     }
+    if scoped && pending!=r.flow.pending { state_alias_apply_defers(r,pending) }
     if new_scope { r.flow.deferred,r.flow.outer_deferred=saved,outer }
 }
 
@@ -94,6 +100,7 @@ state_when_arm :: proc(r:^State_Reader,stmt:^ast.Node) {
 }
 
 state_declare :: proc(r:^State_Reader,n:^ast.Value_Decl) {
+    if state_local_procedure(n)!=nil { return } // already bound at block entry
     // Initializers see the previous bindings, even for simultaneous shadows.
     one:[1]State_Value
     bindings:=one[:] if len(n.names)==1 else make([]State_Value,len(n.names))
@@ -227,9 +234,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         state_statements(r,n.stmts)
         resize(&r.locals,mark)
     case ^ast.Defer_Stmt:
-        old:=r.deferred; r.deferred=true
-        state_scoped(r,n.stmt,false)
-        r.deferred=old
+        state_alias_defer(r,n.stmt)
     case ^ast.If_Stmt:
         state_walk(r,n.init); state_walk(r,n.cond)
         state_alias_fork(r,n.body,n.else_stmt)

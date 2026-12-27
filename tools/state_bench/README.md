@@ -20,7 +20,7 @@ odin build tools/state_bench -o:speed -out:build/state-query
 ./build/state-query src --check-readonly
 ```
 
-Use the same target, defines and collections as the code under review. The host target is the default. Pass a separate `-define:NAME=VALUE` or `-collection:NAME=PATH` for each setting. Relative collection paths start at the source folder. For example, use `-collection:os=shared` for an OdinOs root containing `shared/abi`.
+Use the same target, defines and collections as the code under review. Omit `-target` to use the host. Run `odin build tools/state_bench -target:?` to list compiler targets. An unsupported target makes the driver exit with status 2 before analysis. Pass a separate `-define:NAME=VALUE` or `-collection:NAME=PATH` for each setting. Relative collection paths start at the source folder. For example, use `-collection:os=shared` for an OdinOs root containing `shared/abi`.
 
 ## Interpret the report
 
@@ -66,7 +66,7 @@ A line marked `via_alias` gives a path relative to the original input. For examp
 
 ### Check read-only contracts
 
-Use **Expect read-only** in the editor to [save an expectation](#saved-expectations) with a project. To put a contract in source, write `// odviser:readonly a, b` in the declaration's attached documentation. The names refer to inputs of that procedure, including grouped inputs. You can also use separate lines. Keep the comment next to the declaration or its attributes. Detached comments, block comments, strings and comments inside the body do not declare contracts.
+Use **Expect read-only** in the editor to [save an expectation](#saved-expectations) with a project. To put a contract in source, write `// odviser:readonly a, b` in the declaration's attached documentation. The names refer to inputs of that procedure, including grouped inputs. You can also use separate lines. Directives immediately above and below an attribute both count. Detached comments, block comments, strings and comments inside the body do not declare contracts.
 
 ```odin
 // odviser:readonly a, b
@@ -77,6 +77,8 @@ pair :: proc(a, b: ^int) {
 
 Here `a` verifies and `b` violates its contract. The solver always uses the inferred effects when analyzing callers. Even a verified helper can return an alias that a caller writes through later. The contract applies to writes through the named input during the call. Other arguments or globals may reach the same storage.
 
+A deferred assignment can change what a local points to when the block exits. The [alias examples](../../tests/fixtures/state_alias_control_flow/main.odin) show how the order of deferred assignments affects a later write. A cleanup registered by `@(deferred_in=finish)` runs in the caller's scope. In the [call examples](../../tests/fixtures/state_implicit_calls/main.odin), `begin` verifies and its caller `implicit_cleanup` violates the contract because `finish` writes through its input.
+
 | Status | How to interpret it |
 | --- | --- |
 | Verified | The input is inferred read-only in this scope. |
@@ -84,7 +86,7 @@ Here `a` verifies and `b` violates its contract. The solver always uses the infe
 | Unverified | A gap, analysis limit, unresolved condition, incomplete source or missing body prevents verification. |
 | Invalid | Inspect the comment for malformed syntax, a duplicate, an unknown name, an unsupported input or a non-procedure declaration. |
 
-Open **View → Read-only contracts** to review active declarations. **Needs review** hides verified rows. Open a row to inspect its evidence, or press **Ctrl+Enter** to open the comment or saved input. **Uses** links back to the comment from a parameter tab. Refresh after edits. Restored contract tabs wait for **Check read-only contracts**.
+Open **View → Read-only contracts** to review active declarations. **Needs review only** hides verified rows. Open a row to inspect its evidence, or press **Ctrl+Enter** to open the comment or saved input. **Uses** links back to the comment from a parameter tab. Refresh after edits. Restored contract tabs wait for **Check read-only contracts**.
 
 ```sh
 # This fixture intentionally exits with status 1.
@@ -122,7 +124,7 @@ The path is project-relative and uses forward slashes. The position is **one-bas
 
 Saving requires writable project metadata. Blank identifiers, nested procedure literals and external dependency declarations cannot be marked in the editor. If a source comment covers a saved input, the list counts it once and links to the comment. Removing the saved expectation leaves the source contract in force.
 
-The CLI reports saved checks outside the selected target, test filter or exclusion rules as `saved_outside_scope`. Those entries do not count toward active results. A malformed file or duplicate entry fails the check and blocks edits until corrected. The CLI only reads metadata. Include the file in CI explicitly if the repository ignores `.odviser/`. A missing file means there are no saved expectations.
+The CLI reports saved checks outside the selected target, test filter or exclusion rules as `saved_outside_scope`. This includes files the catalog excludes through Git ignore rules. Those entries do not count toward active results. A missing source file in scope makes its saved check **Invalid**. A malformed file or duplicate entry fails the check and blocks edits until corrected. The CLI only reads metadata. Include the file in CI explicitly if the repository ignores `.odviser/`. A missing metadata file means there are no saved expectations.
 
 ### Follow calls to a field
 

@@ -7,6 +7,104 @@ import "core:time"
 State_Argument :: struct { expr:^ast.Call_Expr, key:State_Parameter_Key, outputs:[]^State_Alias }
 State_Parameter_Call :: struct { expr:^ast.Call_Expr, callee:int }
 
+// A local procedure constant shadows package declarations and builtins
+// throughout its block. The catalog identifies its literal by source offset.
+state_local_procedure :: proc(n:^ast.Value_Decl) -> ^ast.Proc_Lit {
+    if n.is_mutable || len(n.names)!=1 || len(n.values)!=1 { return nil }
+    x:=ast.unparen_expr(n.values[0])
+    if x==nil { return nil }
+    lit,_:=x.derived.(^ast.Proc_Lit)
+    return lit
+}
+
+// Nested bodies are scanned independently. Preserve just the immutable
+// names available to a literal, including siblings declared after it.
+State_Procedure_Scope :: struct {
+    parent:^State_Procedure_Scope,
+    names:map[string]^Catalog_Entry,
+}
+
+state_predeclare :: proc(r:^State_Reader,statements:[]^ast.Stmt,parent:^State_Procedure_Scope,uncertain:=false) {
+    for stmt in statements {
+        if stmt==nil { continue }
+        #partial switch n in stmt.derived {
+        case ^ast.When_Stmt:
+            scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
+            choice:=body_when_choice(&scope,n.cond)
+            for arm,i in ([2]^ast.Stmt{n.body,n.else_stmt}) {
+                if arm==nil || i==0 && choice==.No || i==1 && choice==.Yes { continue }
+                children:=[]^ast.Stmt{arm}
+                if block,ok:=arm.derived.(^ast.Block_Stmt); ok { children=block.stmts }
+                state_predeclare(r,children,parent,uncertain || choice==.Unknown)
+            }
+        case ^ast.Value_Decl:
+            if n.is_mutable { continue }
+            if r.procedures==parent {
+                r.procedures=new(State_Procedure_Scope)
+                r.procedures.parent=parent
+            }
+            d:^Catalog_Entry
+            if lit:=state_local_procedure(n); lit!=nil {
+                r.b.literal_scopes[lit]=r.procedures
+                state_deferred_declaration(r.b,n)
+                if !uncertain && lit.type!=nil && !lit.type.generic {
+                    d=r.b.c.navigation.active[catalog_literal_key(r.entry.file,lit)]
+                }
+            }
+            // A generic, alias or unknown when arm must still block the
+            // outer declaration. Leave its calls unresolved.
+            for name in n.names { r.procedures.names[name_of(name)]=d }
+        }
+    }
+}
+
+// The implicit call belongs to the caller's scope. The annotated procedure's
+// own body may be read-only even if its cleanup writes through the arguments.
+State_Deferred_Call :: struct {
+    callback:^ast.Expr,
+    inputs,outputs,by_pointer:bool,
+}
+
+state_deferred_declaration :: proc(b:^State_Builder,n:^ast.Value_Decl) {
+    for attr in n.attributes { for elem in attr.elems {
+        f,ok:=elem.derived.(^ast.Field_Value)
+        if !ok { continue }
+        rule:=State_Deferred_Call{callback=f.value}
+        switch name_of(f.field) {
+        case "deferred_in": rule.inputs=true
+        case "deferred_out": rule.outputs=true
+        case "deferred_in_out": rule.inputs=true; rule.outputs=true
+        case "deferred_in_by_ptr": rule.inputs=true; rule.by_pointer=true
+        case "deferred_out_by_ptr": rule.outputs=true; rule.by_pointer=true
+        case "deferred_in_out_by_ptr": rule.inputs=true; rule.outputs=true; rule.by_pointer=true
+        case: continue
+        }
+        for x in n.values { b.deferred_calls[ast.unparen_expr(x)]=rule }
+    } }
+}
+
+// Inputs precede results in deferred_in_out. Resolve the callback where
+// the attribute is declared. Unsupported targets retain the Call gap.
+state_deferred_argument :: proc(r:^State_Reader,call:^ast.Call_Expr,helper:^Catalog_Entry,rule:State_Deferred_Call,slot:int) -> u32 {
+    if rule.by_pointer { return 0 }
+    scope:=State_Reader{b=r.b,entry=helper,procedures=r.b.literal_scopes[helper.value]}
+    target:=state_unshadowed(&scope,rule.callback)
+    if target==nil || target.kind!=.Procedure || target.body==nil || slot>=len(target.params) { return 0 }
+    append(&r.b.arguments,State_Argument{expr=call,key={target,slot}})
+    return u32(len(r.b.arguments))
+}
+
+state_deferred_results :: proc(r:^State_Reader,call:^ast.Call_Expr,helper:^Catalog_Entry,outputs:[]^State_Alias) {
+    rule:=r.b.deferred_calls[helper.value]
+    if !rule.outputs { return }
+    first:=len(helper.params) if rule.inputs else 0
+    for output,i in outputs {
+        if output==nil { continue }
+        id:=state_deferred_argument(r,call,helper,rule,first+i)
+        state_alias_link(r,output,nil,{token=call,kind=.Read,reason=.Call,call=id,via_alias=true,deferred=true,conditional=r.conditional})
+    }
+}
+
 // Match only a terminal operand to a formal. In f(g(p)), p belongs to g.
 // Compound expressions retain the walk's conservative escape handling.
 state_call_argument :: proc(r:^State_Reader,call:^ast.Call_Expr,target:^Catalog_Entry,arg:^ast.Expr,i:int) -> bool {
@@ -68,6 +166,14 @@ state_operand :: proc(r:^State_Reader,argument:State_Argument,expr:^ast.Expr,res
         id=u32(len(r.b.arguments))
     }
     state_parameter_use(r,v,kind,call=id)
+    if rule:=r.b.deferred_calls[argument.key.entry.value]; rule.inputs && (id!=0 || rule.by_pointer) {
+        // Most attributes capture the evaluated value. A by-pointer
+        // cleanup can also observe rebindings of the actual argument.
+        if rule.by_pointer { v.alias=state_alias_watch(r,v,source,delayed=true) }
+        old:=r.deferred; r.deferred=true; defer r.deferred=old
+        cleanup:=state_deferred_argument(r,argument.expr,argument.key.entry,rule,argument.key.position)
+        state_parameter_use(r,v,kind,.Call,call=cleanup)
+    }
 }
 
 // A caller may pass the address of a local value copy. Writes to that

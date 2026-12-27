@@ -4,7 +4,7 @@ Implementation `f7401ea` on `codex/state-explorer`. [Using the feature](../../..
 
 ## Workflow
 
-Open a parameter tab and click **Expect read-only**. Change a callee from reading the input to writing through it and refresh the index. The same input now shows **Contract violated**. **View → Read-only contracts → Needs review** leads to the call and the write. **Remove expectation** forgets the saved assertion. The procedure still shows its inferred mutation.
+Open a parameter tab and click **Expect read-only**. Change a callee from reading the input to writing through it and refresh the index. The same input now shows **Contract violated**. **View → Read-only contracts → Needs review only** leads to the call and the write. **Remove expectation** forgets the saved assertion. The procedure still shows its inferred mutation.
 
 - [Project metadata](../../../src/engine/state_expectations.odin) holds only relative filenames, package and procedure names, parameter names and one-based positions. Each edit reloads under a lock and publishes the complete file atomically. The CLI reads the same file without creating it.
 - The [desktop](../../../src/app/state_expectations.odin) loads expectations on the State worker and keeps the review separate from the immutable index. Saving or removing an expectation replaces only the review and updates open lists. No call edges, parameter proofs or source files change. A source contract and saved expectation on one input share a row. Removing the saved entry keeps the source contract.

@@ -69,8 +69,8 @@ reset :: proc() { second = {} }
         testing.expect(t,p.visible_sites==4 && len(p.rows)==6)
         testing.expect(t,memory_overview_click_text(a,state_test_panel,"Reads",true))
         testing.expect(t,p.filters.reads && p.visible_sites==5)
-        p.filters.local=false; state_filter_rows(p)
-        testing.expect(t,p.visible_sites==4)
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Include locals",true))
+        testing.expect(t,!p.filters.local && p.visible_sites==4)
         // A collapsed group and a different tab's filters must be independent.
         state_activate_row(a,p,0,false)
         testing.expect(t,len(p.rows)==3)
@@ -91,10 +91,30 @@ reset :: proc() { second = {} }
         second:=await_state(t,a)
         testing.expect(t,second.result.scope_label=="Global binding" && second.key.owner=="second" && second.result.writers==1)
         testing.expect(t,!second.filters.reads && second.filters.local)
+        ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+        testing.expect(t,map_test_text(a,"Direct sites") && map_test_text(a,"Diagnostics"))
+        testing.expect(t,!map_test_text(a,"Through calls") && !map_test_text(a,"Include locals"))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Initializers",true))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Diagnostics",true))
+        testing.expect(t,second.view==.Diagnostics && !map_test_text(a,"Initializers"))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Direct sites",true))
+        testing.expect(t,second.view==.Direct && second.filters.initializers && second.filters.writes)
         switch_editor_tab(a,active)
         for i in 0..<10 {
             service_state(a)
-            ui.begin(&a.ui); state_explorer_ui(a,p,420+f32(i)*80,720); ui.end(&a.ui)
+            width:=420+f32(i)*80
+            ui.begin(&a.ui); state_explorer_ui(a,p,a.graph_workspace.x+width,720); ui.end(&a.ui)
+            for label in ([]string{"Direct sites","Through calls","Diagnostics","Writes","Reads","Initializers","Address taken","Include locals"}) {
+                visible:=false
+                for cmd in a.ui.commands {
+                    text,ok:=cmd.variant.(ui.Command_Text)
+                    if !ok || text.str!=label { continue }
+                    visible=ui.contains(cmd.clip,text.pos) && text.pos.x+a.ui.text_width(text.font,label)<=cmd.clip.x+cmd.clip.w &&
+                        text.pos.y+a.ui.text_height(text.font)<=cmd.clip.y+cmd.clip.h
+                    break
+                }
+                testing.expectf(t,visible,"Missing or clipped %s at width %v",label,width)
+            }
         }
         testing.expect(t,state_page(a)==p && p.filters.reads && !p.filters.local && p.selected==1)
         testing.expect(t,a.state_explorer.builds==1 && a.state_explorer.queries==2)
@@ -135,6 +155,38 @@ reset :: proc() { second = {} }
         refresh_index(a)
         p=await_state(t,a)
         testing.expect(t,p.error!="" && len(p.result.occurrences)==0 && len(p.rows)==0)
+    }
+
+    @test
+    state_scope_change_clears_active_and_parked_previews :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        source :: "package probe\nRow :: struct { value:int }\n"
+        a,file:=state_fixture(t,source); defer switch_test_close(a)
+        original:=a.tabs.active
+        a.include_tests=true; catalog_visibility_changed(a)
+        for _ in 0..<2 {
+            switch_editor_tab(a,original)
+            state_request(a,{file=file,offset=strings.index(source,"value:int")}); service_editor_tab_request(a)
+            p:=await_state(t,a)
+            if !testing.expect(t,p!=nil && p.result.writers==1 && len(p.rows)==2) { return }
+            state_press(a,.DOWN); state_press(a,.RETURN)
+            ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+            testing.expect(t,strings.has_suffix(a.source_location.file,"extra_test.odin") && len(a.source_history.entries)==1)
+            testing.expect(t,map_test_text(a,"test_only",false))
+        }
+        a.include_tests=false; catalog_visibility_changed(a)
+        for i in ([2]int{original+2,original+1}) {
+            switch_editor_tab(a,i)
+            p:=await_state(t,a)
+            if !testing.expect(t,p!=nil && p.result.status==.Ready && p.result.writers==0) { return }
+            ui.begin(&a.ui); state_explorer_ui(a,p,a.graph_workspace.x+420,720); ui.end(&a.ui)
+            testing.expect(t,map_test_text(a,"No direct writes found in this scope") && !map_test_text(a,"test_only",false))
+            testing.expect(t,!a.source_view_content.available && a.source_location.file=="" && a.source_text=="")
+            testing.expect(t,len(a.source_history.entries)==0 && a.source_document_buffer==nil && a.source_text_buffer==nil)
+        }
+        switch_editor_tab(a,original)
+        testing.expect(t,a.source_view_content.file==file && a.source_text==source)
     }
 
     @test
@@ -216,12 +268,27 @@ reset :: proc() { second = {} }
         ui.input_key_up(&a.ui,.RETURN)
         service_editor_tab_request(a)
         testing.expect(t,a.source_view_target_line==5 && state_page(a)==p)
-        p.filters.writes=false; state_filter_rows(p)
-        testing.expect(t,len(p.rows)==0)
-        p.filters.addresses=true; state_filter_rows(p)
-        testing.expect(t,len(p.rows)==2 && p.visible_sites==1)
-        p.filters.gaps=true; state_filter_rows(p)
-        testing.expect(t,len(p.rows)==0)
+        testing.expect(t,a.ui.focus_id!=0 && editor_shortcuts_available(a))
+        // Shift+Tab from the result list reaches each filter in reverse order.
+        ui.input_key_down(&a.ui,.SHIFT)
+        for _ in 0..<5 {
+            ui.begin(&a.ui,tab=true); state_test_panel(a); ui.end(&a.ui)
+        }
+        ui.input_key_up(&a.ui,.SHIFT)
+        state_press(a,.SPACE)
+        testing.expect(t,!p.filters.writes && len(p.rows)==0 && map_test_text(a,"Select an access type",false))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Address taken",true))
+        testing.expect(t,p.filters.addresses && len(p.rows)==2 && p.visible_sites==1)
+        state_press(a,.DOWN)
+        testing.expect_value(t,p.selected,1)
+        saved:=p.filters
+        for _ in 0..<2 {
+            testing.expect(t,memory_overview_click_text(a,state_test_panel,"Diagnostics",true))
+            testing.expect(t,p.view==.Diagnostics && len(p.rows)==0)
+        }
+        testing.expect(t,!map_test_text(a,"Writes") && !map_test_text(a,"Include locals"))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Direct sites",true))
+        testing.expect(t,p.view==.Direct && p.filters==saved && p.visible_sites==1 && p.selected==1)
     }
 
     @test
@@ -255,7 +322,7 @@ observe :: proc(r:Row, unknown:^Missing) {
         ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
         testing.expect(t,map_test_text(a,"No direct writes found in this scope"))
         testing.expect(t,map_test_text(a,"Missing collection: absent",false))
-        p.filters.gaps=true; state_filter_rows(p)
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Diagnostics",true))
         if !testing.expect(t,len(p.rows)>=2 && p.rows[0].kind==.Candidate) { return }
         state_activate_row(a,p,0,false); service_editor_tab_request(a)
         testing.expect(t,a.source_location.file==file && a.source_view_target_line==6)
@@ -298,6 +365,59 @@ forward :: proc(r:^Row) { test_only(r) }
         ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
         ui.input_key_up(&a.ui,key)
         service_editor_tab_request(a)
+    }
+
+    @test
+    state_input_alias_chains :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        source :: `package probe
+Row :: struct { value:int }
+Ptr :: ^Row
+Alias :: Ptr
+Slice :: []int
+Values :: Slice
+edit :: proc(arg:Alias, items:Values, copy:Row) {
+    arg.value = items[0] + copy.value
+}
+`
+        a,file:=state_fixture(t,source); defer switch_test_close(a)
+        d:=state_input_entry(a,"edit")
+        if !testing.expect(t,d!=nil) { return }
+        source_symbol_pointer(a,7,strings.index(source,"arg:Alias"),"arg",true)
+        testing.expect_value(t,a.state_explorer.menu.parameter,e.State_Parameter_Key{d,0})
+        close_popup(a)
+        testing.expect_value(t,state_source_input(a,file,strings.index(source,"items:Values")),e.State_Parameter_Key{d,1})
+        testing.expect(t,state_source_input(a,file,strings.index(source,"copy:Row")).entry==nil)
+        a.view_mode=.VisualCode; open_procedure_root(a,d)
+        ui.begin(&a.ui); state_test_inputs(a); ui.end(&a.ui)
+        testing.expect(t,map_test_text(a,"arg") && map_test_text(a,"items") && !map_test_text(a,"copy"))
+        if !testing.expect(t,memory_overview_click_text(a,state_test_inputs,STATE_INPUT_ACTION,true)) { return }
+        testing.expect(t,a.state_explorer.build==nil)
+        service_editor_tab_request(a)
+        p:=await_state(t,a)
+        testing.expect(t,p!=nil && p.inputs.parameter!=nil && p.inputs.effect==.Direct)
+    }
+
+    @test
+    state_input_imported_aliases_before_syntax :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        root:=test_project_path(t,"state-aliases")
+        model:=e.join_path(root,"model")
+        testing.expect(t,os.make_directory_all(model)==nil)
+        testing.expect(t,os.write_entire_file(e.join_path(model,"types.odin"),"package model\nPtr :: ^int\nRef :: Ptr\n")==nil)
+        testing.expect(t,os.write_entire_file(e.join_path(root,"alias.odin"),"package probe\nimport m \"model\"\nAlias :: m.Ref\n")==nil)
+        testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),"package probe\nedit :: proc(p:Alias) { p^ = 3 }\n")==nil)
+        config:=e.Config{}
+        cache:=e.index_cache_path(root)
+        _=e.build_catalog(root,&config,cache_path=cache)
+        c:e.Catalog; syntax:e.Catalog_Syntax
+        e.build_catalog_into(&c,root,&config,nil,cache,&syntax)
+        d:=c.navigation.names[{c.root,"edit"}]
+        if !testing.expect(t,c.syntax_pending && d!=nil && len(d.params)==1) { return }
+        testing.expect(t,state_input_candidate(&c,d,d.params[0].type_name))
+        testing.expect(t,c.syntax_pending && d.value==nil)
     }
 
     @test
@@ -437,7 +557,9 @@ update :: proc(r:^Row) {
         p:=await_state(t,a)
         if !testing.expect(t,p.result.writers==1 && p.visible_sites==1 && p.inputs.callers.status!=.Ready) { return }
         testing.expect(t,memory_overview_click_text(a,state_test_panel,"Through calls",true))
-        if !testing.expect(t,p.inputs.through && len(p.rows)==2 && p.result.writers==1 && p.visible_sites==0) { return }
+        if !testing.expect(t,p.view==.Calls && len(p.rows)==2 && p.result.writers==1 && p.visible_sites==0) { return }
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Through calls",true))
+        testing.expect(t,p.view==.Calls && !map_test_text(a,"Reads") && !map_test_text(a,"Include locals"))
         for r in p.rows {
             testing.expect(t,r.kind==.Caller && p.inputs.callers.examples[r.index].hops[0].parameter.key.entry.name!="other")
         }
@@ -445,8 +567,14 @@ update :: proc(r:^Row) {
         caller:=await_state(t,a)
         testing.expect(t,caller.inputs.parameter!=nil && caller.inputs.effect==.Indirect && a.state_explorer.builds==1)
         switch_editor_tab(a,a.tabs.active-1)
-        state_through_calls(p)
-        testing.expect(t,!p.inputs.through && p.visible_sites==1 && p.result.writers==1)
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Diagnostics",true))
+        testing.expect(t,p.view==.Diagnostics)
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Direct sites",true))
+        testing.expect(t,p.view==.Direct && p.visible_sites==1 && p.result.writers==1)
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Through calls",true))
+        refresh_index(a)
+        p=await_state(t,a)
+        testing.expect(t,p.view==.Calls && p.inputs.callers.status==.Ready && len(p.rows)==2)
     }
 
     @test
@@ -569,13 +697,13 @@ update :: proc(r:^Row) {
         state_request(a,{file=file,offset=strings.index(source,"value:int")}); service_editor_tab_request(a)
         p:=await_state(t,a)
         field_tab:=a.tabs.active
-        state_through_calls(p)
+        state_select_view(p,.Calls)
         found:=p.inputs.callers
         if !testing.expect(t,found.inputs==1 && len(p.rows)==2 && p.result.writers==1) { return }
         _,first:=state_row_text(p,p.rows[0])
         _,second:=state_row_text(p,p.rows[1])
         testing.expect(t,strings.contains(first,"write:5:") && strings.contains(second,"write:6:"))
-        state_through_calls(p); state_through_calls(p)
+        state_select_view(p,.Direct); state_select_view(p,.Calls)
         testing.expect(t,&found.examples[0]==&p.inputs.callers.examples[0])
         state_press(a,.DOWN)
         state_press(a,.RETURN)

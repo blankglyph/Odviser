@@ -131,6 +131,11 @@ state_project_contracts :: proc(index:^State_Index,stop:^bool=nil) -> State_Cont
         skipped[item.file]=source_exclusion(c.analysis_settings.exclusions,c.root,path,scope=c.test_scope)!=.None ||
             !index.scope.include_tests && source_is_test(path,c.root,c.test_scope) ||
             file!=nil && !c.file_activity[file]
+        // Catalogs with Git filtering omit ignored files and entire subtrees.
+        // Use the generation's snapshot so a removed file still reports Invalid.
+        when #defined(git_ignored) {
+            if file==nil && git_ignored(c.git_ignore,path) { skipped[item.file]=true }
+        }
         if skipped[item.file] || file==nil { continue }
         for d in c.navigation.file_entries[file] {
             if stop!=nil && sync.atomic_load(stop) { return {problem="Cancelled"} }

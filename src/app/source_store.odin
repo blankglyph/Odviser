@@ -65,13 +65,13 @@ source_text_within :: proc(s,text:string) -> bool {
     return item>=start && item+uintptr(len(text))<=start+uintptr(len(s))
 }
 
-clear_source_text :: proc(a:^Editor) {
+clear_source_text :: proc(a:^Editor_Tab_Content) {
     a.source_text=""
     source_buffer_release(&a.source_text_buffer)
 }
 
-// Release every Source reference the editor holds, e.g. at exit.
-release_source_state :: proc(a:^Editor) {
+// Live and parked tabs own the same references to Source buffers.
+release_source_state :: proc(a:^Editor_Tab_Content) {
     source_history_clear(&a.source_history)
     clear_source_text(a)
     a.source_document={}

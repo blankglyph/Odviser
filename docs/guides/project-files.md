@@ -21,9 +21,9 @@ A folder picked in the editor or passed on the command line opens at the selecte
 | Project | `.odviser/workspace.json` or `.odviser/exploration-workspace.json` | **Save**, closing Odviser, and switching projects record open tabs and their active views, filters, and positions, along with Explorer and panel settings. Tabs reopen from the current source index. |
 | Project | `.odviser/cache/` | `index.bin` holds the base index. Edits update `index.bin.changes` and write changed file records under `index.bin.records/`. Unchanged reopens write nothing. Deleting the cache directory makes the next index rebuild it. [Base format](../../src/engine/index_cache.odin) · [Incremental saves](../../src/engine/index_changes.odin) |
 | Project | `.odviser/analysis-exclusions.json` | File, directory, and test exclusions. An exclusion change saves immediately. |
-| Project | `.odviser/readonly.json` | [Read-only expectations](../../tools/state_bench/README.md#saved-expectations) for procedure inputs. The editor saves each change immediately. |
 | Project | `.odviser/cache/memory.bin` or `memory-tests.bin` | Rebuildable Memory Overview snapshots. |
 | Project | `.odviser/memory-reviews/`, `memory-*.json`, `memory-*.md`, `tracking-snapshot.json` | Finding decisions, exported reports, and the imported tracking snapshot. |
+| Project | `.odviser/readonly.json` | [Read-only expectations](../../tools/state_bench/README.md#saved-expectations) for procedure inputs. The editor saves each change immediately. |
 | OS user settings folder for Odviser | `window.json`, `memory-preload.txt`, `memory-investigation-view.txt` | App-wide window and memory preferences. |
 | OS user settings folder for Odviser | `recent-projects.json` | The ten most recently opened project paths. The newest entry is the default at launch. |
 

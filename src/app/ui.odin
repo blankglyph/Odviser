@@ -1272,6 +1272,13 @@ splitters :: proc(a:^Editor,w,h:f32) {
     }
     if gfx.mouse_released(.LEFT) { a.splitter=.None }
 }
+// State Explorer keeps keyboard focus while browsing rows and filters.
+// Text inputs, including Find, still own their editing shortcuts.
+editor_shortcuts_available :: proc(a:^Editor) -> bool {
+    if a.popup!=.None { return false }
+    return a.ui.focus_id==0 || state_page(a)!=nil && a.ui.editor.id==0 && !a.source_find.focus
+}
+
 ui_frame :: proc(a:^Editor) {
     profile_begin(a)
     if gfx.input_cancelled() {
@@ -1299,12 +1306,12 @@ ui_frame :: proc(a:^Editor) {
     service_source_scan(a,gfx.focused())
     if a.process_job!=nil && !a.process_reported && e.job_done(a.process_job) { a.process_reported=true; set_status(a,"Process finished with exit status %d",a.process_job.exit_code); if len(a.process_job.diagnostics)>0 { a.source_tab=1 } }
     ctrl:=gfx.key_down(.LCTRL)||gfx.key_down(.RCTRL)
-    if ctrl && a.ui.focus_id==0 && a.popup==.None && gfx.key_pressed(.O) { main_menu_run(a,.Open) }
-    if ctrl && a.ui.focus_id==0 && a.popup==.None {
+    if ctrl && editor_shortcuts_available(a) && gfx.key_pressed(.O) { main_menu_run(a,.Open) }
+    if ctrl && editor_shortcuts_available(a) {
         if gfx.key_pressed(.S) { main_menu_run(a,.Save) }
         if gfx.key_pressed(.Z) || gfx.key_pressed(.Y) { menu_history_step(a,gfx.key_pressed(.Y) || gfx.key_down(.LSHIFT) || gfx.key_down(.RSHIFT)) }
     }
-    if gfx.key_pressed(.F5) && a.ui.focus_id==0 && a.popup==.None { start_compiler(a,.Build,true) }
+    if gfx.key_pressed(.F5) && editor_shortcuts_available(a) { start_compiler(a,.Build,true) }
     if gfx.key_pressed(.ESCAPE) && a.popup!=.None && a.ui.autoscroll.target==nil && !(a.popup==.MainMenu && a.main_menu.recent_open) { close_popup(a) }
     input_controls(&a.ui)
     a.reset_timeline_resize_cursor=false
@@ -1313,12 +1320,13 @@ ui_frame :: proc(a:^Editor) {
     // A click in the Explorer leaves the pointer over the tree. Let plain Tab
     // return immediately, while focused controls keep their keyboard navigation.
     cycle_tabs:=gfx.key_pressed(.TAB) && gfx.key_press_modifiers(.TAB).ctrl
-    parent_tab:=!cycle_tabs && gfx.key_pressed(.TAB) && a.view_mode==.VisualCode && !popup_at_start && modal==nil &&
+    state_active:=state_page(a)!=nil
+    parent_tab:=!cycle_tabs && !state_active && gfx.key_pressed(.TAB) && a.view_mode==.VisualCode && !popup_at_start && modal==nil &&
         a.ui.focus_id==0 && !ctrl && .SHIFT not_in a.ui.key_down_bits && .ALT not_in a.ui.key_down_bits &&
         (len(a.navigation)>0 || a.viewing && a.body_entry_key!="")
     if parent_tab { cancel_canvas_gesture(a); go_parent(a) }
     tab:=gfx.key_pressed(.TAB) && !cycle_tabs && !parent_tab && a.popup!=.ExplorerMenu && a.popup!=.MainMenu &&
-        (modal!=nil || a.ui.focus_id!=0 || !gfx.contains(gfx.mouse_position(),a.canvas))
+        (state_active || modal!=nil || a.ui.focus_id!=0 || !gfx.contains(gfx.mouse_position(),a.canvas))
     allow_autoscroll:=gfx.focused() && !gfx.input_cancelled() && a.splitter==.None && a.open_project_at==""
     ui.begin(&a.ui,modal,tab,gfx.seconds(),allow_autoscroll)
     explorer_context_menu_capture_input(a)

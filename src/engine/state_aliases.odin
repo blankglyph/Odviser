@@ -38,9 +38,24 @@ State_Alias_Watch :: struct {
     value:^State_Alias,
     next:^State_Alias_Watch,
 }
+State_Alias_Rebind :: struct {
+    slot:int,
+    offset:int,
+    value:^State_Alias,
+    at:^ast.Node,
+    optional:bool,
+    next:^State_Alias_Rebind,
+}
+State_Alias_Defer :: struct {
+    locals:int,
+    changed:^State_Alias_Rebind,
+}
 State_Alias_Flow :: struct {
     first,last:^State_Alias_Fact,
     watches,deferred,outer_deferred:^State_Alias_Watch,
+    registering:^State_Alias_Defer,
+    pending:^State_Alias_Rebind,
+    exited:bool,
     loop:State_Alias_Loop,
     cases:^State_Alias_Cases,
 }
@@ -230,14 +245,65 @@ state_alias_watch :: proc(r:^State_Reader,v:State_Value,at:^ast.Node,delayed:=fa
     return state_alias_merge(r,v.alias,watch.value,at)
 }
 
-state_alias_assign :: proc(r:^State_Reader,i:int,value:^State_Alias,at:^ast.Node) {
+// Visit each deferred statement once. Its own assignments can affect later
+// expressions inside it, but ordinary code continues with the old bindings.
+// Only save slots that actually change, including an assignment to nil.
+state_alias_defer :: proc(r:^State_Reader,stmt:^ast.Stmt) {
+    outer,previous:=r.flow.registering,r.deferred
+    registration:=State_Alias_Defer{locals=len(r.locals)}
+    r.flow.registering=&registration
+    r.deferred=true
+    state_scoped(r,stmt,false)
+    r.flow.registering,r.deferred=outer,previous
+    for b:=registration.changed; b!=nil; {
+        v:=&r.locals[b.slot]
+        v.alias,b.value=b.value,v.alias
+        next:=b.next
+        b.next=r.flow.pending
+        r.flow.pending=b
+        b=next
+    }
+}
+
+state_alias_assign :: proc(r:^State_Reader,i:int,value:^State_Alias,at:^ast.Node,exiting:=false) {
     v:=&r.locals[i]
+    if d:=r.flow.registering; d!=nil && i<d.locals {
+        b:=d.changed
+        for b!=nil && b.slot!=i { b=b.next }
+        if b==nil {
+            b=new(State_Alias_Rebind,r.b.aliases)
+            b^={slot=i,offset=v.offset,value=v.alias,at=at,next=d.changed}
+            d.changed=b
+        }
+        b.optional=b.optional || r.conditional
+    }
     for head in ([2]^State_Alias_Watch{r.flow.watches,r.flow.deferred}) {
         for w:=head; w!=nil; w=w.next {
             if w.offset==v.offset { state_alias_link(r,value,w.value,{token=at}) }
         }
+        // Earlier defers already observed this assignment at registration.
+        // Later ones execute before it. Only saved addresses still need it.
+        if exiting { break }
     }
-    v.alias=state_alias_merge(r,v.alias,value,at) if r.deferred else value
+    v.alias=value
+}
+
+// The last registered defer runs first. A conditional assignment can leave
+// the binding in place, including changes made after registration.
+state_alias_apply_defers :: proc(r:^State_Reader,end:^State_Alias_Rebind) {
+    for b:=r.flow.pending; b!=end; b=b.next {
+        if b.slot>=len(r.locals) || r.locals[b.slot].offset!=b.offset {
+            state_alias_link(r,b.value,nil,{token=b.at,reason=.Unsupported,via_alias=true})
+            continue
+        }
+        value:=b.value
+        if b.optional { value=state_alias_merge(r,r.locals[b.slot].alias,value,b.at) }
+        state_alias_assign(r,b.slot,value,b.at,exiting=true)
+        // A return, break or continue already left this path. Saved
+        // addresses can see the new value, but fallthrough cannot.
+        if r.flow.exited { r.locals[b.slot].alias=nil }
+    }
+    r.flow.pending=end
 }
 
 // Only a top-level reference expression transfers an origin. Nested uses
@@ -334,10 +400,51 @@ state_alias_save :: proc(r:^State_Reader) -> []^State_Alias {
 
 state_alias_fork :: proc(r:^State_Reader,body,other:^ast.Stmt,when_arms:=false) {
     before:=state_alias_save(r)
-    state_scoped(r,body,when_arm=when_arms)
+    mark,old,exited:=len(r.locals),r.conditional,r.flow.exited
+    r.conditional=true
+    left:[]State_Value
+    if when_arms {
+        state_when_arm(r,body)
+        if len(before)>0 { left=slice.clone(r.locals[mark:],r.b.aliases) }
+    } else { state_walk(r,body) }
+    resize(&r.locals,mark)
+    left_exited:=r.flow.exited
+    r.flow.exited=exited
     for &v,i in before { v,r.locals[i].alias=r.locals[i].alias,v }
-    state_scoped(r,other,when_arm=when_arms)
+    if when_arms { state_when_arm(r,other) } else { state_walk(r,other) }
+    r.flow.exited=left_exited && r.flow.exited
     for v,i in before { r.locals[i].alias=state_alias_merge(r,v,r.locals[i].alias,body) }
+    if when_arms && len(before)>0 && (len(left)>0 || len(r.locals)>mark) {
+        state_when_bindings(r,mark,left,body)
+    } else { resize(&r.locals,mark) }
+    r.conditional=old
+}
+
+// A when arm declares names in its enclosing block. Keep both possible
+// origins for a compatible binding. Where the arms disagree, don't invent a
+// common type or let an unresolved name silently verify an escaped input.
+state_when_bindings :: proc(r:^State_Reader,mark:int,left:[]State_Value,at:^ast.Node) {
+    names:=make(map[string]int,len(left),r.b.aliases)
+    for v,i in left { names[v.path]=i }
+    count:=mark
+    for v in r.locals[mark:] {
+        if i,ok:=names[v.path]; ok && state_same_storage_type(v.typ,left[i].typ) && v.using_fields==left[i].using_fields {
+            joined:=v
+            joined.alias=state_alias_merge(r,left[i].alias,v.alias,at)
+            for head in ([2]^State_Alias_Watch{r.flow.watches,r.flow.deferred}) {
+                for w:=head; w!=nil; w=w.next {
+                    if w.offset==left[i].offset { w.offset=v.offset }
+                }
+            }
+            left[i].alias=nil
+            r.locals[count]=joined
+            count+=1
+        } else {
+            state_alias_link(r,v.alias,nil,{token=v.token,reason=.Unsupported,via_alias=true})
+        }
+    }
+    for v in left { state_alias_link(r,v.alias,nil,{token=v.token,reason=.Unsupported,via_alias=true}) }
+    resize(&r.locals,count)
 }
 
 // All iterations share a header value for each local. The entry and back
@@ -346,6 +453,7 @@ state_alias_fork :: proc(r:^State_Reader,body,other:^ast.Stmt,when_arms:=false) 
 State_Alias_Loop :: struct {
     header,breaks,continues:[]^State_Alias,
     outer_cases:^State_Alias_Cases,
+    outer_pending:^State_Alias_Rebind,
 }
 
 state_alias_loop_begin :: proc(r:^State_Reader,at:^ast.Node) -> State_Alias_Loop {
@@ -358,7 +466,7 @@ state_alias_loop_begin :: proc(r:^State_Reader,at:^ast.Node) -> State_Alias_Loop
         state_alias_link(r,v.alias,value,{token=at})
         v.alias=value
     }
-    r.flow.loop={header=header,outer_cases=r.flow.cases}
+    r.flow.loop={header=header,outer_cases=r.flow.cases,outer_pending=r.flow.pending}
     r.flow.cases=nil
     return outer
 }
@@ -367,6 +475,7 @@ state_alias_loop_begin :: proc(r:^State_Reader,at:^ast.Node) -> State_Alias_Loop
 // the loop post statement, while a break goes straight to the exit.
 state_alias_exit :: proc(r:^State_Reader) {
     if r.first_parameter==len(r.b.parameters) { return }
+    r.flow.exited=true
     for &v in r.locals { v.alias=nil }
 }
 
@@ -376,15 +485,30 @@ state_alias_branch :: proc(r:^State_Reader,n:^ast.Node,token:string,labeled:bool
         for v in r.locals {
             if v.alias!=nil { state_alias_link(r,v.alias,nil,{token=n,reason=.Unsupported,via_alias=true}) }
         }
+        for b:=r.flow.pending; b!=nil; b=b.next {
+            state_alias_link(r,b.value,nil,{token=n,reason=.Unsupported,via_alias=true})
+        }
         return
     }
     loop:=&r.flow.loop
     exits:=&loop.breaks
+    outer:=loop.outer_pending
     if token=="continue" || token=="or_continue" { exits=&loop.continues }
-    else if r.flow.cases!=nil { exits=&r.flow.cases.after }
+    else if r.flow.cases!=nil { exits=&r.flow.cases.after; outer=r.flow.cases.outer_pending }
     if exits^==nil { exits^=make([]^State_Alias,len(loop.header),r.b.aliases) }
-    for &v,i in exits^ { v=state_alias_merge(r,v,r.locals[i].alias,n) }
-    // The success path of an or_break/or_continue keeps the current bindings.
+    // Only defers inside the scopes being left run on the branch. Keep
+    // the success path of an or_break/or_continue untouched.
+    leaving:[]^State_Alias
+    if r.flow.pending!=outer {
+        leaving=state_alias_save(r)
+        for b:=r.flow.pending; b!=outer; b=b.next {
+            if b.slot>=len(exits^) || r.locals[b.slot].offset!=b.offset { continue }
+            leaving[b.slot]=state_alias_merge(r,leaving[b.slot],b.value,b.at) if b.optional else b.value
+        }
+    }
+    for &v,i in exits^ {
+        v=state_alias_merge(r,v,leaving[i] if leaving!=nil else r.locals[i].alias,n)
+    }
     if token=="break" || token=="continue" { state_alias_exit(r) }
 }
 
@@ -406,15 +530,17 @@ state_alias_loop_end :: proc(r:^State_Reader,at:^ast.Node,outer:State_Alias_Loop
 
 State_Alias_Cases :: struct {
     before,after:[]^State_Alias,
+    outer_pending:^State_Alias_Rebind,
     has_default:bool,
 }
 
 state_alias_cases :: proc(r:^State_Reader) -> State_Alias_Cases {
     saved:=state_alias_save(r)
-    return {before=saved,after=make([]^State_Alias,len(saved),r.b.aliases)}
+    return {before=saved,after=make([]^State_Alias,len(saved),r.b.aliases),outer_pending=r.flow.pending}
 }
 
 state_alias_case :: proc(r:^State_Reader,c:^State_Alias_Cases,arm:^ast.Case_Clause) {
+    r.flow.exited=false
     if len(arm.list)==0 { c.has_default=true }
     for v,i in c.before {
         c.after[i]=state_alias_merge(r,c.after[i],r.locals[i].alias,arm)

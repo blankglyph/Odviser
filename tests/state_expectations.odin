@@ -1,5 +1,6 @@
 package acceptance
 
+import "base:intrinsics"
 import "core:mem"
 import "core:os"
 import "core:strings"
@@ -119,6 +120,47 @@ scalar :: proc(p:int) {}
             }
         }
     }
+}
+
+@test
+state_saved_input_scope :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"saved-input-scope")
+    cache_test_write(t,root,"main.odin","package probe\n")
+    cache_test_write(t,root,"hidden.odin","package probe\nread :: proc(p:^int) { _=p^ }\n")
+    cache_test_write(t,root,".gitignore","hidden.odin\n")
+    item:=e.State_Expectation{"hidden.odin","probe","read","p",1}
+    testing.expect_value(t,e.save_state_expectation(root,{},item,true),"")
+    cfg:=e.Config{}
+    check :: proc(t:^testing.T,root:string,cfg:^e.Config,skipped,verified,invalid:int) {
+        c:=e.build_catalog(root,cfg)
+        idx:=e.build_state_index(&c)
+        review:=e.state_project_contracts(&idx)
+        testing.expect_value(t,review.skipped,skipped)
+        testing.expect_value(t,review.counts[.Verified],verified)
+        testing.expect_value(t,review.counts[.Invalid],invalid)
+        report,ok:=e.state_contract_report(&idx)
+        testing.expect(t,ok==(invalid==0) && strings.contains(report,"saved_outside_scope=1")==(skipped==1))
+    }
+    when intrinsics.type_has_field(e.Analysis_Exclusions,"include_git_ignored") {
+        // A custom TMPDIR can be inside an ignored build directory. Use a
+        // separate worktree so only this fixture's ignore rules apply.
+        c:=e.Catalog{root=root}
+        inputs:=e.C_Inputs{catalog=&c}
+        probes:=e.c_probes(&inputs)
+        if git:=e.c_tool(&probes,"git"); git!="" {
+            _=e.c_probe(&probes,git,{"init","-q","--template=",root})
+            check(t,root,&cfg,1,0,0)
+        }
+        cfg.exclusions.include_git_ignored=true
+    }
+    check(t,root,&cfg,0,1,0)
+    cfg.exclusions.paths=[]string{"./hidden.odin"}
+    check(t,root,&cfg,1,0,0)
+    cfg.exclusions.paths=nil
+    testing.expect(t,os.remove(e.join_path(root,"hidden.odin"))==nil)
+    check(t,root,&cfg,0,0,1)
 }
 
 @test

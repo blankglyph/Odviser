@@ -13,7 +13,6 @@ State_Input_View :: struct {
     effect:e.State_Parameter_Effect,
     traces:[e.State_Parameter_Effect]e.State_Parameter_Explanation,
     uses:bool,
-    through:bool,
     callers:e.State_Field_Examples,
 }
 
@@ -146,19 +145,6 @@ state_path_text :: proc(path:[]e.State_Parameter_Step) -> string {
         }
     }
     return strings.to_string(b)
-}
-
-// Cache only in the field tab. Refresh clears the rows and examples together.
-state_through_calls :: proc(p:^State_Page) {
-    v:=&p.inputs
-    if v.callers.status!=.Ready {
-        context.allocator=mem.dynamic_arena_allocator(&p.arena)
-        v.callers=e.state_field_examples(v.index,p.result.target)
-        if v.callers.status!=.Ready { return }
-    }
-    v.through=!v.through
-    p.filters.gaps=false
-    state_filter_rows(p)
 }
 
 // The alias evidence is just a byte offset in the declaring procedure. Only

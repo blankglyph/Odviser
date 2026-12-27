@@ -13,14 +13,21 @@ STATE_INPUT_ACTION :: "Analyze parameter"
 // A cheap signature check can offer the action on a cached catalog. A badge
 // is always sourced from the completed analysis, never from this hint.
 state_input_candidate :: proc(c:^e.Catalog,d:^e.Catalog_Entry,name:string) -> bool {
-    typ:=strings.trim_space(name)
-    if strings.has_prefix(typ,"^") || strings.has_prefix(typ,"[]") { return true }
-    pkg:=d.package_path
-    local,sep,member:=strings.partition(typ,".")
-    if sep!="" { pkg=c.navigation.body_imports[{d.file,local}]; typ=member }
-    entry:=c.navigation.names[{pkg,typ}]
-    return entry!=nil && entry.kind==.Type &&
-        (strings.has_prefix(entry.members,"^") || strings.has_prefix(entry.members,"[]"))
+    // Each alias uses its own file's imports. Bound the walk like state_type
+    // so malformed cycles cannot stall Inspector or force syntax attachment.
+    scope,typ:=d,name
+    for _ in 0..<64 {
+        typ=strings.trim_space(typ)
+        if strings.has_prefix(typ,"^") || strings.has_prefix(typ,"[]") { return true }
+        if typ=="" || strings.contains_any(typ,":{(") { return false }
+        pkg:=scope.package_path
+        local,sep,member:=strings.partition(typ,".")
+        if sep!="" { pkg=c.navigation.body_imports[{scope.file,strings.trim_space(local)}]; typ=strings.trim_space(member) }
+        scope=c.navigation.names[{pkg,typ}]
+        if scope==nil || scope.kind!=.Type { return false }
+        typ=scope.members
+    }
+    return false
 }
 
 state_source_input :: proc(a:^Editor,file:string,offset:int) -> e.State_Parameter_Key {
@@ -116,7 +123,31 @@ state_input_controls :: proc(a:^Editor,d:^e.Catalog_Entry) {
     }
 }
 
-state_input_header :: proc(a:^Editor,p:^State_Page) {
+State_Input_Tabs :: struct {
+    labels:[4]string,
+    effects:[4]e.State_Parameter_Effect,
+    count,active:int,
+}
+
+state_input_tabs :: proc(v:^State_Input_View) -> (tabs:State_Input_Tabs) {
+    param:=v.parameter
+    if param==nil { return }
+    tabs.labels[0]="Uses"
+    tabs.effects[0]=param.effect
+    tabs.count=1
+    available:=[3]bool{param.direct!=0,param.indirect.use!=0 || v.traces[.Indirect].status==.Ready,param.proof[.Unknown].use!=0}
+    labels:=[3]string{"Direct write","Through calls","Unknown"}
+    for effect,i in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
+        if !available[i] { continue }
+        if !v.uses && v.effect==effect { tabs.active=tabs.count }
+        tabs.labels[tabs.count]=labels[i]
+        tabs.effects[tabs.count]=effect
+        tabs.count+=1
+    }
+    return
+}
+
+state_input_header :: proc(a:^Editor,p:^State_Page,tabs:^State_Input_Tabs) {
     ctx:=&a.ui
     v:=&p.inputs; param:=v.parameter
     d:=param.key.entry
@@ -143,6 +174,10 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     }
     if button(ctx,"Refresh") { refresh_index(a); return }
     state_scope_line(ctx,p.result.scope)
+    if tabs.count>1 {
+        choice:=bordered_tab_strip(ctx,"Parameter evidence",tabs.labels[:tabs.count],tabs.active,28)
+        if choice>=0 && choice!=tabs.active { state_input_rows(a,p,tabs.effects[choice],choice==0) }
+    }
     trace:=&v.traces[v.effect]
     row(ctx,22)
     desc:="No writes found through this input in the active scope."
@@ -177,15 +212,6 @@ state_input_header :: proc(a:^Editor,p:^State_Page) {
     }
     if b.review.problem!="" { note=b.review.problem }
     state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
-    columns(ctx,2 if ui.get_layout(ctx).body.w<530 else 4,26)
-    if ui.action_button(ctx,"Uses",true,v.uses) { state_input_rows(a,p,param.effect,true) }
-    for effect,i in ([3]e.State_Parameter_Effect{.Direct,.Indirect,.Unknown}) {
-        enabled:=[3]bool{param.direct!=0,param.indirect.use!=0,param.proof[.Unknown].use!=0}
-        labels:=[3]string{"Direct write","Through calls","Unknown"}
-        if ui.action_button(ctx,labels[i],enabled[i],!v.uses && v.effect==effect) {
-            state_input_rows(a,p,effect,false)
-        }
-    }
 }
 state_socket_label :: proc(name:string,effect:e.State_Parameter_Effect) -> string {
     tags:=[e.State_Parameter_Effect]string{.Direct="write",.Indirect="via call",.Unknown="?",.Read_Only="read-only"}
@@ -225,7 +251,7 @@ state_contract_header :: proc(a:^Editor,p:^State_Page) {
     if p.result.project_incomplete { note="Partial · Source errors may have hidden declarations. Refresh after correcting them." }
     if view.problem!="" { note=fmt.tprintf("Partial · %s",view.problem) }
     state_line(ctx,note,ui.layout_next(ctx),.SECONDARY_TEXT)
-    columns(ctx,2,26)
-    if ui.action_button(ctx,"All contracts",true,!p.issues_only) { p.issues_only=false; state_filter_rows(p) }
-    if ui.action_button(ctx,"Needs review",true,p.issues_only) { p.issues_only=true; state_filter_rows(p) }
+    label :: "Needs review only"
+    ui.layout_row(ctx,{24+2*ctx.style.padding+ctx.text_width(ctx.style.font,label)},24)
+    if .CHANGE in ui.checkbox(ctx,label,&p.issues_only) { state_filter_rows(p) }
 }

@@ -59,7 +59,7 @@ observe :: proc(p:^int) { leaf(p) }
         testing.expect(t,list.review==nil && len(list.rows)==0)
         list=await_state(t,a)
         if !testing.expect(t,list.review.counts[.Violated]==1 && strings.contains(a.status,"1 violated")) { return }
-        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Needs review",true))
+        testing.expect(t,memory_overview_click_text(a,state_test_panel,"Needs review only",true))
         testing.expect(t,len(list.rows)==1 && state_row_source(list,list.rows[0]).line==4)
         state_activate_row(a,list,0,false); service_editor_tab_request(a)
         proof:=await_state(t,a)

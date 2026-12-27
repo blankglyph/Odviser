@@ -6,7 +6,8 @@ import "core:path/filepath"
 import "core:strings"
 import e "../engine"
 
-State_Filters :: struct { writes,reads,initializers,addresses,local,gaps:bool }
+State_Result_View :: enum { Direct, Calls, Diagnostics }
+State_Filters :: struct { writes,reads,initializers,addresses,local:bool }
 State_Row_Kind :: enum { Group, Site, Candidate, Gap, Exclusion, Contract, Binding, Use, Alias, Returned, Hop, More, Caller }
 State_Row :: struct {
     kind:State_Row_Kind,
@@ -31,6 +32,16 @@ state_visible :: proc(f:State_Filters,s:^e.State_Site) -> bool {
     return false
 }
 
+// Each view has its own selection. Only the direct view uses the site filters.
+state_select_view :: proc(p:^State_Page,view:State_Result_View) {
+    if view==p.view || view==.Calls && p.result.target.field=="" { return }
+    p.view_selection[p.view]=p.selected
+    p.view=view
+    p.selected=-1
+    state_filter_rows(p)
+    p.selected=clamp(p.view_selection[view],0,max(0,len(p.rows)-1))
+}
+
 // Rebuild on query, filter or expansion changes only. Drawing and resizing
 // address visible rows directly, without scanning the result or the project.
 state_filter_rows :: proc(p:^State_Page) {
@@ -45,9 +56,13 @@ state_filter_rows :: proc(p:^State_Page) {
             if p.issues_only && check.status==.Verified { continue }
             append(&p.rows,State_Row{kind=.Contract,index=i})
         }
-    } else if p.inputs.through {
+    } else if p.view==.Calls {
+        // Build examples lazily, including after refreshing an open Calls view.
+        if p.inputs.callers.status!=.Ready {
+            p.inputs.callers=e.state_field_examples(p.inputs.index,q.target)
+        }
         for _,i in p.inputs.callers.examples { append(&p.rows,State_Row{kind=.Caller,index=i}) }
-    } else if p.filters.gaps {
+    } else if p.view==.Diagnostics {
         name:=q.target.field if q.target.field!="" else q.target.owner.name
         for gap,i in q.project_gaps {
             if gap.destination==name { append(&p.rows,State_Row{.Candidate,i,0}) }

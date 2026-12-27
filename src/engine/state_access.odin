@@ -8,6 +8,7 @@ State_Value :: struct {
     typ:State_Type,
     steps:[]State_Parameter_Step,
     alias:^State_Alias,
+    procedure:^Catalog_Entry, // immutable local procedure literal
     root:State_Root,
     offset:int,
     path:string,
@@ -19,6 +20,7 @@ State_Reader :: struct {
     b:^State_Builder,
     entry:^Catalog_Entry,
     locals:[dynamic]State_Value,
+    procedures:^State_Procedure_Scope,
     conditional,deferred:bool,
     returns:int,
     result_access:bool,
@@ -68,6 +70,11 @@ state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil,address:=false
                 v.path=cat(v.path,".",member.route)
                 return v,true
             }
+        }
+    }
+    for scope:=r.procedures; scope!=nil; scope=scope.parent {
+        if d,ok:=scope.names[name]; ok {
+            return {root=.Local,path=name,typ={scalar=true},procedure=d},true
         }
     }
     return {},false
@@ -122,7 +129,10 @@ state_unshadowed :: proc(r:^State_Reader,x:^ast.Expr) -> ^Catalog_Entry {
     expr:=ast.unparen_expr(x)
     name:=name_of(expr)
     if sel,ok:=expr.derived.(^ast.Selector_Expr); ok { name=name_of(sel.expr) }
-    if _,local:=state_local(r,name); local { return nil }
+    if v,local:=state_local(r,name); local {
+        if _,plain:=expr.derived.(^ast.Ident); plain { return v.procedure }
+        return nil
+    }
     return state_symbol(r.b,r.entry,expr)
 }
 
@@ -292,6 +302,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
             }
             if target!=nil && first<len(b.arguments) && len(target.results)>0 {
                 outputs:=state_call_outputs(r,n,target,typ,first)
+                state_deferred_results(r,n,target,outputs)
                 if tuple!=nil { tuple^=outputs }
                 if len(outputs)>0 {
                     v.alias=outputs[0]

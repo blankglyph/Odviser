@@ -71,6 +71,64 @@ state_contracts_cold_and_reattached :: proc(t:^testing.T) {
 }
 
 @test
+state_contracts_across_attributes :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=test_root(t,"contract-attributes")
+    cache:=e.index_cache_path(test_root(t,"contract-attributes-cache"))
+    src :: `package probe
+// odviser:readonly a
+@(private)
+// odviser:readonly b
+both :: proc(a,b:^int) { a^ = b^ }
+// odviser:readonly p
+@(private)
+// This comment must not hide the contract.
+helper :: proc(p:^int) { p^=1 }
+// odviser:readonly p
+@(private)
+// odviser:readonly p
+duplicate :: proc(p:^int) { _=p^ }
+v :: 2 // odviser:readonly p
+@(private)
+// Documentation
+trailing :: proc(p:^int) { p^=v }
+// odviser:readonly p
+
+@(private)
+// Documentation
+detached :: proc(p:^int) { p^=1 }
+`
+    testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),src)==nil)
+    cfg:=e.Config{}
+    for cached in ([2]bool{false,true}) {
+        c:e.Catalog; syntax:e.Catalog_Syntax
+        e.build_catalog_into(&c,root,&cfg,nil,cache,&syntax if cached else nil)
+        if cached {
+            testing.expect(t,c.syntax_pending && !syntax.stale)
+            e.apply_catalog_syntax(&c,&syntax)
+        }
+        idx:=e.build_state_index(&c)
+        report,ok:=e.state_contract_report(&idx)
+        if !testing.expectf(t,!ok && len(idx.contracts)==5,"%s",report) { return }
+        for line,i in ([5]int{2,4,6,10,12}) { testing.expect_value(t,idx.contracts[i].source.line,line) }
+        testing.expect(t,idx.contracts[0].status==.Violated && idx.contracts[1].status==.Verified &&
+            idx.contracts[2].status==.Violated && idx.contracts[3].status==.Verified &&
+            idx.contracts[4].problem=="Duplicate read-only contract")
+    }
+}
+
+@test
+state_contracts_reject_invalid_project_target :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    c:=e.build_catalog(e.absolute_path("tests/fixtures/state_contracts"),&e.Config{target="no_such_target"})
+    idx:=e.build_state_index(&c)
+    report,ok:=e.state_contract_report(&idx)
+    testing.expect(t,!ok && strings.contains(report,"Unsupported Odin target") && !strings.contains(report,"Verified"))
+}
+
+@test
 state_contracts_invalid_and_unavailable :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)

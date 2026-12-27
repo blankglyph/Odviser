@@ -171,8 +171,10 @@ State_Builder :: struct {
     c:^Catalog, options:State_Options,
     parameters:[dynamic]^State_Parameter_Draft, // stable across delayed return edges
     arguments:[dynamic]State_Argument,
+    deferred_calls:map[^ast.Expr]State_Deferred_Call,
+    literal_scopes:map[^ast.Expr]^State_Procedure_Scope,
     contracts:[dynamic]State_Contract,
-    contract_docs:map[Source_Location]^ast.Comment_Group,
+    contract_docs:map[Source_Location][dynamic]^ast.Comment_Group,
     alias_arena:mem.Dynamic_Arena,
     aliases:runtime.Allocator,
     locals:[dynamic]State_Value,
@@ -200,14 +202,8 @@ state_file_declarations :: proc(b:^State_Builder,file:^ast.File,stmt:^ast.Stmt) 
     if stmt==nil || state_stopping(b) { return }
     #partial switch n in stmt.derived {
     case ^ast.Value_Decl:
-        if n.docs!=nil {
-            for token in n.docs.list {
-                if state_contract_comment(token.text) {
-                    b.contract_docs[location(n)]=n.docs
-                    break
-                }
-            }
-        }
+        state_deferred_declaration(b,n)
+        state_declaration_docs(b,file,n)
         if n.is_mutable {
             for x in n.names { b.globals[{file,n.pos.offset,name_of(x)}]=x }
         }
@@ -272,10 +268,14 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         if entry.conditional && choices[entry.source]==.No { continue }
         key:=Catalog_Name{entry.package_path,entry.name}
         b.names[key]=nil if key in b.names else &entry
-        if entry.file!=nil && !scanned[entry.file] &&
-           (entry.kind==.Global || strings.contains(entry.documentation,STATE_READONLY)) {
-            scanned[entry.file]=true
-            for stmt in entry.file.decls { state_file_declarations(&b,entry.file,stmt) }
+        // A comment before an attribute can be absent from the catalog's
+        // single documentation group. Check the source once per file.
+        if file:=entry.file; file!=nil {
+            done,seen:=scanned[file]
+            if done { continue }
+            scan:=entry.kind==.Global || !seen && (strings.contains(file.src,STATE_READONLY) || strings.contains(file.src,"deferred_"))
+            scanned[file]=scan
+            if scan { for stmt in file.decls { state_file_declarations(&b,file,stmt) } }
         }
     }
     b.context_record=b.names[{import_destination(&c.analysis_settings,"","base:runtime"),"Context"}]
@@ -291,9 +291,7 @@ build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
         if !projection_entry_visible(c,&entry,scope) { continue }
         choice:=choices[entry.source] if entry.conditional else Body_When_Choice.Yes
         if choice==.No { continue }
-        if len(b.contract_docs)>0 {
-            if docs:=b.contract_docs[entry.source]; docs!=nil { state_collect_contracts(&b,&entry,docs,choice==.Unknown) }
-        }
+        for docs in b.contract_docs[entry.source] { state_collect_contracts(&b,&entry,docs,choice==.Unknown) }
         state_scan_entry(&b,&entry,choice==.Unknown)
     }
     if state_stopping(&b) { return {catalog=c,incomplete=true,cancelled=true} }

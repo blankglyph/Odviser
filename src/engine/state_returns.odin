@@ -20,7 +20,7 @@ state_return_source :: proc(index:^State_Index,p:^State_Parameter,u:^State_Param
 state_call_outputs :: proc(r:^State_Reader,call:^ast.Call_Expr,target:^Catalog_Entry,first_type:State_Type,first:int) -> []^State_Alias {
     outputs:[]^State_Alias
     for &arg in r.b.arguments[first:] {
-        if arg.expr!=call { continue } // nested argument evaluation
+        if arg.expr!=call || arg.key.entry!=target { continue } // nested or implicit cleanup call
         if outputs==nil {
             for _,i in target.results {
                 t:=first_type if i==0 else state_result_type(r.b,target,i)

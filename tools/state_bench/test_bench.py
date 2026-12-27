@@ -94,6 +94,51 @@ class StateBenchTests(unittest.TestCase):
         self.assertIn("Read-only contract Violated at main.odin:12", trace)
         self.assertNotIn("Read-only contract", self.bench(project, "--parameter-trace:state_contracts.read[0]"))
 
+    def test_writes_after_branches_defers_and_local_calls(self):
+        for package, writes, reader in (
+                ("state_alias_control_flow", ("target_alias", "deferred_assignment"), "before_exit"),
+                ("state_implicit_calls", ("implicit_cleanup", "local_shadow"), "pure_cleanup")):
+            for target in ("linux_amd64", "windows_amd64"):
+                with self.subTest(package=package, target=target):
+                    result = subprocess.run([self.exe, ROOT / "tests/fixtures" / package,
+                                             "--check-readonly", f"-target:{target}"],
+                                            cwd=ROOT, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    for name in writes:
+                        self.assertIn(f"Violated {package}.{name}(p)", result.stdout)
+                    self.assertIn(f"Verified {package}.{reader}(p)", result.stdout)
+
+    def test_target_never_falls_back_to_the_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "control.odin").write_text("package probe\n")
+            (root / "mut_windows.odin").write_text(
+                "package probe\n// odviser:readonly p\nchange :: proc(p:^int){ p^ = 1 }\n")
+            for target in ("no_such_target", "windows-amd64", "windows", "linux_missing",
+                           "windows_wasm32", "linux_amd64_typo", "freestanding_amd64_invalid"):
+                result = subprocess.run([self.exe, tmp, "--check-readonly", "-target:" + target],
+                                        cwd=ROOT, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("Unsupported Odin target", result.stderr)
+                self.assertNotIn("contracts=", result.stdout)
+            self.assertIn("contracts=0", self.bench(tmp, "--check-readonly", "-target:freestanding_amd64_sysv"))
+            result = subprocess.run([self.exe, tmp, "--check-readonly", "-target:windows_amd64"],
+                                    cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Violated probe.change(p)", result.stdout)
+
+    def test_contracts_around_attributes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "main.odin"
+            for comment, count in (("// odviser:readonly b", 2), ("// Other documentation", 1)):
+                source.write_text("package probe\n// odviser:readonly a\n@(private)\n" + comment +
+                                  "\nboth :: proc(a,b:^int) { a^ = b^ }\n")
+                result = subprocess.run([self.exe, tmp, "--check-readonly"], cwd=ROOT,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("main.odin:2:1 Violated probe.both(a)", result.stdout)
+                self.assertIn(f"contracts={count} verified={count - 1} violated=1", result.stdout)
+
     def test_contract_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "main.odin"

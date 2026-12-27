@@ -26,6 +26,7 @@ settings :: proc(root:string,args:[]string) -> (cfg:e.Config,query:string) {
             query=arg
         case "-target":
             if value=="" || cfg.target!="" { usage() }
+            if !e.state_valid_target(value) { fmt.eprintln("Unsupported Odin target",value); os.exit(2) }
             cfg.target=value
         case "-define","-collection":
             name,_,rhs:=strings.partition(value,"=")
