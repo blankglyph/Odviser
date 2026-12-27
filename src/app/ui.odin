@@ -672,6 +672,7 @@ declaration_inspector :: proc(a:^Editor,entry:^e.Catalog_Entry) {
         row(ctx); if button(ctx,"Browse declarations") { browse_package(a,entry) }
         if a.view_mode==.Relationships { row(ctx); if button(ctx,"Imports / importers") { focus_declaration(a,entry) } }
     } else if entry.signature!="" { row(ctx,80); ui.text(ctx,short_text(entry.signature,500)) }
+    if a.view_mode==.VisualCode || a.view_mode==.Source { state_input_controls(a,entry) }
     if entry.documentation!="" { row(ctx,65); ui.text(ctx,short_text(entry.documentation,350)) }
     if entry.members!="" { row(ctx,65); ui.text(ctx,fmt.tprintf("Members: %s",short_text(entry.members,350))) }
     if a.view_mode==.Source { source_language_actions(a) }
@@ -806,6 +807,7 @@ inspector_contents :: proc(a:^Editor,w,h:f32) {
                 row(ctx,24); ui.checkbox_face(ctx,ui.layout_next(ctx),"Address (&)",n.read_address,0,false)
             }
             if n.kind==.Call && n.callee!="" { row(ctx); if button(ctx,"Open called procedure") { enter_selected(a,g,false); return } }
+            if n.kind==.Entry { state_input_controls(a,state_graph_procedure(a,n)) }
             variable_usage_controls(a,n)
             if n.kind==.Defer {
                 row(ctx,44); ui.text(ctx,fmt.tprintf("%s. The last action registered in this block runs first.",n.operation))
@@ -1211,6 +1213,7 @@ panel_dividers :: proc(a:^Editor,w,h:f32) -> [Panel_Divider]ui.Splitter {
     left,right,bottom:=i32(a.left_width),i32(w-a.right_width),i32(h-bottom_panel_height(a,h)-24)
     size :: ui.SPLITTER_WIDTH
     height:=max(0,i32(h)-68)
+    if state_page(a)!=nil { return {.None={},.Explorer={{left-size,44,size,height},true},.Inspector={},.Bottom={}} }
     return {
         .None={},
         .Explorer={{left-size,44,size,height},true},
@@ -1281,6 +1284,13 @@ splitters :: proc(a:^Editor,w,h:f32) {
     }
     if gfx.mouse_released(.LEFT) { a.splitter=.None }
 }
+// State Explorer keeps keyboard focus while browsing rows and filters.
+// Text inputs, including Find, still own their editing shortcuts.
+editor_shortcuts_available :: proc(a:^Editor) -> bool {
+    if a.popup!=.None { return false }
+    return a.ui.focus_id==0 || state_page(a)!=nil && a.ui.editor.id==0 && !a.source_find.focus
+}
+
 ui_frame :: proc(a:^Editor) {
     profile_begin(a)
     if gfx.input_cancelled() {
@@ -1301,17 +1311,19 @@ ui_frame :: proc(a:^Editor) {
     if !a.framed { frame_graph(a,false); a.framed=true }
     service_index_job(a)
     service_memory_preload(a)
+    a.state_explorer.input_tip=false
+    service_state(a)
     service_memory_scope(a)
     service_pending_catalog_save(a)
     service_source_scan(a,gfx.focused())
     if a.process_job!=nil && !a.process_reported && e.job_done(a.process_job) { a.process_reported=true; set_status(a,"Process finished with exit status %d",a.process_job.exit_code); if len(a.process_job.diagnostics)>0 { a.source_tab=1 } }
     ctrl:=gfx.key_down(.LCTRL)||gfx.key_down(.RCTRL)
-    if ctrl && a.ui.focus_id==0 && a.popup==.None && gfx.key_pressed(.O) { main_menu_run(a,.Open) }
-    if ctrl && a.ui.focus_id==0 && a.popup==.None {
+    if ctrl && editor_shortcuts_available(a) && gfx.key_pressed(.O) { main_menu_run(a,.Open) }
+    if ctrl && editor_shortcuts_available(a) {
         if gfx.key_pressed(.S) { main_menu_run(a,.Save) }
         if gfx.key_pressed(.Z) || gfx.key_pressed(.Y) { menu_history_step(a,gfx.key_pressed(.Y) || gfx.key_down(.LSHIFT) || gfx.key_down(.RSHIFT)) }
     }
-    if gfx.key_pressed(.F5) && a.ui.focus_id==0 && a.popup==.None { start_compiler(a,.Build,true) }
+    if gfx.key_pressed(.F5) && editor_shortcuts_available(a) { start_compiler(a,.Build,true) }
     if gfx.key_pressed(.ESCAPE) && a.popup!=.None && a.ui.autoscroll.target==nil && !(a.popup==.MainMenu && a.main_menu.recent_open) { close_popup(a) }
     input_controls(&a.ui)
     a.reset_timeline_resize_cursor=false
@@ -1320,22 +1332,29 @@ ui_frame :: proc(a:^Editor) {
     // A click in the Explorer leaves the pointer over the tree. Let plain Tab
     // return immediately, while focused controls keep their keyboard navigation.
     cycle_tabs:=gfx.key_pressed(.TAB) && gfx.key_press_modifiers(.TAB).ctrl
-    parent_tab:=!cycle_tabs && gfx.key_pressed(.TAB) && a.view_mode==.VisualCode && !popup_at_start && modal==nil &&
+    state_active:=state_page(a)!=nil
+    parent_tab:=!cycle_tabs && !state_active && gfx.key_pressed(.TAB) && a.view_mode==.VisualCode && !popup_at_start && modal==nil &&
         a.ui.focus_id==0 && !ctrl && .SHIFT not_in a.ui.key_down_bits && .ALT not_in a.ui.key_down_bits &&
         (len(a.navigation)>0 || a.viewing && a.body_entry_key!="")
     if parent_tab { cancel_canvas_gesture(a); go_parent(a) }
     tab:=gfx.key_pressed(.TAB) && !cycle_tabs && !parent_tab && a.popup!=.ExplorerMenu && a.popup!=.MainMenu &&
-        (modal!=nil || a.ui.focus_id!=0 || !gfx.contains(gfx.mouse_position(),a.canvas))
+        (state_active || modal!=nil || a.ui.focus_id!=0 || !gfx.contains(gfx.mouse_position(),a.canvas))
     allow_autoscroll:=gfx.focused() && !gfx.input_cancelled() && a.splitter==.None && a.open_project_at==""
     ui.begin(&a.ui,modal,tab,gfx.seconds(),allow_autoscroll)
     explorer_context_menu_capture_input(a)
     profile_mark(a,.Prepare)
     if !popup_at_start && a.popup==.None && a.splitter==.None { update_canvas_motion(a) } else { a.canvas_middle_drag=false }
-    toolbar(a,w); editor_tabs_ui(a)
-    if !cleanup_tab_active(a) { graph_header(a); node_controls_ui(a) }
+    toolbar(a,w)
+    saved_width:=a.graph_workspace.width
+    if state_page(a)!=nil { a.graph_workspace.width=max(1,w-a.graph_workspace.x) }
+    editor_tabs_ui(a)
+    a.graph_workspace.width=saved_width
+    if !cleanup_tab_active(a) && state_page(a)==nil { graph_header(a); node_controls_ui(a) }
     profile_mark(a,.Header)
     catalog_panel(a,h); profile_mark(a,.Explorer)
-    if cleanup_tab_active(a) {
+    if p:=state_page(a); p!=nil {
+        state_explorer_ui(a,p,w,h)
+    } else if cleanup_tab_active(a) {
         cleanup_review_ui(a,w,h)
     } else {
         if source_memory_active(a) { source_memory_prepare(a) }
@@ -1344,6 +1363,11 @@ ui_frame :: proc(a:^Editor) {
         bottom_panel(a,w,h); source_view_ui(a,!popup_at_start)
     }
     draw_panel_dividers(a,w,h); popup_ui(a,w,h); profile_mark(a,.Source)
+    if a.state_explorer.input_tip && a.popup==.None {
+        panel_tooltip(&a.ui,i32(w),i32(h)-24,{"Only writes through this input are tracked.",
+            "Other arguments or globals may refer to the same data.",
+            "Inferred read-only has no compiler enforcement."})
+    }
     if !popup_at_start && a.popup==.None && a.splitter==.None { graph_sidebar_canvas_input(a) }
     if gfx.mouse_released(.LEFT) { a.pending_click_node=0 }
     ui.end(&a.ui)

@@ -1,0 +1,59 @@
+State-v1 ready=true incomplete=false unbound=3 unresolved=0
+site 0 "main.odin:81:state_effects.observe" "main.odin" 127 133 "main.odin:23:state_effects.Player" "health" Read Parameter 97 "p.health" "" false false "" ""
+site 1 "main.odin:166:state_effects.change" "main.odin" 197 203 "main.odin:23:state_effects.Player" "health" Read_Write Parameter 181 "p.health" "" false false "+=" "1"
+site 2 "main.odin:211:state_effects.restore" "main.odin" 253 259 "main.odin:23:state_effects.Player" "health" Read Parameter 227 "p.health" "" false false "" ""
+site 3 "main.odin:211:state_effects.restore" "main.odin" 263 269 "main.odin:23:state_effects.Player" "health" Write Parameter 227 "p.health" "" false false "=" "0"
+site 4 "main.odin:211:state_effects.restore" "main.odin" 277 283 "main.odin:23:state_effects.Player" "health" Write Parameter 227 "p.health" "" false false "=" "before"
+site 5 "main.odin:295:state_effects.reset" "main.odin" 323 325 "" "" Write Parameter 309 "p^" "main.odin:23:state_effects.Player" false false "=" "{}"
+site 6 "main.odin:333:state_effects.choose" "main.odin" 367 373 "main.odin:23:state_effects.Player" "health" Write Parameter 348 "a.health" "" false false "=" "b.health"
+site 7 "main.odin:333:state_effects.choose" "main.odin" 378 384 "main.odin:23:state_effects.Player" "health" Read Parameter 351 "b.health" "" false false "" ""
+site 8 "main.odin:387:state_effects.delayed" "main.odin" 443 449 "main.odin:23:state_effects.Player" "health" Write Parameter 403 "p.health" "" true true "=" "1"
+site 9 "main.odin:458:state_effects.element" "main.odin" 487 492 "" "" Write Parameter 474 "xs[]" "" false false "=" "3"
+site 10 "main.odin:500:state_effects.alias" "main.odin" 538 544 "main.odin:23:state_effects.Player" "health" Write Local 528 "q.health" "" false false "=" "4"
+site 11 "main.odin:551:state_effects.field_alias" "main.odin" 593 599 "main.odin:23:state_effects.Player" "health" Address Parameter 571 "p.health" "" false false "" ""
+site 12 "main.odin:551:state_effects.field_alias" "main.odin" 601 603 "" "" Write Local 585 "n^" "" false false "=" "1"
+site 13 "main.odin:610:state_effects.copy_value" "main.odin" 648 650 "" "" Read Parameter 629 "p^" "" false false "" ""
+site 14 "main.odin:610:state_effects.copy_value" "main.odin" 654 660 "main.odin:23:state_effects.Player" "health" Write Local 643 "q.health" "" false false "=" "4"
+site 15 "main.odin:667:state_effects.shared" "main.odin" 701 703 "" "" Read Parameter 682 "p^" "" false false "" ""
+site 16 "main.odin:667:state_effects.shared" "main.odin" 705 716 "" "" Write Local 696 "q.scores[]" "" false false "=" "5"
+site 17 "main.odin:667:state_effects.shared" "main.odin" 707 713 "main.odin:23:state_effects.Player" "scores" Read Local 696 "q.scores" "" false false "" ""
+site 18 "main.odin:723:state_effects.rebind" "main.odin" 772 778 "main.odin:23:state_effects.Player" "health" Write Local 755 "q.health" "" false false "=" "2"
+site 19 "main.odin:834:state_effects.copy_call" "main.odin" 871 873 "" "" Read Parameter 852 "p^" "" false false "" ""
+site 20 "main.odin:1002:state_effects.escaped" "main.odin" 1002 1009 "main.odin:1002:state_effects.escaped" "" Initialize Global 1002 "escaped" "" false false "" ""
+site 21 "main.odin:1019:state_effects.publish" "main.odin" 1049 1056 "main.odin:1002:state_effects.escaped" "" Write Global 1002 "escaped" "" false false "=" "p"
+query "main.odin:23:state_effects.Player" "health" Ready 8 4
+hit 0 Direct Resolved "" ""
+hit 1 Direct Resolved "+=" "1"
+hit 2 Direct Resolved "" ""
+hit 3 Direct Resolved "=" "0"
+hit 4 Direct Resolved "=" "before"
+hit 5 Whole_Value Resolved "=" "{}"
+hit 6 Direct Resolved "=" "b.health"
+hit 7 Direct Resolved "" ""
+hit 8 Direct Resolved "=" "1"
+hit 10 Direct Resolved "=" "4"
+hit 11 Direct Resolved "" ""
+hit 14 Direct Resolved "=" "4"
+hit 18 Direct Resolved "=" "2"
+group "main.odin:81:state_effects.observe" 1 0 [0]
+group "main.odin:166:state_effects.change" 1 1 [1]
+group "main.odin:211:state_effects.restore" 1 2 [2, 3, 4]
+group "main.odin:295:state_effects.reset" 0 1 [5]
+group "main.odin:333:state_effects.choose" 1 1 [6, 7]
+group "main.odin:387:state_effects.delayed" 0 1 [8]
+group "main.odin:500:state_effects.alias" 0 1 [9]
+group "main.odin:551:state_effects.field_alias" 0 0 [10]
+group "main.odin:610:state_effects.copy_value" 0 1 [11]
+group "main.odin:723:state_effects.rebind" 0 1 [12]
+init 0 0 []
+query "main.odin:23:state_effects.Player" "scores" Ready 1 1
+hit 5 Whole_Value Resolved "=" "{}"
+hit 17 Direct Resolved "" ""
+group "main.odin:295:state_effects.reset" 0 1 [0]
+group "main.odin:667:state_effects.shared" 1 0 [1]
+init 0 0 []
+query "main.odin:1002:state_effects.escaped" "" Ready 1 0
+hit 20 Direct Resolved "" ""
+hit 21 Direct Resolved "=" "p"
+group "main.odin:1019:state_effects.publish" 0 1 [1]
+init 0 0 [0]

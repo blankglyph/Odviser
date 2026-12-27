@@ -68,7 +68,7 @@ catalog_tree_item_path :: proc(item:Catalog_Tree_Row) -> string {
 // Derive the active row from the current tab, independently of which canvas
 // card is selected or which Explorer row the user last browsed.
 catalog_workspace_selection :: proc(a:^Editor) -> View_Selection {
-    if cleanup_tab_active(a) { return {} }
+    if cleanup_tab_active(a) || state_page(a)!=nil { return {} }
     switch a.view_mode {
     case .Source:
         if a.source_view_content.whole_file {
@@ -143,6 +143,8 @@ catalog_tree_selection :: proc(a:^Editor,item:Catalog_Tree_Row) -> View_Selectio
 }
 
 catalog_open_selection :: proc(a:^Editor,selection:View_Selection,entry:^e.Catalog_Entry) {
+    // Keep the State results and their source preview together.
+    if state_page(a)!=nil { request_explorer_tab(a,selection); return }
     if d,ok:=foreign_tree_destination(a,selection); ok { source_follow_definition(a,d); return }
     if selection.kind==.Container {
         select_catalog_container(a,selection.container_kind,selection.path,entry)

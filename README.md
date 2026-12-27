@@ -254,6 +254,38 @@ Leave **Documentation** open to read each symbol's description as you navigate. 
 
 In Source, **Definition links** is checked by default. Hover over a linked symbol to see its declaration, source location, and available documentation. Click it to open the original file at its definition. Uncheck **Definition links** to read the code without hover tooltips or click-through navigation. Enable **Inactive** in the Source Explorer to also follow symbols defined only for other build targets. When several variants share a name, the active definition takes priority. **Back** and **Forward** return to the file or excerpt you were reading and restore both scroll positions. Following a different link after going back starts a new forward history. The checkbox applies to whole files and declaration excerpts. Each tab remembers its setting as you browse.
 
+To find which procedures write an Odin field or global, select it in **Source → Outline** and click **Find state writers**. You can also right-click a usage in Source or a struct member on a Visual Code type card. State Explorer opens a read-only tab and builds an index on the first request. Tabs share the index for the current catalog and Explorer test and dependency filters. Only active declarations are analyzed.
+
+**Direct sites** shows writes by default. Check any combination of **Writes**, **Reads**, **Initializers** and **Address taken**. An operation that both reads and writes appears once. Expand a procedure to inspect its assignments and whole-value replacements. A procedure taking an address or calling a writer does not count as a writer on that evidence alone.
+
+For a field, **All instances** includes accesses through local variables. Clear **Include locals** to hide those sites. **Global binding** tracks the global variable itself. Switch to **Diagnostics** to see unresolved destinations, other project gaps and exclusions. A matching field name is only a possible destination. Returning to **Direct sites** restores your filters and selection.
+
+For an Odin procedure, select its card or its **Inputs** node in **Visual Code**. Under **Inspector → Parameter effects**, click **Analyze parameter** next to a named pointer or slice. You can also right-click the parameter in Source. Once analysis finishes, labels appear beside inputs. **Direct mutation** includes writes through local aliases, range elements and [supported builtin and library operations](tools/state_bench/README.md#builtin-and-library-calls). **Indirect mutation** follows calls. **Unknown** means a possible write remains unresolved. If the analyzer finds a write and also encounters an unresolved effect, the tab marks the result **Partial**. Select **Unknown** to see where analysis stopped. **Inferred read-only** applies only to access through this input in the selected scope. Other arguments and globals may still refer to the same object. Odin does not enforce the inference.
+
+For `copy(dst, src)` on integer slices, **Direct write** on `dst` shows **Write · builtin.copy**. The **Uses** tab for `src` shows **Read · builtin.copy**. If the slices contain pointers, the destination can retain those pointers. The source stays uncertain in that case.
+
+**Returns alias** means a procedure can return a pointer or slice into the input's storage. A helper that simply returns `p` can be read-only. A caller that runs `q := helper(p)` and writes `q.value = 1` has a direct mutation. Select the **Returns alias** row in the caller's explanation to see the helper's return statement.
+
+In the parameter tab, choose **Uses**, **Direct write**, **Through calls** or **Unknown** to inspect the available evidence. The first page shows up to 32 steps. Select **Show next steps** to continue.
+
+To catch a future write through a parameter, open its State tab and click **Expect read-only**. Odviser saves the expectation in `.odviser/readonly.json` and leaves the Odin file untouched. After changing code, use **Refresh** to recheck the input and its callees. Choose **Remove expectation** to stop checking it.
+
+You can also declare a contract in the Odin file by listing named pointer or slice inputs in a line comment immediately above the procedure.
+
+```odin
+// odviser:readonly values
+first :: proc(values: []int) -> int {
+    if len(values) == 0 { return 0 }
+    return values[0]
+}
+```
+
+Open **View → Read-only contracts** and check **Needs review only** to hide verified contracts. A **Violated** row leads to a possible write. **Unverified** means the analysis could not rule out a write. **Invalid** flags problems such as a renamed input or an incorrect comment. Press **Ctrl+Enter** to open the parameter or comment in Source. A **Verified** result covers only access through the named input in the active scope. The [contract](tools/state_bench/README.md#check-read-only-contracts) leaves caller inference unchanged and has no effect on the Odin compiler.
+
+On a field tab, **Through calls** shows [up to eight examples per input](tools/state_bench/README.md#follow-calls-to-a-field) that end at the selected field declaration. If a helper writes both `flag` and `value`, you can follow the calls to either field. Each row identifies the first call and the final write. Click it or press **Enter** to open that exact path in a parameter tab. **Partial** means the search reached a limit. The direct writer count stays unchanged.
+
+Click a result or use **↑ / ↓** and **Enter** to preview its source. **Back** and **Forward** navigate the preview. **Ctrl+click** opens a separate Source tab. If a file changed, refresh the index before following the result. Saved tabs keep the project-relative declaration and member or parameter identity. Reopened searches wait for **Find state writers** or **Analyze parameter** before starting analysis.
+
 For [NASM assembly](docs/code/foreign-asm-plan.md), open the project root containing both the Odin and `.asm` files. Follow a call to its Odin foreign declaration, then click the declaration name or choose **Open ASM definition**. In assembly, click a jump target, named operand, or call to an exported Odin procedure. **Show Odin bindings** lists aliases for an exported label. Search Explorer by filename or label, or use the package filter `ASM`. Use **View → Refresh index** after changing assembly files. No assembler or libclang installation is required.
 
 Open a [linker script](docs/code/linker-scripts.md) in Source to browse entry points, output sections, memory regions, program headers and named assignments. Click a name inside `ENTRY(...)` to open its definition in assembly or Odin. If several programs share the same entry name, choose a file in the sidebar. The package filter `LD` narrows Explorer to linker scripts. Use **View → Refresh index** after changing `.ld` files.
@@ -316,7 +348,9 @@ Source maps associate compiler JSON diagnostics with graph/node IDs; clicking a 
 
 Settings accept a compiler executable, entry package, working directory, build target, Odin root, library folders, named collections, defines, and run arguments. Relative paths are relative to the project. Lists use `;`; collections use `name=path`, and defines use `NAME=value`. Run arguments are separate entries, so an argument containing spaces remains one argument. `ODVISER_COMPILER` sets the compiler default for newly created projects and acceptance fixtures. Cross-target builds require a suitable compiler/toolchain; running a binary requires a compatible host.
 
-The CLI supports `--index`, `--index-c`, `--explore`, and `--help`. The authoring commands below are suspended.
+The CLI supports `--index`, `--index-c`, `--check-readonly`, `--explore`, and `--help`. The authoring commands below are suspended.
+
+Run `./build/Odviser --check-readonly DIRECTORY` to check saved expectations and source comments without opening the editor. The command prints source locations, evidence and counts. It exits successfully when analysis succeeds and every recognized contract in scope verifies. For CI, include `.odviser/readonly.json` if you use saved expectations. Check the count if you expect a particular number of contracts. A valid project with zero contracts also passes.
 
 For a mixed Odin and C project, run `./build/Odviser --index-c tests/fixtures/foreign_c` to try the read-only JSON report. It follows direct calls through foreign bindings and back to exported Odin procedures. The CLI and desktop both load libclang on demand. [C index configuration and report fields](docs/code/foreign-c-plan.md#run-the-headless-indexer)
 
@@ -327,6 +361,7 @@ Odviser --generate DIRECTORY   validate and generate
 Odviser --check DIRECTORY      generate and check
 Odviser --run DIRECTORY        generate, build, run
 Odviser --index DIRECTORY      print a tab-separated source catalog
+Odviser --check-readonly DIRECTORY   check read-only parameter contracts
 Odviser --index-c DIRECTORY [CONFIG.json]   print C symbols, bindings and calls as JSON
 Odviser --explore SOURCE                              explore using SOURCE/.odviser
 

@@ -69,6 +69,12 @@ type_view_controls_ui :: proc(a:^Editor) {
         if y+i32(28*g.zoom)<members_cnt.body.y || y>members_cnt.body.y+members_cnt.body.h { continue }
         ui_id(ctx,index)
         cell:=ui.Rect{body.x,y,column_width-2,i32(24*g.zoom)}
+        if (description.kind=="Struct" || description.kind=="Raw Union") && member.name_source.end_offset>member.name_source.offset {
+            target:=ui.Rect{body.x,y,visible_width,cell.h}
+            if a.popup==.None && .RIGHT in ctx.mouse_released_bits && ui.hot(ctx,target) {
+                request_documentation_menu(a,state={file=member.name_source.file,offset=member.name_source.offset})
+            }
+        }
         if has_names {
             _=type_view_cell(a,"name",&row.name,cell,editable && member.name_source.end_offset>member.name_source.offset)
             cell.x+=column_width
@@ -114,6 +120,9 @@ type_view_inspector :: proc(a:^Editor) {
     ctx:=&a.ui; state:=&a.type_view
     row(ctx,22); ui.label(ctx,fmt.tprintf("%s / %s",state.description.kind,text_get(&state.name)))
     row(ctx,24); ui.label(ctx,fmt.tprintf("%d member rows",len(state.rows)))
+    if state.description.kind=="Struct" || state.description.kind=="Raw Union" {
+        row(ctx,46); ui.text(ctx,"Right-click a member to find state writers.")
+    }
     source_location_preview(a,state.description.source)
     if explorer_write_error(a,state.description.source.file)=="" {
         row(ctx,60); ui.text(ctx,"Edit the name and member cells on the type card. Apply saves the declaration; Revert restores its current source.")

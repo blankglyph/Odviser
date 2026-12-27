@@ -13,6 +13,7 @@ import gfx "../desktop"
 // selects a Memory analysis, even when background preload is disabled.
 // All three filters operate on the existing index.
 catalog_visibility_changed :: proc(a:^Editor) {
+    if b:=a.state_explorer.build; b!=nil && !state_build_current(a,b) { invalidate_state(a,false) }
     a.persistence.workspace_dirty=true
     a.catalog_reset_scroll=true
     v:=&a.cleanup_review

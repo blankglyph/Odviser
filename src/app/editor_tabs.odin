@@ -62,12 +62,14 @@ Editor_Tab_Content :: struct {
     source_find:Source_Find,
 }
 
-Tab_Action :: enum { None, New, Select, Close, RevealInExplorer, Explorer, Definition, Packages, Overview, MemoryOverview, MemorySite, SourceFile, Follow }
+Tab_Action :: enum { None, New, Select, Close, RevealInExplorer, Explorer, Definition, Packages, Overview, MemoryOverview, MemorySite, SourceFile, Follow, State, StateSite }
 Tab_Request :: struct {
     kind:Tab_Action,
     index:int,
     explorer_selection:View_Selection,
     definition:Source_Definition,
+    state:State_Request,
+    new_source_tab:bool,
     memory_entry:^e.Catalog_Entry,
     source:e.Source_Location,
     path:Memory_Graph_Path,
@@ -77,6 +79,7 @@ Tab_Request :: struct {
 }
 
 Editor_Tab :: struct {
+    state_page:^State_Page,
     content:Editor_Tab_Content,
     location:Nav_Location,
     workspace_tab:^Workspace_Tab_State,
@@ -108,10 +111,10 @@ ensure_editor_tab :: proc(a:^Editor) {
 // buffers and histories, and keep only an identity and camera for the graph.
 // Authored graphs and their edits always belong to the shared project.
 free_editor_tab :: proc(tab:^Editor_Tab) {
+    free_state_page(tab.state_page)
     drop_refresh_bookmark(tab)
     page:=&tab.content
-    source_history_clear(&page.source_history); delete(page.source_history.entries)
-    source_buffer_release(&page.source_document_buffer); source_buffer_release(&page.source_text_buffer)
+    release_source_state(page); delete(page.source_history.entries)
     destroy_source_outline(&page.source_outline)
     delete(page.source_find.matches)
     delete(tab.location.selection)
@@ -120,6 +123,8 @@ free_editor_tab :: proc(tab:^Editor_Tab) {
 }
 
 clear_editor_tabs :: proc(a:^Editor) {
+    retire_state(a,true)
+    a.state_explorer={}
     clear_cleanup_review(&a.cleanup_review)
     delete(a.source_find.matches); a.source_find={}
     for tab in a.tabs.items { free_editor_tab(tab) }
@@ -128,6 +133,12 @@ clear_editor_tabs :: proc(a:^Editor) {
 }
 
 editor_tab_caption :: proc(a:^Editor) -> (string,Editor_Tab_Symbol) {
+    if p:=state_page(a); p!=nil {
+        if p.contracts { return "Read-only contracts",ui.Icon.SEARCH }
+        if p.key.owner=="" { return "State Explorer",ui.Icon.SEARCH }
+        if p.key.input>0 { return fmt.tprintf("State · %s(%s)",p.key.owner,p.key.field),ui.Icon.SEARCH }
+        return fmt.tprintf("State · %s%s%s",p.key.owner,"." if p.key.field!="" else "",p.key.field),ui.Icon.SEARCH
+    }
     if len(a.tabs.items)>0 {
         tab:=a.tabs.items[a.tabs.active]
         if tab.workspace_tab!=nil { return tab.workspace_tab.title,tab.symbol }
@@ -181,6 +192,7 @@ draw_editor_tab_symbol :: proc(ctx:^ui.Context,symbol:Editor_Tab_Symbol,r:ui.Rec
 
 park_editor_tab :: proc(a:^Editor) {
     tab:=a.tabs.items[a.tabs.active]
+    if p:=tab.state_page; p!=nil { p.scroll=ui.get_container(&a.ui,"State results").scroll.y }
     memory_restore_bookmark(a,tab.path)
     cancel_canvas_gesture(a)
     own_status(a)
@@ -211,7 +223,7 @@ park_editor_tab :: proc(a:^Editor) {
 // Histories and mode snapshots already belong to the session. Detach them
 // so clearing the live view cannot truncate the suspended caller stack.
 suspend_index_view :: proc(a:^Editor,tab:^Editor_Tab,index:int,page:^Editor_Tab_Content) {
-    if tab.workspace_tab!=nil || page.initial_navigation || tab.map_kind==.MemoryOverview { return }
+    if tab.workspace_tab!=nil || page.initial_navigation || tab.map_kind==.MemoryOverview || tab.state_page!=nil { return }
     if page.view_mode==.Source {
         if page.source_view_content.file=="" { return }
     } else if index==a.tabs.active {
@@ -297,13 +309,14 @@ refresh_switch_mode :: proc(a:^Editor,mode:View_Mode) -> bool {
 }
 
 invalidate_tab_catalogs :: proc(a:^Editor,suspend_views:=false) {
+    invalidate_state(a,true)
     for tab,index in a.tabs.items {
         page:=&tab.content
         if index==a.tabs.active { page=&a.tab_content }
         if suspend_views { suspend_index_view(a,tab,index,page) }
         if index==a.tabs.active { continue }
         tab.reindexed=true
-        source_history_clear(&page.source_history)
+        if tab.state_page==nil { source_history_clear(&page.source_history) }
     }
     clear_cleanup_review(&a.cleanup_review,keep_rows=true)
 }
@@ -330,6 +343,7 @@ install_workspace_tab :: proc(a:^Editor,tab:^Editor_Tab) {
 
 activate_editor_tab :: proc(a:^Editor,index:int) {
     tab:=a.tabs.items[index]
+    if p:=tab.state_page; p!=nil { ui.get_container(&a.ui,"State results").scroll.y=p.scroll }
     a.tabs.active=index; a.tabs.reveal=true
     a.catalog_reveal_workspace=true
     a.tab_content=tab.content; tab.content={}
@@ -392,10 +406,15 @@ close_editor_tab :: proc(a:^Editor,index:int) {
         else { park_editor_tab(a) }
     }
     closing_overview:=a.tabs.items[index].map_kind==.MemoryOverview
+    closing_state:=a.tabs.items[index].state_page!=nil
     free_editor_tab(a.tabs.items[index]); ordered_remove(&a.tabs.items,index)
     if active { activate_editor_tab(a,min(index,len(a.tabs.items)-1)) }
     else if index<a.tabs.active { a.tabs.active-=1 }
     if closing_overview { release_unused_memory_review(a) }
+    if closing_state {
+        for tab in a.tabs.items { if tab.state_page!=nil { a.tabs.reveal=true; return } }
+        retire_state(a,false)
+    }
     a.tabs.reveal=true
 }
 
@@ -453,11 +472,20 @@ service_editor_tab_request :: proc(a:^Editor) {
         needs_catalog=target>=0 && target<len(a.tabs.items) && a.tabs.items[target].reindexed
     }
     if a.index_job!=nil && (a.catalog==nil && needs_catalog || a.catalog!=nil && a.catalog.syntax_pending && a.catalog.syntax_store==nil) {
-        a.tabs.request=request; return
+        // State tabs manage their own pending syntax and cancellation.
+        closing_state:=request.kind==.Close && request.index>=0 && request.index<len(a.tabs.items) && a.tabs.items[request.index].state_page!=nil
+        if !closing_state && request.kind!=.State { a.tabs.request=request; return }
     }
     switch request.kind {
     case .None:
     case .New: new_editor_tab(a)
+    case .State: open_state_tab(a,request.state)
+    case .StateSite:
+        if p:=state_page(a); p!=nil && p.result.status==.Ready {
+            if !source_follow_definition(a,request.definition,new_tab=request.new_source_tab) {
+                p.error="Source changed or unavailable. Refresh before navigating to this site."
+            }
+        }
     case .Select: switch_editor_tab(a,request.index)
     case .Close: close_editor_tab(a,request.index)
     case .RevealInExplorer:
@@ -505,7 +533,7 @@ editor_tabs_ui :: proc(a:^Editor) {
             tabs.request={kind=.Select,index=(tabs.active+step+count)%count}
         }
         if gfx.key_pressed(.T) && gfx.key_press_modifiers(.T).ctrl { tabs.request={kind=.New} }
-        if ctx.focus_id==0 && gfx.key_pressed(.W) && gfx.key_press_modifiers(.W).ctrl { tabs.request={kind=.Close,index=tabs.active} }
+        if gfx.key_pressed(.W) && gfx.key_press_modifiers(.W).ctrl && editor_shortcuts_available(a) { tabs.request={kind=.Close,index=tabs.active} }
     }
     area:=a.graph_workspace
     if !panel(ctx,"Editor tabs",{area.x,44,area.width,EDITOR_TAB_BAR_HEIGHT},background=.CHROME) { return }

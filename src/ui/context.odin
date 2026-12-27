@@ -41,6 +41,7 @@ Container :: struct {
     last_frame: int,
     root: bool,
     layer: int,
+    focus_group: ^Container, // optional shared Tab order for panels drawn separately
 }
 Layout :: struct {
     body: Rect,
@@ -222,11 +223,13 @@ navigate_focus :: proc(c:^Context,backwards:bool) {
         if item.id==c.focus_id { previous=i; root=item.root; break }
     }
     if root==nil { return }
+    if root.focus_group!=nil { root=root.focus_group }
     if previous<0 && backwards { previous=0 }
     for offset in 1..=len(items) {
         step:=-offset if backwards else offset
         index:=(previous+step+len(items))%len(items)
-        if items[index].root==root { set_focus(c,items[index].id); return }
+        panel:=items[index].root
+        if panel==root || panel!=nil && panel.focus_group==root { set_focus(c,items[index].id); return }
     }
 }
 register_focus :: proc(c:^Context,id:Id,r:Rect) {
