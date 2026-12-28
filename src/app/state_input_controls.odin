@@ -18,14 +18,25 @@ state_input_candidate :: proc(c:^e.Catalog,d:^e.Catalog_Entry,name:string) -> bo
     scope,typ:=d,name
     for _ in 0..<64 {
         typ=strings.trim_space(typ)
-        if strings.has_prefix(typ,"^") || strings.has_prefix(typ,"[]") { return true }
-        if typ=="" || strings.contains_any(typ,":{(") { return false }
+        if typ=="" { return false }
+        // Match the helper and parenthesized types unwrapped by state_type.
+        if strings.has_prefix(typ,"#type") { typ=typ[len("#type"):]; continue }
+        if typ[0]=='(' && typ[len(typ)-1]==')' { typ=typ[1:len(typ)-1]; continue }
+        if typ[0]=='^' { return true }
+        if typ[0]=='[' { return strings.has_prefix(strings.trim_space(typ[1:]),"]") }
+        if strings.contains_any(typ,":{(") { return false }
         pkg:=scope.package_path
         local,sep,member:=strings.partition(typ,".")
         if sep!="" { pkg=c.navigation.body_imports[{scope.file,strings.trim_space(local)}]; typ=strings.trim_space(member) }
         scope=c.navigation.names[{pkg,typ}]
-        if scope==nil || scope.kind!=.Type { return false }
-        typ=scope.members
+        if scope==nil { return false }
+        if scope.kind==.Type { typ=scope.members }
+        else if scope.kind==.Constant {
+            // The catalog classifies "Ptr :: (^Row)" as a constant.
+            _,_,value:=strings.partition(scope.signature,"::")
+            typ=strings.trim_space(value)
+            if !strings.has_prefix(typ,"(") { return false }
+        } else { return false }
     }
     return false
 }
@@ -103,7 +114,9 @@ state_input_controls :: proc(a:^Editor,d:^e.Catalog_Entry) {
             }
         }
         else if a.catalog.syntax_stale || a.catalog.cancelled || len(badges)>0 { label="Unavailable" }
-        else if b:=a.state_explorer.build; b!=nil && !sync.atomic_load(&b.stop) { label="Pending…" }
+        else if b:=a.state_explorer.build; b!=nil && !sync.atomic_load(&b.stop) {
+            label="Pending…" if b.worker!=nil else "Unavailable"
+        }
         ui_id(ctx,i)
         row(ctx,30)
         rect:=ui.layout_next(ctx)

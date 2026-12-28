@@ -322,8 +322,7 @@ state_alias_rhs :: proc(r:^State_Reader,x:^ast.Expr,dst:State_Value,nested:=fals
         state_walk(r,n.cond)
         return state_alias_choice(r,expr,n.x,n.y,dst)
     case ^ast.Ternary_When_Expr:
-        scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
-        switch body_when_choice(&scope,n.cond) {
+        switch state_when_choice(r,n.cond) {
         case .Yes: return state_alias_rhs(r,n.x,dst,true)
         case .No: return state_alias_rhs(r,n.y,dst,true)
         case .Unknown: return state_alias_choice(r,expr,n.x,n.y,dst)

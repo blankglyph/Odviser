@@ -110,7 +110,7 @@ state_review_input :: proc(review:^State_Contract_Review,p:^State_Parameter) -> 
 }
 
 state_project_contracts :: proc(index:^State_Index,stop:^bool=nil) -> State_Contract_Review {
-    if state_index_status(index)!=.Ready { return {problem="State unavailable"} }
+    if problem:=state_index_problem(index); problem!="" { return {problem=problem} }
     c:=index.catalog
     view:=State_Contract_Review{contracts=index.contracts,counts=index.contract_counts}
     items,err:=read_state_expectations(c.root)

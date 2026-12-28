@@ -427,7 +427,7 @@ read_editor_index_source :: proc(c:^Catalog,path,description:string) -> (string,
 }
 
 // One package directory of a parse wave. Files keep directory order.
-Catalog_Package_Files :: struct { path:string, found,has_compiler,excluded,read_failed:bool, files:[dynamic]Catalog_Parsed_File, asm_files,ld_files:[dynamic]string }
+Catalog_Package_Files :: struct { path:string, found,ignored_odin,has_compiler,excluded,read_failed:bool, files:[dynamic]Catalog_Parsed_File, asm_files,ld_files:[dynamic]string }
 // A file read for indexing. Files whose content hash matches an index cache record
 // are not parsed: record is set, and file is a placeholder holding path, package
 // name, and source text.
@@ -442,7 +442,10 @@ markdown_path :: proc(name:string) -> bool {
 catalog_directory_entry :: proc(pkg:^Catalog_Package_Files,children:^[dynamic]string,name:string,directory:bool,size,modified:i64,markdown_paths:^[dynamic]string,ignore:^Git_Ignore) {
     if ignore!=nil && len(ignore.paths)>0 {
         context.allocator=context.temp_allocator
-        if git_ignored(ignore,join_path(pkg.path,name)) { return }
+        if git_ignored(ignore,join_path(pkg.path,name)) {
+            if !directory && strings.has_suffix(name,".odin") { pkg.ignored_odin=true }
+            return
+        }
     }
     if directory {
         if children!=nil && name!="." && name!=".." && !catalog_skip_directory(name) {
@@ -810,8 +813,9 @@ catalog_skip_directory :: proc(name:string) -> bool {
 }
 source_test_filename :: proc(path:string) -> bool {
     name:=filepath.base(path)
-    if (asm_source_path(name) || ld_source_path(name)) && strings.has_suffix(filepath.stem(name),"_test") { return true }
-    return strings.has_suffix(name,"_test.odin") || strings.contains(name,"_test_")
+    if strings.has_suffix(name,"_test.odin") || strings.contains(name,"_test_") { return true }
+    return strings.has_suffix(filepath.stem(name),"_test") &&
+           (asm_source_path(name) || ld_source_path(name) || strings.has_suffix(name,".c") || c_header_name(name))
 }
 
 Catalog_Test_Scope :: struct { production_imports,tagged_files:map[string]bool }

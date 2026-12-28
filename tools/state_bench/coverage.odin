@@ -9,8 +9,7 @@ import e "../../src/engine"
 // Count the syntax independently of the reported writes. A selector skipped
 // entirely by State must still contribute to the denominator.
 Coverage :: struct {
-    catalog:^e.Catalog,
-    entry:^e.Catalog_Entry,
+    using reader:e.State_Reader,
     writes:map[e.Source_Location]^e.Catalog_Entry,
     reasons:map[e.Source_Location]string,
     selectors,resolved:int,
@@ -23,17 +22,36 @@ Coverage :: struct {
 Miss_Group :: struct { entry:^e.Catalog_Entry, reason:string }
 Miss_Count :: struct { first:e.Source_Location, count:int }
 
+coverage_block :: proc(v:^ast.Visitor,statements:[]^ast.Stmt) {
+    r:=(^Coverage)(v.data)
+    parent:=r.constants
+    e.state_predeclare(&r.reader,statements,parent)
+    for stmt in statements { ast.walk(v,stmt) }
+    r.constants=parent
+}
+
 coverage_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
     if node==nil { return nil }
     r:=(^Coverage)(v.data)
     #partial switch n in node.derived {
     case ^ast.Proc_Lit:
         return nil // nested procedures have their own catalog entry
+    case ^ast.Block_Stmt:
+        coverage_block(v,n.stmts)
+        return nil
+    case ^ast.Case_Clause:
+        for expr in n.list { ast.walk(v,expr) }
+        coverage_block(v,n.body)
+        return nil
     case ^ast.When_Stmt:
-        scope:=e.Body_Projection{catalog=r.catalog,entry=r.entry,frame= -1}
-        choice:=e.body_when_choice(&scope,n.cond)
-        if choice!=.No { ast.walk(v,n.body) }
-        if choice!=.Yes { ast.walk(v,n.else_stmt) }
+        choice:=e.state_when_choice(&r.reader,n.cond)
+        for arm,i in ([2]^ast.Stmt{n.body,n.else_stmt}) {
+            if arm==nil || i==0 && choice==.No || i==1 && choice==.Yes { continue }
+            // Selected statements belong to the surrounding block.
+            if block,ok:=arm.derived.(^ast.Block_Stmt); ok {
+                for stmt in block.stmts { ast.walk(v,stmt) }
+            } else { ast.walk(v,arm) }
+        }
         return nil
     case ^ast.Assign_Stmt:
         for lhs in n.lhs {
@@ -66,7 +84,9 @@ coverage_visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
 
 assignment_coverage :: proc(idx:^e.State_Index) -> Coverage {
     c:=idx.catalog
-    r:=Coverage{catalog=c}
+    // Resolve lexical constants from syntax without consulting State sites.
+    builder:=e.State_Builder{c=c}
+    r:=Coverage{}
     for site in idx.sites {
         r.counts[site.kind]+=1
         if site.target.owner!=nil && (site.kind==.Write || site.kind==.Read_Write) {
@@ -86,10 +106,11 @@ assignment_coverage :: proc(idx:^e.State_Index) -> Coverage {
     v:=ast.Visitor{visit=coverage_visit,data=&r}
     for &entry in c.entries {
         if !e.projection_entry_visible(c,&entry,{}) || entry.conditional && choices[entry.source]==.No { continue }
-        r.entry=&entry
+        r.reader={b=&builder,entry=&entry,constants=builder.literal_scopes[entry.value]}
         if entry.kind==.Procedure { ast.walk(&v,entry.body) }
         else if entry.kind==.Global { ast.walk(&v,entry.value) }
     }
+    r.reader={}
     return r
 }
 

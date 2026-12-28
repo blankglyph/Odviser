@@ -164,6 +164,50 @@ foreign_c_ignored_entry_points :: proc(t:^testing.T) {
 }
 
 @test
+foreign_c_ignored_header_fallback :: proc(t:^testing.T) {
+    arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+    context.allocator=mem.dynamic_arena_allocator(&arena)
+    root:=e.canonical_path(test_root(t,"foreign-c-ignored-headers"))
+    catalog:=e.Catalog{root=root}
+    inputs:=e.C_Inputs{catalog=&catalog}
+    probes:=e.c_probes(&inputs)
+    git:=e.c_tool(&probes,"git")
+    if git=="" { return }
+    _=e.c_probe(&probes,git,{"init","-q","--template=",root})
+    testing.expect(t,os.make_directory_all(e.join_path(root,"autogen/include/pkg"))==nil)
+    cache_test_write(t,root,".gitignore","/autogen/\n")
+    cache_test_write(t,root,"main.c","#include <pkg/odv_generated.h>\nint launch(void) { return get_answer(); }\n")
+    cache_test_write(t,root,"autogen/include/pkg/odv_generated.h","static inline int get_answer(void) { return 42; }\n")
+    cache_test_write(t,root,"autogen/extra.c","#error ignored translation unit\n")
+    cache_test_write(t,root,"visible.h","")
+    cache_test_write(t,root,"autogen/visible.h","")
+    catalog=e.build_catalog(root,&e.Config{})
+    collected:e.C_Index
+    inputs={catalog=&catalog,index=&collected}
+    e.c_collect_inputs(&inputs,{})
+    if !testing.expect(t,len(collected.units)==1 && inputs.search!=nil) { return }
+    testing.expect(t,e.same_path(e.c_find_header(&inputs,"visible.h").dir,root))
+    testing.expect_value(t,len(inputs.search.ignored),0)
+    generated:=e.c_find_header(&inputs,"pkg/odv_generated.h")
+    testing.expect(t,e.same_path(generated.dir,e.join_path(root,"autogen/include")))
+    testing.expect_value(t,len(inputs.files),1)
+
+    // A manual exclusion must also apply during header inference.
+    excluded:=e.build_catalog(root,&e.Config{exclusions={paths=[]string{"autogen/include"}}})
+    collected={}
+    inputs={catalog=&excluded,index=&collected}
+    e.c_collect_inputs(&inputs,{})
+    inputs.search.ready=true; inputs.search.fallback_ready=true
+    testing.expect_value(t,e.c_find_header(&inputs,"pkg/odv_generated.h").dir,"")
+
+    index:=e.build_c_index(&catalog)
+    if !require_c_scan(t,&index) { return }
+    if !testing.expectf(t,!index.incomplete && len(index.units)==1,"%v",index.diagnostics[:]) { return }
+    testing.expect(t,index.units[0].parsed && strings.has_suffix(index.units[0].file,"/main.c"))
+    testing.expect(t,len(index.functions)==2 && len(index.calls)==1 && index.calls[0].target.status==.Resolved)
+}
+
+@test
 foreign_c_makefile_package_selection :: proc(t:^testing.T) {
     arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
     context.allocator=mem.dynamic_arena_allocator(&arena)

@@ -49,6 +49,9 @@ analysis_catalog_directory :: proc(s:^Index_State,path:string,children:^[dynamic
     guard_directory(s.guard,path,project_root=path==s.catalog.root)
     start:=len(markdown_paths) if markdown_paths!=nil else 0
     pkg:=read_catalog_directory(path,children,s.job,s.catalog.git_ignore,markdown_paths)
+    // A tracked non-source file may keep this directory visible even if
+    // Git hides every Odin file. Imports still need an unresolved edge.
+    if pkg.ignored_odin && !pkg.found { s.excluded_packages[cat(path,"::package")]=true }
     if len(s.config.exclusions.paths)==0 && !s.config.exclusions.tests { return pkg }
     if markdown_paths!=nil {
         kept:=start

@@ -400,14 +400,59 @@ edit :: proc(arg:Alias, items:Values, copy:Row) {
     }
 
     @test
+    state_input_wrapped_types :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        source :: `package probe
+Row :: struct { value:int }
+Alias :: #type ^Row
+Nums :: #type []int
+Wrapped :: (^Row)
+Count :: #type int
+Callback :: #type proc(p:^Row)
+edit :: proc(arg:Alias, items:Nums, ptr:(^Row), nested:((Wrapped)), count:(Count), cb:Callback, copy:Row) {
+    arg.value = items[0]
+    items[0] += 1
+    ptr.value = count
+    nested.value = copy.value
+}
+`
+        a,_:=state_fixture(t,source); defer switch_test_close(a)
+        d:=state_input_entry(a,"edit")
+        if !testing.expect(t,d!=nil && len(d.params)==7) { return }
+        for param,i in d.params {
+            offset:=strings.index(source,e.cat(param.name,":"))
+            source_symbol_pointer(a,d.source.line,offset,param.name,true)
+            expected:e.State_Parameter_Key
+            if i<4 { expected={d,i} }
+            testing.expectf(t,a.state_explorer.menu.parameter==expected,"Source eligibility for %s",param.name)
+            close_popup(a)
+        }
+        a.view_mode=.VisualCode; open_procedure_root(a,d)
+        ui.begin(&a.ui); state_test_inputs(a); ui.end(&a.ui)
+        for param,i in d.params {
+            testing.expectf(t,map_test_text(a,param.name)==(i<4),"Inspector eligibility for %s",param.name)
+        }
+        testing.expect(t,a.state_explorer.build==nil)
+        if !testing.expect(t,memory_overview_click_text(a,state_test_inputs,STATE_INPUT_ACTION,true)) { return }
+        service_editor_tab_request(a)
+        p:=await_state(t,a)
+        if !testing.expect(t,p!=nil && p.inputs.parameter!=nil) { return }
+        for i in 0..<4 {
+            param,status:=e.state_parameter_query(p.inputs.index,{d,i})
+            testing.expect(t,status==.Ready && param!=nil && param.effect==.Direct)
+        }
+    }
+
+    @test
     state_input_imported_aliases_before_syntax :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)
         root:=test_project_path(t,"state-aliases")
         model:=e.join_path(root,"model")
         testing.expect(t,os.make_directory_all(model)==nil)
-        testing.expect(t,os.write_entire_file(e.join_path(model,"types.odin"),"package model\nPtr :: ^int\nRef :: Ptr\n")==nil)
-        testing.expect(t,os.write_entire_file(e.join_path(root,"alias.odin"),"package probe\nimport m \"model\"\nAlias :: m.Ref\n")==nil)
+        testing.expect(t,os.write_entire_file(e.join_path(model,"types.odin"),"package model\nPtr :: #type ^int\nRef :: Ptr\n")==nil)
+        testing.expect(t,os.write_entire_file(e.join_path(root,"alias.odin"),"package probe\nimport m \"model\"\nAlias :: #type (m.Ref)\n")==nil)
         testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),"package probe\nedit :: proc(p:Alias) { p^ = 3 }\n")==nil)
         config:=e.Config{}
         cache:=e.index_cache_path(root)

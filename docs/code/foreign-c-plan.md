@@ -24,7 +24,9 @@ Open the project as usual. Odviser reads existing build information in order of 
 2. Without a database, Odviser walks the allowed local C sources. A root `compile_flags.txt` supplies one argument per line for all of them. An explicit C `include_dirs` list or `target` takes precedence over this file and disables inference.
 3. Without those settings, libclang tries its normal search paths. On a missing header, Odviser looks for the requested relative name among project headers in the analysis scope. If no local header matches, it checks installed tools, SDKs, package metadata, Odin vendor packages, library folders and collections. Conventional directory searches run last.
 
-Automatic C discovery shares the project’s `git ls-files` result and skips ignored subtrees and untracked ignored `.c` files by default. **Source Explorer → Filters → Include Git-ignored files** enables automatic discovery of those sources. Tracked files, new files outside ignore rules and included headers remain available. If Git is unavailable or the query fails, Odviser keeps the full scan. Set `roots` or supply a compilation database to include ignored C sources explicitly.
+Automatic C discovery shares the project’s `git ls-files` result and skips untracked ignored `.c` files by default. If a required header is missing from the visible project files, Odviser searches Git-ignored directories for headers before trying installed libraries. This lets a source include a generated header while keeping generated `.c` files out of the index. Manual exclusions still apply.
+
+**Source Explorer → Filters → Include Git-ignored files** enables automatic discovery of ignored sources. Tracked files and new files outside ignore rules remain available. If Git is unavailable or the query fails, Odviser keeps the full scan. Set `roots` or supply a compilation database to include ignored C sources explicitly.
 
 The [search](../../src/engine/c_headers.odin) stops at the first level with a match. If multiple installed directories supply distinct headers, Odviser checks the root `Makefile` for a simple rule like this one.
 

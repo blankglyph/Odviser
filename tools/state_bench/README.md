@@ -79,6 +79,8 @@ Here `a` verifies and `b` violates its contract. The solver always uses the infe
 
 A deferred assignment can change what a local points to when the block exits. The [alias examples](../../tests/fixtures/state_alias_control_flow/main.odin) show how the order of deferred assignments affects a later write. A cleanup registered by `@(deferred_in=finish)` runs in the caller's scope. In the [call examples](../../tests/fixtures/state_implicit_calls/main.odin), `begin` verifies and its caller `implicit_cleanup` violates the contract because `finish` writes through its input.
 
+The [compile-time examples](../../tests/fixtures/state_when_scope/main.odin) show how a local constant can select a write, an alias or a procedure even when a package constant of the same name is false. State resolves constants in their declaration scope and considers both arms when the condition is unknown. An unsupported Odin build target stops State analysis in the editor and fails the command-line check.
+
 | Status | How to interpret it |
 | --- | --- |
 | Verified | The input is inferred read-only in this scope. |

@@ -124,6 +124,11 @@ state_contracts_reject_invalid_project_target :: proc(t:^testing.T) {
     context.allocator=mem.dynamic_arena_allocator(&arena)
     c:=e.build_catalog(e.absolute_path("tests/fixtures/state_contracts"),&e.Config{target="no_such_target"})
     idx:=e.build_state_index(&c)
+    testing.expect(t,!idx.ready && idx.incomplete && len(idx.parameters)==0 && len(idx.contracts)==0)
+    review:=e.state_project_contracts(&idx)
+    testing.expect(t,strings.contains(review.problem,"no_such_target") && len(review.contracts)==0)
+    _,status:=e.state_parameter_query(&idx,{state_fixture_entry(&c,"state_contracts","guarded"),0})
+    testing.expect_value(t,status,e.State_Query_Status.Unavailable)
     report,ok:=e.state_contract_report(&idx)
     testing.expect(t,!ok && strings.contains(report,"Unsupported Odin target") && !strings.contains(report,"Verified"))
 }

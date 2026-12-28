@@ -73,6 +73,69 @@ when ODIN_TEST {
     }
 
     @test
+    explorer_preview_filename_search_handoff :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        for scenario in ([]struct{cached:bool,query:string}{{false,"rare_spice"},{true,"rare_spice"},{false,"helper"}}) {
+            home:=test_project_path(t); root:=persistence_fixture(t,home)
+            file:=e.join_path(root,"rare_spice.odin")
+            testing.expect(t,os.write_entire_file(file,"package sample\nquux :: 43\n")==nil)
+            a:=switch_test_open(t,home,root); defer switch_test_close(a)
+            gate:bool; hold_catalog_index(a,&gate); ensure_editor_tab(a)
+            if scenario.cached {
+                e.destroy_syntax_store(&a.syntax_store)
+                cache:=e.index_cache_path(a.root)
+                _=e.build_catalog(a.root,&a.index_job.config,cache_path=cache)
+                a.index_job.cache_path=cache
+                a.index_job.syntax_store=&a.syntax_store
+            }
+            // The filename matches in the preview. No declaration matches
+            // after publication, so the file needs an active-row reveal.
+            text_set(&a.query,"rare_spice")
+            preview_test_draw(t,a)
+            row:=preview_test_row(t,a,file)
+            catalog_tree_browse(a,row); catalog_tree_select(a,row)
+            text_set(&a.query,scenario.query)
+            visible:=scenario.query=="rare_spice"
+            preview_test_draw(t,a)
+            testing.expect(t,a.catalog==nil && a.source_location.file==file && map_test_text(a,"rare_spice.odin")==visible)
+            sync.atomic_store(&gate,true); thread.join(a.index_job.worker); service_index_job(a)
+            preview_test_draw(t,a)
+            testing.expect(t,a.catalog!=nil && a.catalog.syntax_pending==scenario.cached)
+            testing.expect(t,a.source_location.file==file && strings.contains(a.source_text,"quux"))
+            testing.expect_value(t,text_get(&a.query),scenario.query)
+            testing.expect(t,map_test_text(a,"rare_spice.odin")==visible && map_test_text(a,"main.odin")!=visible)
+        }
+    }
+
+    @test
+    explorer_preview_c_test_filters :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        home:=test_project_path(t); root:=persistence_fixture(t,home)
+        for name in ([]string{"tiny_test.c","tiny_test.h","tiny.h"}) {
+            testing.expect(t,os.write_entire_file(e.join_path(root,name),"int addition(void);")==nil)
+        }
+        a:=switch_test_open(t,home,root); defer switch_test_close(a)
+        gate:bool; hold_catalog_index(a,&gate); ensure_editor_tab(a)
+        a.include_tests=false
+        preview_test_draw(t,a)
+        testing.expect(t,!map_test_text(a,"tiny_test.c") && !map_test_text(a,"tiny_test.h") && map_test_text(a,"tiny.h"))
+        a.include_tests=true
+        preview_test_draw(t,a)
+        testing.expect(t,map_test_text(a,"tiny_test.c") && map_test_text(a,"tiny_test.h"))
+        set_analysis_exclusion(a,"",true)
+        if !testing.expect(t,a.index_job.config.exclusions.tests) { return }
+        preview_test_draw(t,a)
+        testing.expect(t,preview_test_row(t,a,e.join_path(root,"tiny_test.c")).exclusion==.Tests)
+        testing.expect(t,preview_test_row(t,a,e.join_path(root,"tiny_test.h")).exclusion==.Tests)
+        testing.expect(t,preview_test_row(t,a,e.join_path(root,"tiny.h")).exclusion==.None)
+        thread.join(a.index_job.worker); service_index_job(a)
+        preview_test_draw(t,a)
+        testing.expect(t,a.catalog!=nil && !map_test_text(a,"tiny_test.c") && !map_test_text(a,"tiny_test.h"))
+    }
+
+    @test
     explorer_git_ignore_during_index :: proc(t:^testing.T) {
         arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
         context.allocator=mem.dynamic_arena_allocator(&arena)

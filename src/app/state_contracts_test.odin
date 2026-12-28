@@ -4,6 +4,7 @@ import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import e "../engine"
 import ui "../ui"
 
 when ODIN_TEST {
@@ -17,6 +18,46 @@ opaque :: proc(p:^Row,f:proc(^Row)) { f(p) }
 // odviser:readonly missing
 bad :: proc(p:^Row) {}
 `
+
+    @test
+    state_contracts_reject_bad_saved_target :: proc(t:^testing.T) {
+        arena:mem.Dynamic_Arena; mem.dynamic_arena_init(&arena); defer mem.dynamic_arena_destroy(&arena)
+        context.allocator=mem.dynamic_arena_allocator(&arena)
+        sample :: `package probe
+// odviser:readonly p
+mutate :: proc(p:^int) { when ODIN_OS==.Windows { p^=1 } }
+`
+        for target in ([]string{"windwos_amd64","windows_amd64"}) {
+            home:=test_project_path(t,"state-target")
+            root:=e.join_path(home,"project")
+            testing.expect(t,os.make_directory_all(root)==nil)
+            testing.expect(t,os.write_entire_file(e.join_path(root,"main.odin"),sample)==nil)
+            project:=e.new_project()
+            project.config.target=target
+            testing.expect_value(t,e.save_exploration_project(root,&project),"")
+            a:=switch_test_open(t,home,root); defer switch_test_close(a)
+            a.memory_preload_disabled=true
+            index_cache_test_service(t,a)
+            ensure_editor_tab(a)
+            main_menu_run(a,.ReadOnlyContracts); service_editor_tab_request(a)
+            p:=await_state(t,a)
+            if !testing.expect(t,p!=nil && p.contracts) { return }
+            d:=state_input_entry(a,"mutate")
+            if !testing.expect(t,d!=nil) { return }
+            if target=="windows_amd64" {
+                testing.expect(t,p.review!=nil && p.review.counts[.Violated]==1)
+                testing.expect(t,len(state_input_badges(a,d))==1)
+                continue
+            }
+            testing.expect(t,p.review==nil && len(p.rows)==0 && strings.contains(p.error,target))
+            ui.begin(&a.ui); state_test_panel(a); ui.end(&a.ui)
+            testing.expect(t,map_test_text(a,"Unsupported Odin target",false) && !map_test_text(a,"1 verified",false))
+            testing.expect(t,len(state_input_badges(a,d))==0)
+            open_state_input(a,{d,0})
+            q:=await_state(t,a)
+            testing.expect(t,q!=nil && q.inputs.parameter==nil && q.result.status!=.Ready && strings.contains(q.error,target))
+        }
+    }
 
     @test
     state_contract_list_filters_and_navigates :: proc(t:^testing.T) {

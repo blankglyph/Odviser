@@ -1,5 +1,7 @@
 package engine
 
+import "core:fmt"
+
 // A selection is tied to one catalog generation. Tokens use the identifier's
 // starting byte offset, including the second name of a grouped declaration.
 State_Token :: struct { file:string, offset:int }
@@ -74,6 +76,13 @@ state_index_status :: proc(index:^State_Index) -> State_Query_Status {
     if c.syntax_stale { return .Stale }
     if !index.ready || c.syntax_pending { return .Unavailable }
     return .Ready
+}
+
+state_index_problem :: proc(index:^State_Index) -> string {
+    status:=state_index_status(index)
+    if status==.Ready { return "" }
+    if status==.Unavailable && index!=nil && !index.ready && len(index.gaps)>0 { return index.gaps[0].reason }
+    return fmt.aprintf("State unavailable (%v)",status)
 }
 
 // Allocate the result in the caller's query arena. Sites, catalog entries and

@@ -93,7 +93,7 @@ state_worker :: proc(t:^thread.Thread) {
     b:=(^State_Build)(t.data)
     context.allocator=mem.dynamic_arena_allocator(&b.arena)
     b.index=e.build_state_index(b.catalog,{include_tests=b.tests,include_dependencies=b.dependencies,stop=&b.stop})
-    if !b.index.ready { return }
+    if !b.index.ready { b.review.problem=e.state_index_problem(&b.index); return }
     state_read_review(b)
     seen:map[string]bool
     for &d in b.catalog.entries {
@@ -312,6 +312,9 @@ service_state :: proc(a:^Editor) {
         thread.start(b.worker)
         return
     }
-    if !b.index.ready { p.error="State index unavailable. Refresh the source catalog."; return }
+    if !b.index.ready {
+        p.error=strings.clone(b.review.problem,mem.dynamic_arena_allocator(&p.arena))
+        return
+    }
     state_resolve_page(a,p,b)
 }

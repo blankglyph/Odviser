@@ -15,7 +15,7 @@ state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool)
         state_rhs(&r,entry.value,v)
     case .Procedure:
         // Each body starts with an empty scope. Reuse only the capacity.
-        if entry.nested_literal { r.procedures=b.literal_scopes[entry.value] }
+        if entry.nested_literal { r.constants=b.literal_scopes[entry.value] }
         r.locals=b.locals
         defer { clear(&r.locals); b.locals=r.locals }
         if entry.value==nil || entry.body==nil {
@@ -78,9 +78,9 @@ state_statements :: proc(r:^State_Reader,statements:[]^ast.Stmt,scoped:=true) {
     saved,outer:=r.flow.deferred,r.flow.outer_deferred
     pending:=r.flow.pending
     if new_scope { r.flow.outer_deferred=saved }
-    parent:=r.procedures
+    parent:=r.constants
     if scoped { state_predeclare(r,statements,parent) }
-    defer r.procedures=parent
+    defer r.constants=parent
     for stmt in statements {
         before:=r.returns
         state_walk(r,stmt)
@@ -240,8 +240,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
         state_alias_fork(r,n.body,n.else_stmt)
         resize(&r.locals,mark)
     case ^ast.When_Stmt:
-        scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
-        switch body_when_choice(&scope,n.cond) {
+        switch state_when_choice(r,n.cond) {
         case .Yes: state_when_arm(r,n.body)
         case .No: state_when_arm(r,n.else_stmt)
         case .Unknown: state_alias_fork(r,n.body,n.else_stmt,when_arms=true)
@@ -354,8 +353,7 @@ state_visit :: proc(visitor:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
     case ^ast.Ternary_If_Expr:
         state_walk(r,n.cond); state_scoped(r,n.x); state_scoped(r,n.y)
     case ^ast.Ternary_When_Expr:
-        scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
-        switch body_when_choice(&scope,n.cond) {
+        switch state_when_choice(r,n.cond) {
         case .Yes: state_walk(r,n.x)
         case .No: state_walk(r,n.y)
         case .Unknown: state_scoped(r,n.x); state_scoped(r,n.y)

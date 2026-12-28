@@ -211,7 +211,7 @@ A progress bar below **Source Explorer** appears whenever Odviser indexes a proj
 
 While indexing runs, expand folders, search for files and folders by name, and double-click a file to read it. Right-click a source file or folder to **Exclude from analysis** or **Include in analysis**. Changes save immediately and restart indexing in the background. You can also change **Include Git-ignored files** and **Exclude test files from analysis** under **Filters**. If the current tab is waiting to restore a saved view, Explorer opens your selection in another tab.
 
-By default, Odviser skips untracked files and folders ignored by Git, including those matched by nested `.gitignore` files. Tracked files stay visible. To browse and index ignored sources, turn on **Source Explorer → Filters → Include Git-ignored files**. The setting is saved per project. Your manual exclusions and Odviser's built-in skips for folders such as `build`, `.git` and `.odviser` still apply.
+By default, Odviser skips untracked files and folders ignored by Git, including those matched by nested `.gitignore` files. Tracked files stay visible. If a parent repository ignores the entire folder you open, Odviser uses the project's own ignore rules. To browse and index ignored sources, turn on **Source Explorer → Filters → Include Git-ignored files**. The setting is saved per project. Your manual exclusions and Odviser's built-in skips for folders such as `build`, `.git` and `.odviser` still apply.
 
 When the index is ready, the tree gains declarations, dependency navigation, and the full catalog filters. Search then matches declarations and packages. The file you opened stays visible.
 

@@ -195,12 +195,7 @@ state_contract_source_errors :: proc(index:^State_Index,report:^strings.Builder=
 // Shared by the read-only desktop command and the benchmark driver. Fail
 // closed when a source error could have hidden an annotated declaration.
 state_contract_report :: proc(index:^State_Index) -> (text:string,ok:bool) {
-    if status:=state_index_status(index); status!=.Ready {
-        return fmt.aprintf("State unavailable (%v)\n",status),false
-    }
-    if !state_valid_target(index.scope.target) {
-        return fmt.aprintf("Unsupported Odin target %q\n",index.scope.target),false
-    }
+    if problem:=state_index_problem(index); problem!="" { return fmt.aprintf("%s\n",problem),false }
     b:strings.Builder
     ok= !state_contract_source_errors(index,&b)
     view:=state_project_contracts(index)

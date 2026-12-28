@@ -1,6 +1,7 @@
 package engine
 
 import "base:runtime"
+import "core:fmt"
 import "core:mem"
 import "core:slice"
 import "core:strings"
@@ -172,7 +173,7 @@ State_Builder :: struct {
     parameters:[dynamic]^State_Parameter_Draft, // stable across delayed return edges
     arguments:[dynamic]State_Argument,
     deferred_calls:map[^ast.Expr]State_Deferred_Call,
-    literal_scopes:map[^ast.Expr]^State_Procedure_Scope,
+    literal_scopes:map[^ast.Expr]^State_Constant_Scope,
     contracts:[dynamic]State_Contract,
     contract_docs:map[Source_Location][dynamic]^ast.Comment_Group,
     alias_arena:mem.Dynamic_Arena,
@@ -231,10 +232,18 @@ state_site_lists :: proc(groups:map[$K][dynamic]int) -> map[K][]int {
 
 build_state_index :: proc(c:^Catalog,options:=State_Options{}) -> State_Index {
     index:=State_Index{catalog=c,scope={include_tests=options.include_tests,include_dependencies=options.include_dependencies}}
+    // File discovery can fall back to the host. Never publish parameter
+    // effects, badges or contract decisions for an unintended build.
+    problem:=""
     if c==nil || c.syntax_pending || c.syntax_stale || c.cancelled {
+        problem="Catalog syntax unavailable"
+    } else if !state_valid_target(c.build_target) {
+        problem=fmt.aprintf("Unsupported Odin target %q",c.build_target)
+    }
+    if problem!="" {
         index.incomplete=true
         index.gaps=make([]State_Gap,1)
-        index.gaps[0].reason="Catalog syntax unavailable"
+        index.gaps[0].reason=problem
         return index
     }
     profile:=options.build_profile

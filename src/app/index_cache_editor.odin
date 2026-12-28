@@ -124,7 +124,16 @@ service_index_job :: proc(a:^Editor) {
         if !index_snapshot_current(a,job,handoff) { return }
     }
     if a.catalog==nil {
-        if a.catalog_tree_cache.hierarchy_valid { invalidate_catalog_tree_cache(&a.catalog_tree_cache) }
+        cache:=&a.catalog_tree_cache
+        if cache.hierarchy_valid {
+            // A visible preview filename may have no matching declarations.
+            // Preserve it unless the user already filtered it out.
+            if a.view_mode==.Source && a.source_view_content.whole_file {
+                node,_:=catalog_tree_target(cache,catalog_workspace_selection(a))
+                if node>=0 && cache.nodes[node].visible { a.catalog_reveal_workspace=true }
+            }
+            invalidate_catalog_tree_cache(cache)
+        }
         a.catalog=&job.catalog
         refresh_preview_source(a)
         if idx:=a.catalog.ld_index; idx!=nil {

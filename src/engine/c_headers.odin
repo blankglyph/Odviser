@@ -9,7 +9,8 @@ import "core:strings"
 // translation units. A refresh rechecks both successful and failed lookups.
 C_Header_Match :: struct { dir:string, ambiguous,framework,host_ambiguity:bool }
 C_Header_Search :: struct {
-    local:map[string][dynamic]string,
+    local,ignored:map[string][dynamic]string,
+    ignored_dirs:[dynamic]string,
     host:C_Host_Includes,
     dirs,visited:map[string]bool,
     results:map[string]C_Header_Match,
@@ -154,19 +155,35 @@ c_match_in_dirs :: proc(inputs:^C_Inputs,dirs:map[string]bool,name:string,framew
     return
 }
 
-c_find_header :: proc(inputs:^C_Inputs,name:string) -> (match:C_Header_Match) {
-    search:=inputs.search
-    if cached,ok:=search.results[name]; ok { return cached }
-    defer search.results[name]=match
-    suffix:=c_header_key(cat("/",name))
-    for file in search.local[c_header_key(filepath.base(name))] {
+c_match_local_header :: proc(inputs:^C_Inputs,files:[]string,suffix:string) -> (match:C_Header_Match) {
+    for file in files {
         if !strings.has_suffix(c_header_key(file),suffix) || !c_source_allowed(inputs,file) { continue }
         dir:=file[:len(file)-len(suffix)]
         if !path_is_within(inputs.catalog.root,dir) { continue }
         if match.dir!="" && !same_path(match.dir,dir) { return {ambiguous=true} }
         match.dir=dir
     }
-    if match.dir!="" { return }
+    return
+}
+
+c_find_header :: proc(inputs:^C_Inputs,name:string) -> (match:C_Header_Match) {
+    search:=inputs.search
+    if cached,ok:=search.results[name]; ok { return cached }
+    defer search.results[name]=match
+    key:=c_header_key(filepath.base(name))
+    suffix:=c_header_key(cat("/",name))
+    match=c_match_local_header(inputs,search.local[key][:],suffix)
+    if match.dir!="" || match.ambiguous { return }
+    // Only search ignored output trees when a real include is missing.
+    // Scan once for headers, keeping visible matches ahead of generated
+    // ones regardless of the order in which translation units finish.
+    for dir in search.ignored_dirs {
+        if inputs.job!=nil && is_stopping(inputs.job) { return {} }
+        c_discover(inputs,dir,nil,headers_only=true)
+    }
+    clear(&search.ignored_dirs)
+    match=c_match_local_header(inputs,search.ignored[key][:],suffix)
+    if match.dir!="" || match.ambiguous { return }
     if !search.ready {
         search.ready=true
         c_discover_host(inputs)

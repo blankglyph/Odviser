@@ -69,26 +69,42 @@ load_git_ignore :: proc(root:string,scope:Analysis_Exclusions,job:^Job=nil,stop:
     if git=="" { return result }
     args:[dynamic]string
     append(&args,"--no-optional-locks","-c","core.fsmonitor=false","-C",base)
-    temporary:string
-    defer if temporary!="" { _=os.remove_all(temporary) }
-    if !worktree {
-        // A standalone source export may still have a .gitignore. Give Git
-        // an empty index outside the project without creating a .git there.
+    common:=len(args)
+    list:=[]string{"ls-files","-z","--others","--ignored","--directory","--exclude-standard","--","."}
+    output:string
+    ok:bool
+    if worktree {
+        append(&args,..list)
+        output=c_probe(&probes,git,args[:],max_bytes=16*1024*1024,stop=stop,success=&ok)
+        // A parent repository can collapse the selected root to "./" or
+        // fail to enumerate a descendant of an ignored directory. Confirm
+        // the latter before retrying so unrelated Git failures stay visible.
+        if !ok {
+            resize(&args,common)
+            append(&args,"check-ignore","--quiet","--",".")
+            ignored:bool
+            _=c_probe(&probes,git,args[:],stop=stop,success=&ignored)
+            if !ignored { return result }
+        }
+    }
+    if !ok || output=="./\x00" {
+        // Standalone exports and explicitly opened ignored folders use
+        // their own rules, without creating a .git in the project.
         dir,err:=os.make_directory_temp("","odviser-ignore-*",context.allocator)
         if err!=nil { return result }
-        temporary=dir
-        _=c_probe(&probes,git,{"init","-q","--bare","--template=",dir},stop=stop)
+        defer _=os.remove_all(dir)
+        _=c_probe(&probes,git,{"init","-q","--bare","--template=",dir},stop=stop,success=&ok)
+        if !ok { return result }
+        resize(&args,common)
         append(&args,cat("--git-dir=",dir),cat("--work-tree=",base))
+        append(&args,..list)
+        output=c_probe(&probes,git,args[:],max_bytes=16*1024*1024,stop=stop,success=&ok)
+        if !ok { return result }
     }
-    append(&args,"ls-files","-z","--others","--ignored","--directory","--exclude-standard","--",".")
-    ok:bool
-    output:=c_probe(&probes,git,args[:],max_bytes=16*1024*1024,stop=stop,success=&ok)
-    if !ok { return result }
     result.unavailable=false
     prefix:=cat(strings.trim_right(base,"/"),"/")
     context.allocator=allocator
     for name in strings.split_iterator(&output,"\x00") {
-        // Opening an ignored folder itself explicitly selects it as a project.
         if name=="" || name=="./" || strings.has_prefix(name,".odviser/") { continue }
         if job!=nil && is_stopping(job) || stop!=nil && sync.atomic_load(stop) { break }
         key:=git_path_key(cat(prefix,strings.trim_right(name,"/")))

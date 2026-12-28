@@ -94,6 +94,32 @@ class StateBenchTests(unittest.TestCase):
         self.assertIn("Read-only contract Violated at main.odin:12", trace)
         self.assertNotIn("Read-only contract", self.bench(project, "--parameter-trace:state_contracts.read[0]"))
 
+    def test_local_when_constants_in_comments_and_saved_expectations(self):
+        package = "state_when_scope"
+        fixture = ROOT / "tests/fixtures" / package
+        source = (fixture / "main.odin").read_text()
+        marker = "// odviser:readonly p\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = Path(tmp)
+            (saved / "main.odin").write_text(source.replace(marker, ""))
+            items = [dict(file="main.odin", package_name=package, procedure=name, parameter="p", input=1)
+                     for name in re.findall(marker + r"(\w+) :: proc", source)]
+            (saved / ".odviser").mkdir()
+            (saved / ".odviser/readonly.json").write_text(json.dumps(items))
+            for target, verified in (("linux_amd64", 2), ("windows_amd64", 1)):
+                flag = f"-target:{target}"
+                self.assertIn("selectors=1 resolved=1 unresolved=0", self.bench(fixture, "--coverage", flag))
+                for project in (fixture, saved):
+                    with self.subTest(target=target, saved=project == saved):
+                        result = subprocess.run([self.exe, project, "--check-readonly", flag],
+                                                cwd=ROOT, text=True, capture_output=True)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(f"contracts=8 verified={verified} violated={8-verified} unverified=0 invalid=0",
+                                      result.stdout)
+                        for writer in ("local_setting", "conditional_value", "local_callback"):
+                            self.assertIn(f"Violated {package}.{writer}(p)", result.stdout)
+                        self.assertIn(f"Verified {package}.read_only(p)", result.stdout)
+
     def test_writes_after_branches_defers_and_local_calls(self):
         for package, writes, reader in (
                 ("state_alias_control_flow", ("target_alias", "deferred_assignment"), "before_exit"),

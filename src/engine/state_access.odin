@@ -20,7 +20,7 @@ State_Reader :: struct {
     b:^State_Builder,
     entry:^Catalog_Entry,
     locals:[dynamic]State_Value,
-    procedures:^State_Procedure_Scope,
+    constants:^State_Constant_Scope,
     conditional,deferred:bool,
     returns:int,
     result_access:bool,
@@ -72,9 +72,9 @@ state_local :: proc(r:^State_Reader,name:string,use:^ast.Node=nil,address:=false
             }
         }
     }
-    for scope:=r.procedures; scope!=nil; scope=scope.parent {
+    for scope:=r.constants; scope!=nil; scope=scope.parent {
         if d,ok:=scope.names[name]; ok {
-            return {root=.Local,path=name,typ={scalar=true},procedure=d},true
+            return {root=.Local,path=name,typ={scalar=true},procedure=d.procedure},true
         }
     }
     return {},false
@@ -242,8 +242,7 @@ state_value :: proc(r:^State_Reader,x:^ast.Expr,emit:bool,depth:=0,address:=fals
     case ^ast.Ternary_If_Expr:
         return state_choice(r,expr,n.x,n.y,emit,depth)
     case ^ast.Ternary_When_Expr:
-        scope:=Body_Projection{catalog=b.c,entry=r.entry,frame= -1}
-        switch body_when_choice(&scope,n.cond) {
+        switch state_when_choice(r,n.cond) {
         case .Yes: return state_value(r,n.x,emit,depth+1)
         case .No: return state_value(r,n.y,emit,depth+1)
         case .Unknown: return state_choice(r,expr,n.x,n.y,emit,depth)

@@ -17,47 +17,6 @@ state_local_procedure :: proc(n:^ast.Value_Decl) -> ^ast.Proc_Lit {
     return lit
 }
 
-// Nested bodies are scanned independently. Preserve just the immutable
-// names available to a literal, including siblings declared after it.
-State_Procedure_Scope :: struct {
-    parent:^State_Procedure_Scope,
-    names:map[string]^Catalog_Entry,
-}
-
-state_predeclare :: proc(r:^State_Reader,statements:[]^ast.Stmt,parent:^State_Procedure_Scope,uncertain:=false) {
-    for stmt in statements {
-        if stmt==nil { continue }
-        #partial switch n in stmt.derived {
-        case ^ast.When_Stmt:
-            scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
-            choice:=body_when_choice(&scope,n.cond)
-            for arm,i in ([2]^ast.Stmt{n.body,n.else_stmt}) {
-                if arm==nil || i==0 && choice==.No || i==1 && choice==.Yes { continue }
-                children:=[]^ast.Stmt{arm}
-                if block,ok:=arm.derived.(^ast.Block_Stmt); ok { children=block.stmts }
-                state_predeclare(r,children,parent,uncertain || choice==.Unknown)
-            }
-        case ^ast.Value_Decl:
-            if n.is_mutable { continue }
-            if r.procedures==parent {
-                r.procedures=new(State_Procedure_Scope)
-                r.procedures.parent=parent
-            }
-            d:^Catalog_Entry
-            if lit:=state_local_procedure(n); lit!=nil {
-                r.b.literal_scopes[lit]=r.procedures
-                state_deferred_declaration(r.b,n)
-                if !uncertain && lit.type!=nil && !lit.type.generic {
-                    d=r.b.c.navigation.active[catalog_literal_key(r.entry.file,lit)]
-                }
-            }
-            // A generic, alias or unknown when arm must still block the
-            // outer declaration. Leave its calls unresolved.
-            for name in n.names { r.procedures.names[name_of(name)]=d }
-        }
-    }
-}
-
 // The implicit call belongs to the caller's scope. The annotated procedure's
 // own body may be read-only even if its cleanup writes through the arguments.
 State_Deferred_Call :: struct {
@@ -87,7 +46,7 @@ state_deferred_declaration :: proc(b:^State_Builder,n:^ast.Value_Decl) {
 // the attribute is declared. Unsupported targets retain the Call gap.
 state_deferred_argument :: proc(r:^State_Reader,call:^ast.Call_Expr,helper:^Catalog_Entry,rule:State_Deferred_Call,slot:int) -> u32 {
     if rule.by_pointer { return 0 }
-    scope:=State_Reader{b=r.b,entry=helper,procedures=r.b.literal_scopes[helper.value]}
+    scope:=State_Reader{b=r.b,entry=helper,constants=r.b.literal_scopes[helper.value]}
     target:=state_unshadowed(&scope,rule.callback)
     if target==nil || target.kind!=.Procedure || target.body==nil || slot>=len(target.params) { return 0 }
     append(&r.b.arguments,State_Argument{expr=call,key={target,slot}})
@@ -131,8 +90,7 @@ state_operand :: proc(r:^State_Reader,argument:State_Argument,expr:^ast.Expr,res
         r.conditional=old
         return
     case ^ast.Ternary_When_Expr:
-        scope:=Body_Projection{catalog=r.b.c,entry=r.entry,frame= -1}
-        choice:=body_when_choice(&scope,n.cond)
+        choice:=state_when_choice(r,n.cond)
         old:=r.conditional; r.conditional=old || choice==.Unknown
         if choice!=.No { state_operand(r,argument,n.x,result) }
         if choice!=.Yes { state_operand(r,argument,n.y,result) }

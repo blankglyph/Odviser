@@ -39,14 +39,21 @@ c_source_allowed :: proc(inputs:^C_Inputs,path:string,directory:=false) -> bool 
     return false
 }
 
-c_discover :: proc(inputs:^C_Inputs,root:string,ignore:^Git_Ignore) {
+c_discover :: proc(inputs:^C_Inputs,root:string,ignore:^Git_Ignore,headers_only:=false) {
     dirs:[dynamic]string; append(&dirs,root)
     for i:=0; i<len(dirs); i+=1 {
         if inputs.job!=nil && is_stopping(inputs.job) { return }
         path:=dirs[i]
-        if git_ignored(ignore,path) || !c_source_allowed(inputs,path,true) { continue }
+        if git_ignored(ignore,path) {
+            if inputs.search!=nil { append(&inputs.search.ignored_dirs,path) }
+            continue
+        }
+        if !c_source_allowed(inputs,path,true) { continue }
         dir,err:=os.open(path)
-        if err!=nil { c_problem(inputs.index,path,"Cannot open C source directory"); continue }
+        if err!=nil {
+            if !headers_only { c_problem(inputs.index,path,"Cannot open C source directory") }
+            continue
+        }
         defer os.close(dir)
         it:=os.read_directory_iterator_create(dir); defer os.read_directory_iterator_destroy(&it)
         for item in os.read_directory_iterator(&it) {
@@ -55,7 +62,7 @@ c_discover :: proc(inputs:^C_Inputs,root:string,ignore:^Git_Ignore) {
                 // several targets. Only probe the selected vcpkg triplet.
                 if inputs.search!=nil && item.name=="vcpkg_installed" { continue }
                 append(&dirs,join_path(path,item.name))
-            } else if item.type==.Regular && strings.has_suffix(item.name,".c") {
+            } else if !headers_only && item.type==.Regular && strings.has_suffix(item.name,".c") {
                 file:=canonical_path(join_path(path,item.name))
                 if !git_ignored(ignore,file) && c_source_allowed(inputs,file) { inputs.files[file]=nil }
             } else if inputs.search!=nil && item.type==.Regular && c_header_name(item.name) {
@@ -63,12 +70,13 @@ c_discover :: proc(inputs:^C_Inputs,root:string,ignore:^Git_Ignore) {
                 // path so a missing <pkg/api.h> can match the entire suffix.
                 file:=canonical_path(join_path(path,item.name))
                 key:=c_header_key(filepath.base(file))
-                paths:=inputs.search.local[key]
-                append(&paths,file)
-                inputs.search.local[key]=paths
+                headers:=&inputs.search.local
+                if headers_only || git_ignored(ignore,file) { headers=&inputs.search.ignored }
+                _,paths,_,_:=map_entry(headers,key)
+                append(paths,file)
             }
         }
-        if _,failure:=os.read_directory_iterator_error(&it); failure!=nil { c_problem(inputs.index,path,"Cannot enumerate C sources") }
+        if _,failure:=os.read_directory_iterator_error(&it); failure!=nil && !headers_only { c_problem(inputs.index,path,"Cannot enumerate C sources") }
     }
 }
 
