@@ -40,6 +40,7 @@ The test checks for `lengths: unicode=14, ascii=3, empty=0` in the program outpu
 | A graph rule or the program emitted from it | The [engine acceptance suite](../../tests/acceptance.odin) constructs graphs directly and checks results with the Odin compiler. |
 | How source becomes a typed node | [Operator projection tests](../../tests/operator_source.odin) inspect the result of indexing and projecting a [small source fixture](../../tests/fixtures/operators/main.odin). |
 | What a widget does with a click or typed text | [UI controls tests](../../src/ui/controls_test.odin) exercise focus, clipping, and text edits. [Desktop input tests](../../src/desktop/input_test.odin) exercise event translation. |
+| Extended Mermaid previews | The [renderer tests](../../tools/mermaid/src/lib.rs) compare LF and CRLF checkouts of the [diagram examples](../../tools/mermaid/tests/diagrams.md) and check that all 37 produce nonempty images. |
 | An interaction across the entire editor | The [exploration smoke test](../../README.md#exploration-smoke-test) navigates the catalog, saves and reloads a layout and refreshes the index. |
 
 To run the regular test suites together, use `./build.ps1 -Test` on Windows or `sh build.sh test` on Linux. [Build script](../../build.ps1) · [Smoke scenarios](../../README.md#validation-and-current-boundaries)

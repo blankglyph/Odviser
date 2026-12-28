@@ -205,18 +205,35 @@ mod tests {
         }
     }
 
+    const DIAGRAMS: &str = include_str!("../tests/diagrams.md");
+
+    fn diagram_sources(markdown: &str) -> Vec<String> {
+        markdown
+            .replace("\r\n", "\n")
+            .split("~~~mermaid\n")
+            .skip(1)
+            .map(|fence| {
+                let (source, _) = fence.split_once("\n~~~").expect("unclosed diagram");
+                source.to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn diagram_fixtures_match_across_line_endings() {
+        let lf = DIAGRAMS.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(diagram_sources(&lf), diagram_sources(&crlf));
+    }
+
     #[test]
     fn render_families() {
         let backend = Backend::new().unwrap();
         let mut failures = Vec::new();
-        let mut count = 0;
-        for fence in include_str!("../tests/diagrams.md")
-            .split("~~~mermaid\n")
-            .skip(1)
-        {
-            let source = fence.split("\n~~~").next().unwrap();
+        let sources = diagram_sources(DIAGRAMS);
+        assert_eq!(sources.len(), 37);
+        for source in &sources {
             let kind = source.lines().next().unwrap();
-            count += 1;
             let start = std::time::Instant::now();
             match backend.render(source, OperationControl::new()) {
                 None => failures.push(kind),
@@ -235,6 +252,5 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:?}");
-        assert_eq!(count, 37);
     }
 }
