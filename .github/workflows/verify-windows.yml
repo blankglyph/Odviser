@@ -13,6 +13,8 @@ permissions:
 jobs:
   windows-x64:
     runs-on: windows-latest
+    env:
+      PACKAGE_ARTIFACT: Odviser-windows-x64-${{ github.sha }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,6 +51,38 @@ jobs:
           -define:ODVISER_PORTABLE=true -define:ODVISER_REQUIRE_LIBCLANG=true
           -define:ODIN_TEST_LOG_STATE_CHANGES=true
 
-      - name: Build, test and verify the extracted Windows package
+      - name: Build, test and verify the basic Markdown package
+        timeout-minutes: 15
+        run: ./build.ps1 -Package -Test -BasicMarkdown
+
+      - name: Build, test and verify the extended Mermaid package
         timeout-minutes: 25
         run: ./build.ps1 -Package -Test
+
+      - name: Record the tested ZIP checksum
+        run: |
+          $hash = (Get-FileHash build/Odviser-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Odviser-windows-x64.zip" | Set-Content build/Odviser-windows-x64.zip.sha256 -Encoding ascii
+
+      - name: Retain the verified ZIP and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PACKAGE_ARTIFACT }}
+          path: |
+            build/Odviser-windows-x64.zip
+            build/Odviser-windows-x64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Download the retained package
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.PACKAGE_ARTIFACT }}
+          path: ${{ runner.temp }}/retained
+
+      - name: Check the downloaded ZIP and checksum against the tested build
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'retained/Odviser-windows-x64.zip'
+          $expected = (Get-FileHash build/Odviser-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Downloaded ZIP differs from the tested build' }
+          if ((Get-Content "$zip.sha256" -Raw).Trim() -ne "$expected  Odviser-windows-x64.zip") { throw 'Incorrect ZIP checksum file' }

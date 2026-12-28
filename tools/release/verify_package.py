@@ -1,4 +1,5 @@
 """Test a trusted local release archive against the checkout that built it."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from package_info import ROOT, linux_requirements, source_digest
+from package_info import RENDERERS, ROOT, linux_requirements, source_digest
 
 
 def require(condition, message):
@@ -31,15 +32,27 @@ def unpack(archive, destination):
     return destination / "Odviser-linux-x64"
 
 
-def check_source(folder):
+def check_source(folder, renderer="mermaid"):
     marker = folder / "SOURCE.sha256"
-    require(marker.is_file() and marker.read_text(encoding="ascii").strip() == source_digest(),
-            "Missing or stale source fingerprint. Rebuild the package from this checkout.")
+    require(marker.is_file() and marker.read_text(encoding="ascii").strip() == source_digest(renderer=renderer),
+            f"Missing or stale source fingerprint for {renderer}. Rebuild from this checkout or check --renderer.")
+
+
+def check_renderer(folder, expected, actual):
+    require(actual == expected, f"Expected {expected} renderer, executable reported {actual!r}")
+    notice = folder / "licenses/Mermaid.txt"
+    if expected == "mermaid":
+        require(notice.is_file(), "Missing licenses/Mermaid.txt")
+        require(notice.read_bytes() == (ROOT / "tools/mermaid/NOTICES.txt").read_bytes(),
+                "Mermaid.txt differs from the renderer notices in this checkout")
+    else:
+        require(not notice.exists(), "Unexpected Mermaid.txt in a basic Markdown package")
 
 
 def check_contracts(run, work):
     for package, writers in [("state_when_names", ["generic_input", "local_boolean", "nested"]),
-                             ("state_when_package", ["selected"])]:
+                             ("state_when_package", ["selected"]),
+                             ("state_when_targets", ["architecture", "system"])]:
         project = work / package
         project.mkdir()
         source = project / "main.odin"
@@ -85,9 +98,9 @@ def check_git_fallback(run, work):
     require("Violated gen.change(p)" in report, report)
 
 
-def verify(archive, work):
+def verify(archive, work, renderer="mermaid"):
     folder = unpack(archive, work / "package")
-    check_source(folder)
+    check_source(folder, renderer)
     windows = archive.suffix == ".zip"
     require(windows == (sys.platform == "win32"), "Verify on the package's target platform")
     app = folder / ("Odviser.exe" if windows else "Odviser")
@@ -120,6 +133,7 @@ def verify(archive, work):
                     f"Unexpected Git warning behavior for {args}\n{result.stdout}{result.stderr}")
         return result.stdout
 
+    check_renderer(folder, renderer, run("--markdown-renderer").strip())
     require("--check-readonly" in run("--help"), "Missing read-only CLI")
     demo = folder / "examples/demo"
     screenshot = work / "first.png"
@@ -154,14 +168,17 @@ def verify(archive, work):
             'reader :: proc(xs:[]int) -> bool { return slice.contains(xs,2) }\n')
         report = run("--check-readonly", project, PATH=str(tools))
         require("Verified probe.reader(xs)" in report, report)
-    print(f"Verified {archive.name} against this checkout, including first launch, contracts and Git fallback.")
+    print(f"Verified {archive.name} with {renderer} renderer, notices, first launch, contracts and Git fallback.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: verify_package.py ARCHIVE")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--renderer", choices=RENDERERS, default="mermaid",
+                        help="Require the selected renderer (default: mermaid)")
+    args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="odviser-") as directory:
-            verify(Path(sys.argv[1]), Path(directory).resolve())
+            verify(args.archive, Path(directory).resolve(), args.renderer)
     except (ValueError, OSError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         sys.exit(f"Package verification failed: {error}")

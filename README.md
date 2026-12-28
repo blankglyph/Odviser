@@ -65,16 +65,20 @@ For projects that import Odin collections, configure the project's Odin root or 
 
 Check the extracted `README.txt` for the glibc and libxkbcommon symbol versions required by that Linux archive. They depend on the build host. For example, the Linux x64 build tested here requires `GLIBC_2.39` from glibc and `V_1.10.0` from `libxkbcommon.so.0`. The host also supplies the desktop and graphics libraries.
 
-Before publishing, rebuild the package from the intended revision. A normal application build can leave an older archive in `build`. Packaging on either platform requires Python 3.10 or later. Linux packaging also requires `readelf` from GNU binutils.
+Before publishing, rebuild the package from the intended revision. A normal application build can leave an older archive in `build`. Packaging on either platform requires Python 3.10 or later. Linux packaging also requires `readelf` from GNU binutils. The following commands build and verify the extended Mermaid package and require Cargo.
 
 | Platform | Build and test | Verify an existing archive against the checkout |
 | --- | --- | --- |
 | Windows x64 | `./build.ps1 -Package -Test` | `python tools/release/verify_package.py build/Odviser-windows-x64.zip` |
 | Linux x64 | `sh build.sh --package --test` | `python3 tools/release/verify_package.py build/Odviser-linux-x64.tar.gz` |
 
-Run these commands from the repository root on the target platform. Each test build verifies its new archive before replacing the previous one. The verifier compares the packaged source fingerprint with the checkout, starts the extracted app with fresh settings and no Odin on PATH, and checks the demo, read-only contracts and Git fallback warnings. Only run it on trusted archives because it launches the packaged executable.
+For a basic Markdown package, add `-BasicMarkdown` on Windows or `--basic-markdown` on Linux to the build command. Add `--renderer basic` when verifying that archive separately. Both variants use the same output filename. Run `Odviser --markdown-renderer` on an extracted executable to see which one you have.
 
-The [Windows verification workflow](.github/workflows/verify-windows.yml) runs on pushes to `dev` and pull requests into `main`. You can also start it manually. It runs acceptance tests with portable collection lookup and libclang required before building and testing the ZIP. When libclang is installed, the [package verifier](tools/release/verify_package.py) also checks the C index and the exit status of the extracted Windows executable. The workflow does not publish the package.
+Run these commands from the repository root on the target platform. Each test build verifies its new archive before replacing the previous one. The verifier checks the source fingerprint for the requested renderer, asks the executable which renderer was compiled in and checks that the full package contains an exact copy of [the Mermaid notices](tools/mermaid/NOTICES.txt). It also starts the extracted app with fresh settings and no Odin on PATH, and checks the demo, read-only contracts and Git fallback warnings. Only run it on trusted archives because it launches the packaged executable.
+
+The [Windows verification workflow](.github/workflows/verify-windows.yml) runs on pushes to `dev` and pull requests into `main`. You can also start it manually. It runs acceptance tests with portable collection lookup and libclang required, then builds and tests both variants. When libclang is installed, the [package verifier](tools/release/verify_package.py) also checks the C index and the exit status of the extracted Windows executable.
+
+Download the artifact named `Odviser-windows-x64-<commit>-<attempt>` from the successful run for your release commit. It contains the extended `Odviser-windows-x64.zip` and its SHA-256 checksum. CI downloads them again and checks both against the tested ZIP. Publishing a release remains a separate step.
 
 Run `python3 -m unittest discover -s tools/release` to test the [package verifier](tools/release/verify_package.py) and [runtime requirement detection](tools/release/package_info.py) separately. Use `python` on Windows.
 
@@ -365,7 +369,7 @@ Source maps associate compiler JSON diagnostics with graph/node IDs; clicking a 
 
 Settings accept a compiler executable, entry package, working directory, build target, Odin root, library folders, named collections, defines, and run arguments. Relative paths are relative to the project. Lists use `;`; collections use `name=path`, and defines use `NAME=value`. Run arguments are separate entries, so an argument containing spaces remains one argument. `ODVISER_COMPILER` sets the compiler default for newly created projects and acceptance fixtures. Cross-target builds require a suitable compiler/toolchain; running a binary requires a compatible host.
 
-The CLI supports `--index`, `--index-c`, `--check-readonly`, `--explore`, and `--help`. The authoring commands below are suspended.
+The CLI supports `--index`, `--index-c`, `--check-readonly`, `--explore`, `--markdown-renderer` and `--help`. The authoring commands below are suspended.
 
 Install Git on CI runners that rely on ignore rules. If Git is unavailable or the query fails, `--index`, `--index-c` and `--check-readonly` warn on standard error and continue with the other exclusions. The wider scope can include generated code and change the contract check result. See [project filters](docs/guides/project-files.md#moving-or-copying-a-workspace).
 
@@ -382,6 +386,7 @@ Odviser --run DIRECTORY        generate, build, run
 Odviser --index DIRECTORY      print a tab-separated source catalog
 Odviser --check-readonly DIRECTORY   check read-only parameter contracts
 Odviser --index-c DIRECTORY [CONFIG.json]   print C symbols, bindings and calls as JSON
+Odviser --markdown-renderer   print mermaid or basic
 Odviser --explore SOURCE                              explore using SOURCE/.odviser
 
 Odviser --help

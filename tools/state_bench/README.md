@@ -83,6 +83,8 @@ The [compile-time examples](../../tests/fixtures/state_when_scope/main.odin) sho
 
 An [explicit or inferred generic input](../../tests/fixtures/state_when_names/main.odin) can hide a package constant. Before specialization, a possible write in either arm violates the contract. A declaration named `true` or `false` also takes precedence over the built-in value. In the [package example](../../tests/fixtures/state_when_package/main.odin), `false :: true` selects the writer in the first arm of `when false`. Both fixtures include a reader that must still verify.
 
+A [conditional package declaration](../../tests/fixtures/state_when_targets/main.odin) can hide `ODIN_OS` or `ODIN_ARCH`. When State cannot resolve the name, it considers both branches. This keeps possible writes visible even if the selected build target would exclude them with the usual compiler-provided names.
+
 | Status | How to interpret it |
 | --- | --- |
 | Verified | The input is inferred read-only in this scope. |

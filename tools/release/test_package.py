@@ -25,6 +25,36 @@ class PackageTests(unittest.TestCase):
         marker.write_text(package_info.source_digest() + "\n")
         verify_package.check_source(self.root)
 
+    def test_basic_package_requires_explicit_renderer(self):
+        marker = self.root / "SOURCE.sha256"
+        marker.write_text(package_info.source_digest(renderer="basic") + "\n")
+        with self.assertRaisesRegex(ValueError, "mermaid"):
+            verify_package.check_source(self.root)
+        verify_package.check_source(self.root, "basic")
+        marker.write_text(package_info.source_digest(renderer="mermaid") + "\n")
+        with self.assertRaisesRegex(ValueError, "basic"):
+            verify_package.check_source(self.root, "basic")
+
+    def test_executable_must_match_requested_renderer(self):
+        for expected, actual in [("mermaid", "basic"), ("basic", "mermaid"), ("mermaid", "")]:
+            with self.subTest(expected=expected, actual=actual):
+                with self.assertRaisesRegex(ValueError, "executable reported"):
+                    verify_package.check_renderer(self.root, expected, actual)
+
+    def test_renderer_notices_must_match_the_build(self):
+        notice = self.root / "licenses/Mermaid.txt"
+        notice.parent.mkdir()
+        verify_package.check_renderer(self.root, "basic", "basic")
+        with self.assertRaisesRegex(ValueError, "Missing licenses/Mermaid.txt"):
+            verify_package.check_renderer(self.root, "mermaid", "mermaid")
+        notice.write_text("outdated")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            verify_package.check_renderer(self.root, "mermaid", "mermaid")
+        notice.write_bytes((package_info.ROOT / "tools/mermaid/NOTICES.txt").read_bytes())
+        verify_package.check_renderer(self.root, "mermaid", "mermaid")
+        with self.assertRaisesRegex(ValueError, "Unexpected Mermaid.txt"):
+            verify_package.check_renderer(self.root, "basic", "basic")
+
     def test_windows_zip_has_no_enclosing_directory(self):
         archive = self.root / "Odviser-windows-x64.zip"
         with zipfile.ZipFile(archive, "w") as package:

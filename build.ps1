@@ -41,6 +41,8 @@ try {
         Copy-Item -LiteralPath tools/mermaid/NOTICES.txt -Destination (Join-Path $notices 'Mermaid.txt')
         $diagramFlags = @('-define:ODVISER_MERMAID=true')
         $taskFlags += $diagramFlags
+    } elseif ($Package -and !$BasicMarkdown) {
+        throw 'Cargo is required for a Mermaid package. Use -BasicMarkdown for a basic package.'
     } elseif (!$BasicMarkdown) {
         Write-Warning 'Cargo unavailable. Building with basic Markdown diagrams only.'
     }
@@ -57,7 +59,8 @@ try {
     if ($Package) {
         $packageWork = New-Item -ItemType Directory -Path (Join-Path $buildTemp ('package-' + [guid]::NewGuid().ToString('N')))
         $packageFiles = New-Item -ItemType Directory -Path (Join-Path $packageWork 'files')
-        $sourceDigest = & python tools/release/package_info.py
+        $renderer = if ($BasicMarkdown) { 'basic' } else { 'mermaid' }
+        $sourceDigest = & python tools/release/package_info.py --renderer $renderer
         if ($LASTEXITCODE -ne 0) { throw 'Could not fingerprint the package sources' }
         Set-Content -LiteralPath (Join-Path $packageFiles 'SOURCE.sha256') -Encoding ascii -Value $sourceDigest
         $taskOutput = Join-Path $packageFiles 'Odviser.exe'
@@ -121,12 +124,13 @@ App preferences and Open Recent live in the OS user settings directory.
 
 All projects open read-only while authoring is disabled.
 '@
+        Add-Content -LiteralPath (Join-Path $packageFiles 'README.txt') -Encoding ascii -Value "Markdown renderer is $renderer."
         $archiveName = 'Odviser-windows-x64.zip'
         $pendingArchive = Join-Path $packageWork $archiveName
         $members = Get-ChildItem -LiteralPath $packageFiles | Select-Object -ExpandProperty FullName
         Compress-Archive -LiteralPath $members -DestinationPath $pendingArchive
         if ($Test) {
-            & python tools/release/verify_package.py $pendingArchive
+            & python tools/release/verify_package.py $pendingArchive --renderer $renderer
             if ($LASTEXITCODE -ne 0) { throw 'Windows package verification failed' }
         }
         $archive = Join-Path $PSScriptRoot "build/$archiveName"

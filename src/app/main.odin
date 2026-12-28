@@ -601,8 +601,12 @@ inspect_project_catalog :: proc(folder:string,with_syntax:=false) -> (catalog:e.
 cli :: proc(args:[]string) -> bool {
     if len(args)<2 { return false }
     command:=args[1]
+    if command=="--markdown-renderer" {
+        fmt.println("mermaid" if EXTENDED_MERMAID else "basic")
+        return true
+    }
     if command=="--help" {
-        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --check-readonly DIR  Check read-only parameter contracts\n  --index DIR      Print the source catalog as tab-separated text\n  --index-c DIR [CONFIG.json]  Print local C symbols, bindings and calls as JSON")
+        fmt.println("Odviser [project directory] [--smoke frames] [--screenshot file.png]\n  --explore SOURCE  Browse source in read-only mode\n  --check-readonly DIR  Check read-only parameter contracts\n  --index DIR      Print the source catalog as tab-separated text\n  --index-c DIR [CONFIG.json]  Print local C symbols, bindings and calls as JSON\n  --markdown-renderer  Print the compiled Markdown renderer")
         if !PROJECT_AUTHORING_ENABLED { fmt.println(PROJECT_AUTHORING_DISABLED_REASON) }
         return true
     }

@@ -32,7 +32,9 @@ if [ "$task_package" = true ]; then
         exit 2
     fi
     command -v readelf >/dev/null || { echo 'Linux packaging requires readelf (binutils)' >&2; exit 2; }
-    task_source_digest=$(python3 tools/release/package_info.py)
+    task_renderer=mermaid
+    if [ "$task_mermaid" = false ]; then task_renderer=basic; fi
+    task_source_digest=$(python3 tools/release/package_info.py --renderer "$task_renderer")
 fi
 task_odin_version=$(odin version)
 printf 'Using %s\n' "$task_odin_version"
@@ -50,6 +52,9 @@ if [ "$task_mermaid" = true ]; then
         printf '%s\n' 'Building the offline Mermaid renderer...'
         cargo build --locked --manifest-path tools/mermaid/Cargo.toml --target-dir build/mermaid --release
         cp tools/mermaid/NOTICES.txt build/licenses/Mermaid.txt
+    elif [ "$task_package" = true ]; then
+        printf '%s\n' 'Cargo is required for a Mermaid package. Use --basic-markdown for a basic package.' >&2
+        exit 1
     else
         printf '%s\n' 'Cargo unavailable. Building with basic Markdown diagrams only.' >&2
         task_mermaid=false
@@ -148,12 +153,12 @@ its desktop and graphics libraries installed.
 
 All projects open read-only while authoring is disabled.
 EOF
-    printf '\n' >> "$task_package_dir/README.txt"
+    printf '\nMarkdown renderer is %s.\n' "$task_renderer" >> "$task_package_dir/README.txt"
     python3 tools/release/package_info.py "$task_package_dir" >> "$task_package_dir/README.txt"
     task_archive="$task_package_name.tar.gz"
     tar -czf "$task_package_work/$task_archive" -C "$task_package_work" "$task_package_name"
     if [ "$task_test" = true ]; then
-        python3 tools/release/verify_package.py "$task_package_work/$task_archive"
+        python3 tools/release/verify_package.py "$task_package_work/$task_archive" --renderer "$task_renderer"
     fi
     mv -f -- "$task_package_work/$task_archive" "build/$task_archive"
     printf 'Packaged build/%s\n' "$task_archive"

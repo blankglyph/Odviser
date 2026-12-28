@@ -29,10 +29,18 @@ body_bind_generic_names :: proc(b:^Body_Projection,value:^ast.Expr) {
     for name in names { append(&b.bindings,Body_Binding{name=name,frame=b.frame,constant=true}) }
 }
 
+// A conditional or ambiguous package declaration can hide a predeclared
+// name even when body_symbol cannot identify a unique active declaration.
+body_when_package_name :: proc(b:^Body_Projection,name:string) -> bool {
+    if b.catalog==nil || b.entry==nil { return false }
+    key:=Catalog_Name{b.entry.package_path,name}
+    return key in b.catalog.navigation.names
+}
+
 body_when_target_test :: proc(b:^Body_Projection,subject,member:^ast.Expr) -> Body_When_Choice {
     id:=name_of(subject)
     if id!="ODIN_OS" && id!="ODIN_ARCH" || member==nil { return .Unknown }
-    if _,local:=body_binding(b,id); local || body_symbol(b,subject)!=nil { return .Unknown }
+    if _,local:=body_binding(b,id); local || body_when_package_name(b,id) || body_symbol(b,subject)!=nil { return .Unknown }
     selector,ok:=member.derived.(^ast.Implicit_Selector_Expr); if !ok { return .Unknown }
     os,arch:=fmt.tprintf("%v",ODIN_OS),fmt.tprintf("%v",ODIN_ARCH)
     if b.catalog!=nil && b.catalog.build_target!="" {
@@ -60,13 +68,8 @@ body_when_choice :: proc(b:^Body_Projection,expr:^ast.Expr,depth:=0) -> Body_Whe
             if entry.kind!=.Constant { return .Unknown }
             resolver.frame= -1; resolver.entry=entry; return body_when_choice(&resolver,entry.value,depth+1)
         }
-        // These are predeclared identifiers. A conditional or ambiguous
-        // package declaration can also shadow them without a unique value.
         if name=="true" || name=="false" {
-            if b.catalog!=nil && b.entry!=nil {
-                key:=Catalog_Name{b.entry.package_path,name}
-                if key in b.catalog.navigation.names { return .Unknown }
-            }
+            if body_when_package_name(b,name) { return .Unknown }
             return .Yes if name=="true" else .No
         }
     case ^ast.Unary_Expr:

@@ -1,16 +1,17 @@
 """Record the sources used by a portable build and its Linux runtime requirements."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+RENDERERS = ("mermaid", "basic")
 
 
-def source_digest(root=ROOT):
-    """Work with a Git checkout or a source archive, including local fixes."""
+def source_digest(root=ROOT, *, renderer="mermaid"):
+    """Bind the source inputs and the selected renderer to the same build."""
     paths = [root / name for name in (
         "build.sh", "build.ps1", "LICENSE", "tools/release/package_info.py",
         "tools/mermaid/Cargo.toml", "tools/mermaid/Cargo.lock", "tools/mermaid/NOTICES.txt",
@@ -21,6 +22,7 @@ def source_digest(root=ROOT):
     for folder in ("fonts", "icons"):
         paths.extend(p for p in (root / "src/desktop" / folder).iterdir() if p.is_file())
     digest = hashlib.sha256()
+    digest.update(f"renderer={renderer}\0".encode())
     for path in sorted(paths, key=lambda p: p.relative_to(root).as_posix()):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
@@ -56,7 +58,8 @@ def linux_requirements(folder):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 1:
-        print(source_digest())
-    else:
-        print(linux_requirements(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--renderer", choices=RENDERERS, default="mermaid")
+    parser.add_argument("folder", type=Path, nargs="?", help="Report Linux requirements for this folder")
+    args = parser.parse_args()
+    print(linux_requirements(args.folder) if args.folder else source_digest(renderer=args.renderer))
