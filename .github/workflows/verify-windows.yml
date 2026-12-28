@@ -46,7 +46,8 @@ jobs:
         timeout-minutes: 5
         run: >
           odin test tests -out:"$env:RUNNER_TEMP/portable-tests.exe"
-          -define:ODVISER_PORTABLE=true -define:ODIN_TEST_LOG_STATE_CHANGES=true
+          -define:ODVISER_PORTABLE=true -define:ODIN_TEST_INLINE=true
+          -define:ODIN_TEST_LOG_STATE_CHANGES=true
 
       - name: Build, test and verify the extracted Windows package
         timeout-minutes: 25

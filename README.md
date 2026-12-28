@@ -74,7 +74,7 @@ Before publishing, rebuild the package from the intended revision. A normal appl
 
 Run these commands from the repository root on the target platform. Each test build verifies its new archive before replacing the previous one. The verifier compares the packaged source fingerprint with the checkout, starts the extracted app with fresh settings and no Odin on PATH, and checks the demo, read-only contracts and Git fallback warnings. Only run it on trusted archives because it launches the packaged executable.
 
-The [Windows verification workflow](.github/workflows/verify-windows.yml) runs on pushes to `dev` and pull requests into `main`. You can also start it manually. It runs acceptance tests with portable collection lookup before building and testing the ZIP. The log records individual test starts and results. The workflow does not publish the package.
+The [Windows verification workflow](.github/workflows/verify-windows.yml) runs on pushes to `dev` and pull requests into `main`. You can also start it manually. It runs acceptance tests with portable collection lookup before building and testing the ZIP. Windows CI runs Odin tests one at a time to avoid a hang at test pool shutdown. Tests can still launch their own workers. The log records individual test starts and results. The workflow does not publish the package.
 
 Run `python3 -m unittest discover -s tools/release` to test the [package verifier](tools/release/verify_package.py) and [runtime requirement detection](tools/release/package_info.py) separately. Use `python` on Windows.
 
