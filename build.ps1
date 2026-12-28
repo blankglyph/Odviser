@@ -76,11 +76,15 @@ try {
     if ($Test) {
         $env:TEMP = $previousTemp
         $env:TMP = $previousTmp
+        $testFlags = @()
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            $testFlags += '-define:ODIN_TEST_LOG_STATE_CHANGES=true'
+        }
         Write-Host 'Running acceptance tests...'
-        & odin test tests '-out:build/acceptance.exe'
+        & odin test tests '-out:build/acceptance.exe' @testFlags
         if ($LASTEXITCODE -ne 0) { throw 'Acceptance tests failed' }
         Write-Host 'Running app tests...'
-        & odin test src/app '-out:build/app-tests.exe' @diagramFlags
+        & odin test src/app '-out:build/app-tests.exe' @diagramFlags @testFlags
         if ($LASTEXITCODE -ne 0) { throw 'App tests failed' }
         if ($diagramFlags.Count) {
             & cargo test --locked --manifest-path tools/mermaid/Cargo.toml --target-dir build/mermaid --release
@@ -88,13 +92,13 @@ try {
         }
         foreach ($testPackage in 'ui','desktop') {
             Write-Host "Running $testPackage tests..."
-            & odin test "src/$testPackage" "-out:build/$testPackage-tests.exe"
+            & odin test "src/$testPackage" "-out:build/$testPackage-tests.exe" @testFlags
             if ($LASTEXITCODE -ne 0) { throw "$testPackage tests failed" }
         }
         Write-Host 'Checking static foreign contracts and running Memory semantic tests...'
         & odin check tests/fixtures/memory_semantic_foreign -no-entry-point
         if ($LASTEXITCODE -ne 0) { throw 'Foreign fixture check failed' }
-        & odin test tools/memory_semantics '-out:build/memory-semantics.exe'
+        & odin test tools/memory_semantics '-out:build/memory-semantics.exe' @testFlags
         if ($LASTEXITCODE -ne 0) { throw 'Memory semantic tests failed' }
         Write-Host 'All test suites passed. Review any XFAIL lines for known Memory discrepancies.'
     }

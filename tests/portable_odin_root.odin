@@ -26,8 +26,15 @@ portable_odin_root_lookup :: proc(t: ^testing.T) {
     compiler := e.join_path(install, exe)
     // No executable tool is needed to discover the collections.
     testing.expect(t, os.write_entire_file(compiler, "") == nil)
-    testing.expect(t, e.same_path(e.portable_odin_root("", "", install), install))
-    testing.expect(t, e.same_path(e.portable_odin_root(compiler, "", ""), install))
+    // Windows can expand the short name in TEMP when resolving a file handle.
+    // Compare the directories themselves, including for the PATH lookup.
+    expected := e.open_root_handle(install, false)
+    defer e.close_directory_handle(expected)
+    for found in ([]string{e.portable_odin_root("", "", install), e.portable_odin_root(compiler, "", "")}) {
+        actual := e.open_root_handle(found, false)
+        defer e.close_directory_handle(actual)
+        testing.expectf(t, e.same_directory_handle(actual, expected), "Got %q, expected %q", found, install)
+    }
     testing.expect(t, e.same_path(e.portable_odin_root(compiler, override, ""), override))
     testing.expect_value(t, e.portable_odin_root("./odin", "", install), "")
     testing.expect_value(t, e.portable_odin_root("", "", override), "")

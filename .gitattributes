@@ -1,0 +1,3 @@
+# Source navigation tests locate tokens by their byte offsets across lines.
+tests/fixtures/**/*.asm text eol=lf
+tests/fixtures/**/*.ld text eol=lf

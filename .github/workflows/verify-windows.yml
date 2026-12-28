@@ -42,5 +42,12 @@ jobs:
       - name: Test the package verifier
         run: python -m unittest discover -s tools/release
 
+      - name: Run acceptance tests with portable collection lookup
+        timeout-minutes: 5
+        run: >
+          odin test tests -out:"$env:RUNNER_TEMP/portable-tests.exe"
+          -define:ODVISER_PORTABLE=true -define:ODIN_TEST_LOG_STATE_CHANGES=true
+
       - name: Build, test and verify the extracted Windows package
+        timeout-minutes: 25
         run: ./build.ps1 -Package -Test
