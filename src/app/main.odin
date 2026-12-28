@@ -394,7 +394,11 @@ open_source :: proc(a:^Editor,location:e.Source_Location,destination:=Source_Ope
 }
 
 install_source_file :: proc(a:^Editor,location:e.Source_Location,buffer:^Source_Buffer,data:[]u8,new_tab:bool) {
-    location:=location; location.file=strings.clone(location.file)
+    location:=location
+    // Restored native paths must match the C outline's exact location keys.
+    // Own the path across catalog replacements.
+    if src:=e.c_source(a.catalog,location.file); src!=nil { location.file=src.path }
+    location.file=strings.clone(location.file)
     if new_tab { new_editor_tab(a) }
     source_buffer_release(&a.source_text_buffer); a.source_text_buffer=buffer
     a.source_text=string(data); a.source_location=location; source_preview(a,max(0,location.line-1))

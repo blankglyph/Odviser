@@ -237,8 +237,13 @@ when ODIN_TEST {
             a:=layout_test_open(t,home,root); defer switch_test_close(a)
             if !mixed_test_ready(t,a) { return }
             select_catalog_container(a,.File,unit)
+            // A saved native path and a different spelling of the same file
+            // must both select the exact location used by the C index.
+            open_source(a,{file=e.cat(root,"/a/./unit.c")})
             source_outline_jump(a,1)
             testing.expect(t,a.source_location.line==5)
+            if !testing.expect(t,len(a.source_outline.symbols)>1) { return }
+            testing.expect_value(t,a.source_location,a.source_outline.symbols[1].source)
             if !testing.expect_value(t,save_editor_workspace(a),"") { return }
             data,err:=os.read_entire_file(editor_workspace_path(a),context.allocator)
             testing.expect(t,err==nil && strings.contains(string(data),"./a/unit.c") && !strings.contains(string(data),unit))
@@ -247,7 +252,8 @@ when ODIN_TEST {
         b:=layout_test_open(t,home,root); defer switch_test_close(b)
         if !mixed_test_ready(t,b) { return }
         if !testing.expect(t,b.source_outline.selected==2 && b.source_location.line==6) { return }
-        testing.expect(t,b.source_location==b.source_outline.symbols[1].source && b.source_view_target_line==6)
+        testing.expect_value(t,b.source_location,b.source_outline.symbols[1].source)
+        testing.expect_value(t,b.source_view_target_line,6)
         report:=mixed_test_link(t,b,"odin_report(x)")
         testing.expect(t,report.name=="report")
         source_follow_definition(b,report,new_tab=true)

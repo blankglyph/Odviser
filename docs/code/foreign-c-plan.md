@@ -41,6 +41,8 @@ A unique match adds `-idirafter` or `-iframework` to that C file alone. Odviser 
 
 The [C indexer](../../src/engine/c_index.odin) parses up to six translation units concurrently, subject to CPU count and available memory. Each has its own Clang index and retry count. The indexing thread handles header searches and collects the final results in sorted file order. This keeps shared declarations, source navigation and diagnostics [consistent across runs](../../tests/foreign_c_parallel.odin). Cancellation waits for active Clang calls to finish before releasing their translation units.
 
+When [reopening a C source file](../../src/app/main.odin), the editor uses the index's path spelling so the restored selection matches the outline even when the workspace uses native path separators. The [workspace tests](../../src/app/source_c_test.odin) cover this when a symbol moves between sessions.
+
 On Windows, the [loader](../../src/engine/c_libclang.odin) keeps the first successfully loaded libclang DLL until process exit. This lets thread cleanup finish safely after a scan. Restart Odviser to switch DLLs. Other platforms unload the library after each scan.
 
 ### Installed tools and libraries
