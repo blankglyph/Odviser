@@ -81,6 +81,8 @@ Save the workspace before copying the project, and include its `.odviser` folder
 
 Odviser skips unsafe source bookmarks and reports the problem while restoring the rest of the workspace. A local bookmark cannot traverse a parent directory, symbolic link or Windows junction. An absolute bookmark must match a source in the current catalog, such as an indexed library dependency. Odviser checks paths again when reading source from disk, including when you activate a previously unopened tab. Source history and indexed excerpts can still show their previously loaded text until you refresh.
 
+On Windows, a project path can contain short directory names such as `RUNNER~1`. Odviser expands those names when comparing the requested path with the opened file. A different destination still prevents the file from opening.
+
 Close the project before moving or renaming its folder. While it is open, Odviser retains a directory handle for that session. If the folder disappears or another folder takes its place, Odviser refuses to save into the old location, even if the replacement contains identical documents. Restore the original folder at its original location and retry Save to keep unsaved changes. Reopening the replacement starts a new session and can require discarding unsaved edits.
 
 The handle is never serialized. Each copy gets its own identity when opened. Removing the cache or recreating `.odviser` leaves the project folder identity intact. Existing document revision checks still protect files removed or changed after opening.

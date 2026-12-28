@@ -69,7 +69,7 @@ read_navigation_source :: proc(file:string,allocator:mem.Allocator,owner:=e.Proj
         // returns UNC paths with the extended prefix stripped by core:os.
         actual:=info.fullpath
         if strings.has_prefix(actual,"UNC\\") { actual=e.cat("\\\\",actual[4:]) }
-        if !e.same_path(path,actual) { return nil,changed }
+        if !navigation_path_matches(path,actual) { return nil,changed }
     } else {
         if before.device!=info.device || before.inode!=info.inode || e.validate_plain_path(path)!="" { return nil,changed }
     }
