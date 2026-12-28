@@ -1,7 +1,6 @@
 package engine
 
 import "base:runtime"
-import "core:dynlib"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -408,7 +407,7 @@ build_c_index :: proc(c:^Catalog,config:=C_Config{},job:^Job=nil) -> (index:C_In
             c_problem(&index,c.root,"Cannot load libclang. Set ODVISER_LIBCLANG to its absolute path.")
             return
         }
-        defer dynlib.unload_library(api.__handle)
+        defer close_clang(&api)
         index.compiler=clang_text(&api,api.getClangVersion())
         index.resource_dir=clang_resource_dir(index.compiler)
         scan:=C_Scan{ctx=context,inputs=&inputs,api=&api}

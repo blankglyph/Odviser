@@ -42,38 +42,12 @@ jobs:
       - name: Test the package verifier
         run: python -m unittest discover -s tools/release
 
-      - name: Run acceptance tests with portable collection lookup
-        id: portable
+      - name: Run portable acceptance tests with libclang required
         timeout-minutes: 5
         run: >
-          odin test tests -keep-executable -out:"$env:RUNNER_TEMP/portable-tests.exe"
-          -define:ODVISER_PORTABLE=true -define:ODIN_TEST_INLINE=true
+          odin test tests -out:"$env:RUNNER_TEMP/portable-tests.exe"
+          -define:ODVISER_PORTABLE=true -define:ODVISER_REQUIRE_LIBCLANG=true
           -define:ODIN_TEST_LOG_STATE_CHANGES=true
-
-      - name: Diagnose native test process failures
-        if: failure() && steps.portable.outcome == 'failure'
-        timeout-minutes: 4
-        shell: python
-        run: |
-          import os, subprocess
-          from pathlib import Path
-
-          runner = Path(os.environ["RUNNER_TEMP"]) / "portable-tests.exe"
-          clang = Path(os.environ["ProgramFiles"]) / "LLVM/bin/libclang.dll"
-          print(f"System libclang installed: {clang.is_file()}", flush=True)
-          if not runner.is_file():
-              raise SystemExit("The acceptance executable was not built")
-          def probe(name, args, **env):
-              try:
-                  proc = subprocess.run([runner, *args], env={**os.environ, **env},
-                                        capture_output=True, timeout=90)
-                  print(f"{name} exit {proc.returncode:#x}", flush=True)
-                  print((proc.stdout + proc.stderr).decode(errors="replace")[-500:], flush=True)
-              except subprocess.TimeoutExpired:
-                  print(f"{name} timed out", flush=True)
-          probe("Collection lookup", ["-tests:acceptance.portable_odin_root_lookup"])
-          probe("C indexing", ["-tests:acceptance.foreign_c_bidirectional_calls_and_cache"])
-          probe("Suite without optional libclang", [], ODVISER_LIBCLANG=str(runner.with_suffix(".missing")))
 
       - name: Build, test and verify the extracted Windows package
         timeout-minutes: 25

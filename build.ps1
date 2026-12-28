@@ -78,9 +78,7 @@ try {
         $env:TMP = $previousTmp
         $testFlags = @()
         if ($env:GITHUB_ACTIONS -eq 'true') {
-            # The hosted Windows runner can hang joining the Odin test pool
-            # after the last result. Tests still start their own workers.
-            $testFlags = @('-define:ODIN_TEST_INLINE=true', '-define:ODIN_TEST_LOG_STATE_CHANGES=true')
+            $testFlags += '-define:ODIN_TEST_LOG_STATE_CHANGES=true'
         }
         Write-Host 'Running acceptance tests...'
         & odin test tests '-out:build/acceptance.exe' @testFlags

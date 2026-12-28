@@ -133,6 +133,16 @@ def verify(archive, work):
     require("Procedure\tmain\tmain" in run("--index", demo), "Missing demo entry point")
     check_contracts(run, work)
     check_git_fallback(run, work)
+    if windows:
+        # A correct report can still be followed by a crash at DLL teardown.
+        default = Path(os.environ["ProgramFiles"]) / "LLVM/bin/libclang.dll"
+        if Path(env.get("ODVISER_LIBCLANG") or default).is_file():
+            project = work / "foreign_c"
+            shutil.copytree(ROOT / "tests/fixtures/foreign_c", project,
+                            ignore=shutil.ignore_patterns(".odviser"))
+            report = json.loads(run("--index-c", project))
+            require(not report["incomplete"] and len(report["bindings"]) == 3
+                    and len(report["calls"]) == 8, "Incomplete C index")
     if not windows and (compiler := shutil.which("odin")):
         tools = work / "bin"
         tools.mkdir()

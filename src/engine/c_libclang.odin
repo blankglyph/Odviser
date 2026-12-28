@@ -6,6 +6,7 @@ import "core:os"
 import "core:reflect"
 import "core:path/filepath"
 import "core:strings"
+import "core:sync"
 
 // The small subset of clang-c/Index.h used by the optional C scanner.
 // Opaque handles never escape the scan. Even CXStrings must be copied.
@@ -74,9 +75,33 @@ clang_text :: proc(api:^Clang_API,text:CX_String) -> string {
     return strings.clone(string(api.getCString(text)))
 }
 
+when ODIN_OS == .Windows {
+    // Libclang can register thread cleanup callbacks that outlive a scan.
+    // Keep one DLL reference until process exit, including after cancellation.
+    @(private="file") windows_clang: Clang_API
+    @(private="file") windows_clang_mutex: sync.Mutex
+}
+
+open_clang :: proc(api:^Clang_API) -> bool {
+    when ODIN_OS == .Windows {
+        sync.mutex_lock(&windows_clang_mutex)
+        defer sync.mutex_unlock(&windows_clang_mutex)
+        if windows_clang.__handle == nil && !load_clang(&windows_clang) { return false }
+        api^ = windows_clang
+        return true
+    } else {
+        return load_clang(api)
+    }
+}
+
+close_clang :: proc(api:^Clang_API) {
+    when ODIN_OS != .Windows { dynlib.unload_library(api.__handle) }
+}
+
 // Only a process-level override may select a library. Never load executable
 // code from a project configuration or compilation database.
-open_clang :: proc(api:^Clang_API) -> bool {
+@(private="file")
+load_clang :: proc(api:^Clang_API) -> bool {
     context.allocator=context.temp_allocator
     paths:[dynamic]string
     if path:=os.get_env("ODVISER_LIBCLANG",context.allocator); path!="" {
