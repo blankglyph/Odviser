@@ -19,36 +19,60 @@ default_odin_root :: proc(compiler: string) -> string {
     when !ODVISER_PORTABLE {
         return ODIN_ROOT
     } else {
-        allocator := context.allocator
-        context.allocator = context.temp_allocator
-        root := os.get_env("ODIN_ROOT", context.temp_allocator)
-        if is_odin_collection_root(root) {
+        return portable_odin_root(compiler, os.get_env("ODIN_ROOT", context.temp_allocator),
+                                  os.get_env("PATH", context.temp_allocator))
+    }
+}
+
+portable_odin_root :: proc(compiler, env_root, search_path: string) -> string {
+    allocator := context.allocator
+    context.allocator = context.temp_allocator
+    if is_odin_collection_root(env_root) {
+        return strings.clone(env_root, allocator)
+    }
+
+    name := compiler if compiler != "" else "odin"
+    when ODIN_OS == .Windows {
+        if filepath.ext(name) == "" { name = cat(name, ".exe") }
+    }
+    if os.is_absolute_path(name) {
+        return strings.clone(odin_compiler_root(name), allocator)
+    }
+    if filepath.base(name) != name { return "" }
+
+    // Resolve installed collections without executing a project-supplied command.
+    paths, err := os.split_path_list(search_path, context.temp_allocator)
+    if err != nil { return "" }
+    for directory in paths {
+        if !os.is_absolute_path(directory) { continue }
+        if root := odin_compiler_root(join_path(directory, name)); root != "" {
             return strings.clone(root, allocator)
         }
-
-        name := compiler if compiler != "" else "odin"
-        when ODIN_OS == .Windows {
-            if filepath.ext(name) == "" { name = cat(name, ".exe") }
-        }
-        if os.is_absolute_path(name) {
-            root = filepath.dir(name)
-            if os.is_file(name) && is_odin_collection_root(root) {
-                return strings.clone(root, allocator)
-            }
-            return ""
-        }
-        if filepath.base(name) != name { return "" }
-
-        // Resolve installed collections without executing a project-supplied command.
-        paths, err := os.split_path_list(os.get_env("PATH", context.temp_allocator), context.temp_allocator)
-        if err != nil { return "" }
-        for directory in paths {
-            if is_odin_collection_root(directory) && os.is_file(join_path(directory, name)) {
-                return strings.clone(directory, allocator)
-            }
-        }
-        return ""
     }
+    return ""
+}
+
+// An installed launcher may link to the compiler in a separate directory.
+// Return the collection directory in temporary storage, without running it.
+odin_compiler_root :: proc(path: string) -> string {
+    info, err := os.stat(path, context.temp_allocator)
+    if err != nil || info.type != .Regular { return "" }
+    when ODIN_OS == .Windows {
+        // Windows stat keeps the link's spelling. The open handle supplies
+        // the final path, including any intermediate directory junctions.
+        if f, open_err := os.open(path); open_err == nil {
+            defer os.close(f)
+            if target, stat_err := os.fstat(f, context.temp_allocator); stat_err == nil {
+                info = target
+            }
+        }
+    }
+    root := filepath.dir(info.fullpath)
+    if is_odin_collection_root(root) { return root }
+    // Some installations keep their collections alongside the launcher.
+    directory := filepath.dir(path)
+    if directory != root && is_odin_collection_root(directory) { return directory }
+    return ""
 }
 
 is_odin_collection_root :: proc(path: string) -> bool {

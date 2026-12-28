@@ -575,6 +575,8 @@ start_compiler :: proc(a:^Editor,kind:e.Job_Kind,run:=false) {
     maps:[dynamic]e.Source_Map; for f in a.files { append(&maps,..f.mappings[:]) }
     a.process_job=e.start_job(kind,a.root,a.project.config,maps[:],run,owner=a.persistence.owner); a.process_reported=false; a.status="Compiler running..."; a.source_tab=2
 }
+GIT_IGNORE_WARNING :: "Git ignore rules unavailable. Scanning all other project files."
+
 inspect_project_catalog :: proc(folder:string,with_syntax:=false) -> (catalog:e.Catalog,err:string) {
     if err=validate_project_open(folder); err!="" { return }
     p,load_err:=load_exploration_workspace(folder)
@@ -585,6 +587,10 @@ inspect_project_catalog :: proc(folder:string,with_syntax:=false) -> (catalog:e.
     if err!="" { return }
     if with_syntax { catalog=e.build_catalog(folder,&p.config) }
     else { e.build_catalog_into(&catalog,folder,&p.config,nil,e.index_cache_path(folder),nil,inspect_only=true) }
+    // Keep the TSV, JSON and contract report streams machine-readable.
+    if catalog.git_ignore!=nil && catalog.git_ignore.unavailable {
+        fmt.eprintln("Warning:",GIT_IGNORE_WARNING)
+    }
     return
 }
 

@@ -46,8 +46,6 @@ The normal build is optimized for interactive use. Use `./build.ps1 -Debug` for 
 
 `-Test` runs the engine, app, widget, and desktop backend tests. To measure frame times in the Explorer or an open procedure, follow the [editor profiling commands](docs/code/testing/memory-benchmarks.md#profile-the-editor).
 
-`./build.ps1 -Package -Test` creates `build/Odviser-windows-x64.zip`. Extract it to a writable folder and open `Odviser.exe`. The bundled demo opens without an Odin installation.
-
 Linux:
 
 ```sh
@@ -57,9 +55,28 @@ sh build.sh test
 
 Linux and macOS need a display and the SDL3 and SDL3_ttf libraries matching the Odin bindings. SDL 3.4 or newer supplies PNG screenshot support. Native interaction and frame-time measurements for this backend were taken on Windows.
 
-On Linux x64, `sh build.sh --package --test` creates `build/Odviser-linux-x64.tar.gz` with the shared SDL3 and SDL3_ttf libraries used by the build. Extract it to a writable folder and run `./Odviser` from the extracted folder. The bundled demo opens without an Odin installation.
-
 Choose **File → Open project…** or press **Ctrl+O** to browse an existing source tree. Windows uses the native folder dialog. On Linux, SDL uses the desktop's XDG file chooser portal or Zenity. macOS uses an in-app folder browser with parent and home navigation. You can also pass a directory on the command line.
+
+### Portable packages
+
+Extract the archive to a writable folder and open `Odviser.exe` on Windows or run `./Odviser` from the extracted folder on Linux. Both packages include SDL3, SDL3_ttf and a demo that opens without an Odin installation.
+
+For projects that import Odin collections, configure the project's Odin root or set `ODIN_ROOT` to the directory containing `base`, `core` and `vendor`. Otherwise the portable app looks beside the configured compiler or `odin` on `PATH`. It follows compiler symlinks without running the compiler. Missing collections can leave read-only contracts unverified.
+
+Check the extracted `README.txt` for the glibc and libxkbcommon symbol versions required by that Linux archive. They depend on the build host. For example, the Linux x64 build tested here requires `GLIBC_2.39` from glibc and `V_1.10.0` from `libxkbcommon.so.0`. The host also supplies the desktop and graphics libraries.
+
+Before publishing, rebuild the package from the intended revision. A normal application build can leave an older archive in `build`. Packaging on either platform requires Python 3.10 or later. Linux packaging also requires `readelf` from GNU binutils.
+
+| Platform | Build and test | Verify an existing archive against the checkout |
+| --- | --- | --- |
+| Windows x64 | `./build.ps1 -Package -Test` | `python tools/release/verify_package.py build/Odviser-windows-x64.zip` |
+| Linux x64 | `sh build.sh --package --test` | `python3 tools/release/verify_package.py build/Odviser-linux-x64.tar.gz` |
+
+Run these commands from the repository root on the target platform. Each test build verifies its new archive before replacing the previous one. The verifier compares the packaged source fingerprint with the checkout, starts the extracted app with fresh settings and no Odin on PATH, and checks the demo, read-only contracts and Git fallback warnings. Only run it on trusted archives because it launches the packaged executable.
+
+The [Windows verification workflow](.github/workflows/verify-windows.yml) runs on pushes to `dev` and pull requests into `main`. You can also start it manually. It builds and tests the ZIP without publishing it.
+
+Run `python3 -m unittest discover -s tools/release` to test the [package verifier](tools/release/verify_package.py) and [runtime requirement detection](tools/release/package_info.py) separately. Use `python` on Windows.
 
 ## Authoring reference
 
@@ -187,7 +204,7 @@ Close any dialog with the **X** in its top-right title bar or **Esc**. The title
 
 ## Explore existing code
 
-Open the included control-flow examples with layouts and exports saved under `build`.
+From the repository root, open the included control-flow examples.
 
 ```powershell
 ./build/Odviser.exe --explore demos/control-flow
@@ -211,7 +228,7 @@ A progress bar below **Source Explorer** appears whenever Odviser indexes a proj
 
 While indexing runs, expand folders, search for files and folders by name, and double-click a file to read it. Right-click a source file or folder to **Exclude from analysis** or **Include in analysis**. Changes save immediately and restart indexing in the background. You can also change **Include Git-ignored files** and **Exclude test files from analysis** under **Filters**. If the current tab is waiting to restore a saved view, Explorer opens your selection in another tab.
 
-By default, Odviser skips untracked files and folders ignored by Git, including those matched by nested `.gitignore` files. Tracked files stay visible. If a parent repository ignores the entire folder you open, Odviser uses the project's own ignore rules. To browse and index ignored sources, turn on **Source Explorer → Filters → Include Git-ignored files**. The setting is saved per project. Your manual exclusions and Odviser's built-in skips for folders such as `build`, `.git` and `.odviser` still apply.
+Odviser uses the installed Git to skip ignored, untracked files and folders by default, including those matched by nested `.gitignore` files. Tracked files stay visible. If a parent repository ignores the entire folder you open, Odviser uses the project's own ignore rules. To browse and index ignored sources, turn on **Source Explorer → Filters → Include Git-ignored files**. The setting is saved per project. Your manual exclusions and Odviser's built-in skips for folders such as `build`, `.git` and `.odviser` still apply.
 
 When the index is ready, the tree gains declarations, dependency navigation, and the full catalog filters. Search then matches declarations and packages. The file you opened stays visible.
 
@@ -350,6 +367,8 @@ Settings accept a compiler executable, entry package, working directory, build t
 
 The CLI supports `--index`, `--index-c`, `--check-readonly`, `--explore`, and `--help`. The authoring commands below are suspended.
 
+Install Git on CI runners that rely on ignore rules. If Git is unavailable or the query fails, `--index`, `--index-c` and `--check-readonly` warn on standard error and continue with the other exclusions. The wider scope can include generated code and change the contract check result. See [project filters](docs/guides/project-files.md#moving-or-copying-a-workspace).
+
 Run `./build/Odviser --check-readonly DIRECTORY` to check saved expectations and source comments without opening the editor. The command prints source locations, evidence and counts. It exits successfully when analysis succeeds and every recognized contract in scope verifies. For CI, include `.odviser/readonly.json` if you use saved expectations. Check the count if you expect a particular number of contracts. A valid project with zero contracts also passes.
 
 For a mixed Odin and C project, run `./build/Odviser --index-c tests/fixtures/foreign_c` to try the read-only JSON report. It follows direct calls through foreign bindings and back to exported Odin procedures. The CLI and desktop both load libclang on demand. [C index configuration and report fields](docs/code/foreign-c-plan.md#run-the-headless-indexer)
@@ -372,120 +391,53 @@ Odviser --help
 
 The engine acceptance tests cover procedure reuse and output, ordered side effects, multiple returns, mutation, branches/range/while loops, structs/enums/casts, invalid types/cycles/scopes, signature migration, nested duplication, persistence/history/layouts, source preservation, generated-file conflicts, compiler node/signature mapping, process stopping, named imports, foreign declarations, build tags, overloads, unresolved calls, AST data/type references and shadowing, neighborhood filters/depth, and read-only workspace containment. Visual Code checks cover isolated procedure roots with typed parameter/result sockets, typed nested calls, slice arguments, result storage, local variable bindings and shadowing, parameters, returns, multiple-result argument unpacking, active declaration selection, and string/map iteration types. Layout checks cover left-to-right connections in every nested scope, input/output placement, local Read proximity, stable ordering, independent lanes, and tall cards without overlaps. Operator checks compile advertised choices, execute linked/default values, validate literal ranges and drafts, preserve hidden inputs/wires across operation changes and JSON/history, load legacy nodes, and standardize read-only source expressions, including contextual numeric literals without casting typed operands. Variable-name checks cover scoped renames, temporary name collisions, Read selection, invalid drafts, read-only protection, persistence/history, duplicate binding IDs, and execution before definition. Store checks cover execution-linked writes, folded direct call-result bindings, multi-result storage, default inputs, selected branches, repeated loop initialization and updates, ordered writes, atomic tuple swaps, unavailable producers, and JSON/history round trips with preserved value identities. String checks compare decoded quoted/raw/triple literals with the compiler, preserve lazy fallback calls, compile raw values as data, and verify empty values, Unicode, persistence, history, and read-only protection. Fixtures are under `tests/fixtures/explore`, `tests/fixtures/dataflow`, `tests/fixtures/operators`, and `tests/fixtures/strings`.
 
-The exploration smoke test checks the source catalog, package and procedure navigation, Explorer controls, layout save and reload, and refresh. It also verifies that generation, build, and run are blocked during exploration. This example copies Odviser's own source to a disposable folder, so the smoke can save its outputs in that copy's `.odviser` folder.
+### Exploration smoke test
 
-```powershell
-Copy-Item -LiteralPath src -Destination "$env:TEMP/odviser-exploration-smoke" -Recurse
-./build/Odviser.exe --explore "$env:TEMP/odviser-exploration-smoke" --exploration-smoke
-```
+Run this test from the repository root after building Odviser. It checks the catalog, Explorer controls, package and procedure navigation, layout save and reload, and refresh. It also verifies that exploration blocks generation, building and running. Use a **disposable copy** because the test saves files in the copy's `.odviser` folder.
 
-The interaction smoke test replays pointer, keyboard, and UTF-8 text events through the same widget and canvas input paths used by the desktop window. It uses a fresh project under a temporary project directory, exercises selection, movement cancellation, duplication, undo/redo, deletion, caller navigation, search, pan/zoom, node insertion, and the Run button. It also creates a procedure/signature through the UI, wires its Return, inserts the procedure into the main graph, and verifies both output lines are `42`. Dialog checks cover every popup's X with content scrolled in both directions, reopening, Escape, and a narrow window. Project-switch checks cover existing source folders, spaces/Unicode in paths, invalid projects, saving edits, clearing old previews/jobs, reopening a saved project, and folder browsing:
-
-```powershell
-./build/Odviser.exe --interaction-smoke --screenshot "$env:TEMP/odviser-interaction-windows.png"
-```
+On Linux, use a fresh temporary directory.
 
 ```sh
-./build/Odviser --interaction-smoke --screenshot "/tmp/odviser-interaction-linux.png"
+project=$(mktemp -d) &&
+cp -R src "$project/source" &&
+./build/Odviser --explore "$project/source" --exploration-smoke
 ```
 
-`--smoke N --screenshot PATH` opens a supplied project for N frames and saves a window rendering. The SDL backend has been exercised on native Windows. The standardized-operator additions are validated on Windows. macOS remains source-checked only.
-
-The native String smoke checks field editing, empty values, undo/redo, preserved wiring, save/reopen, compiled string output, and populated read-only source cards. It creates its fixture under a temporary project directory:
+On Windows, use PowerShell.
 
 ```powershell
-./build/Odviser.exe --string-smoke
+$project = Join-Path $env:TEMP ("odviser-smoke-" + [guid]::NewGuid().ToString("N"))
+Copy-Item -LiteralPath src -Destination $project -Recurse
+./build/Odviser.exe --explore $project --exploration-smoke
 ```
 
-The native literals smoke checks the spelling checkbox, invalid escape drafts, Undo/Redo, raw-string and Character editing, Save/reopen with exact bytes and wiring, and compilation/execution of every demo assertion. Its fixture and screenshot stay under a temporary project directory:
+Look for `Explorer smoke passed` and `Exploration smoke passed`. To capture a single window rendering instead, replace `--exploration-smoke` with `--smoke 100 --screenshot build/exploration.png`.
 
-```powershell
-./build/Odviser.exe --literals-smoke
-```
+### Disabled fixture tests for developers
 
-The native parameter Inputs smoke drags typed Inputs wires into both arithmetic operands and Return, exercises Undo/Redo and Save/reopen, and compiles/runs a two-result procedure with asserted results `19` and `9`. It also checks source projection without nearby parameter Reads, Next use navigation, and a retained distant Read. Its fixtures and screenshots stay under a temporary project directory:
+The current release disables authoring. The following [fixture tests](src/app/startup_project.odin) create writable projects, so their switches exit with code 2 before opening a window. For release testing use the [exploration smoke test](#exploration-smoke-test) above.
 
-```powershell
-./build/Odviser.exe --parameter-inputs-smoke
-```
+| Disabled switch | Coverage in an authoring build |
+| --- | --- |
+| `--interaction-smoke` | Pointer, keyboard and UTF-8 input, graph edits, dialogs, project switching and running generated code |
+| `--string-smoke` | Empty strings, history, wiring, persistence, compiled output and source cards |
+| `--literals-smoke` | Literal spelling, invalid escapes, raw strings, characters and exact bytes after reopening |
+| `--parameter-inputs-smoke` | Typed input wires, multi-result returns, source projection and Next use navigation |
+| `--read-address-smoke` | Pointer output, connection validation and mutation through a pointer |
+| `--declaration-smoke` | Bound Read types, preserved wires, invalid drafts and zero initialization |
+| `--sidebar-smoke` | Keyboard and edge controls, text focus, popups, input isolation and resizing |
+| `--view-preference-smoke` | Relationships fallback, remembered Visual Code choices and navigation across views |
+| `--explorer-smoke` | Context menus, folder and declaration creation, collisions and source preservation |
+| `--source-view-smoke` | Syntax colors, source ranges, outline navigation, procedure selection and editable graph integration |
+| `--type-view-smoke` | Type cards, member edits, Apply and Revert, invalid edits and type regeneration |
+| `--import-view-smoke` | Alias and path changes, required imports, refactoring and stale-file conflicts |
+| `--branch-smoke` | Condition editing, branch navigation and compiled first-match execution |
+| `--store-folding-smoke` | Multi-result rows, socket mapping, expansion and collapse, and source projection |
+| `--store-sidebar-smoke` | Tuple rows, initializer sockets, statement modes and simultaneous swaps |
+| `--variable-smoke` | Bound renames, initializers, wire preservation and saving invalid drafts |
+| `--operator-smoke` | Operation selection, input types, focus, wiring, arity changes and compiled results |
 
-The native Read address smoke clicks the checkbox, verifies pointer output and connection validation, exercises history and save/reopen, checks the read-only source state, and compiles a pointer consumer that changes its stored variable to 42:
-
-```powershell
-./build/Odviser.exe --read-address-smoke
-```
-
-The native declaration smoke edits both name and type fields, verifies bound Read types and preserved execution wires, checks history and invalid draft save/reopen, displays source declarations, and compiles a zeroed declaration followed by pointer mutation:
-
-```powershell
-./build/Odviser.exe --declaration-smoke
-```
-
-The native sidebar smoke checks N and the edge arrows, text-focus and popup protection, canvas input isolation, both view modes, and window resizing. Its fixtures and open/closed screenshots stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --sidebar-smoke
-```
-
-The native view-preference smoke checks disabled Visual Code controls, automatic Relationships fallback, remembered Visual Code preference, explicit Relationships choices, and selection through Explorer rows, graph cards, and Inspector links. Its fixture and screenshots stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --view-preference-smoke
-```
-
-The native Explorer authoring smoke starts with a completely empty project and checks compact pointer placement, repeated right-clicks, absorbed click-away dismissal, Escape, arrow/Enter navigation, inert separators, disabled read-only commands, and edge placement. It also creates inside the selected directory, checks arrow-only expansion, creates declarations and an editable file procedure, and verifies source preservation, collisions, read-only protection, and Save/reopen. Outputs go to the temporary project directory:
-
-```powershell
-./build/Odviser.exe --explorer-smoke --screenshot "$env:TEMP/odviser-explorer-authoring.png"
-```
-
-The native Source smoke checks rendered syntax colors, multiline strings and nested comments, file and declaration selection, independent disclosure arrows, exact source ranges and original line numbers, graph restoration, and source scrolling. It also checks Inspector/Outline tabs, distant symbol and member jumps within the full file, destination-line highlights, independent outline scrolling, type collapse/expand, and file changes. Procedure checks cover selecting another procedure without changing modes, entering its correct body, and preserving catalog drag-and-drop into editable graphs. Its fixture and screenshots stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --source-view-smoke
-```
-
-The native type-view smoke checks Struct/Enum/Union/Alias cards, typing in name/member cells, Apply/Revert, member-table scrolling, selection across modes, invalid edits, read-only protection, and managed type regeneration. Its project and screenshots stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --type-view-smoke
-```
-
-The native import-view smoke checks alias/path typing, Required, source-preserving saves and alias refactoring, automatic names, Explorer selection, all three views, loading without fallback, Revert, stale-file conflicts, and read-only fields. Its fresh fixtures and screenshots stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --import-view-smoke
-```
-
-The native branch smoke checks the N sidebar, multiple else-if clauses, typed conditions, visible execution trees, Undo/Redo, save/reopen, branch navigation, read-only source branches, and compiled first-match execution followed by a shared continuation. Its fixture and screenshots stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --branch-smoke
-```
-
-The native Store folding smoke checks attached multi-result rows, distinct original call outputs, variable editing and selection, continuation socket mapping, expansion/collapse, saved state, source reprojection, Undo/Redo, and compiled output. Its artifacts stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --store-folding-smoke
-```
-
-The native Store sidebar smoke edits statement modes and tuple rows, preserves initializer sockets across zero mode, edits names/types/values, checks Undo/Redo and save/reopen, verifies read-only source controls, and compiles/runs a simultaneous swap. Its fixtures and screenshots stay under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --store-sidebar-smoke
-```
-
-The variable-card smoke test checks fixed Store/Read titles, editable names and bound-use renames, Read selection, string initializer entry, undo/redo, preserved wires, invalid draft save/reopen, and compiled output. It creates its fixture under a temporary project directory:
-
-```powershell
-./build/Odviser.exe --variable-smoke
-```
-
-The native operator smoke uses a fresh project under a temporary project directory. It selects operations and input types, edits both operands, verifies text focus and undo/redo, connects and cuts a wire, changes socket arity, saves and reopens valid/invalid drafts, and builds/runs a result of 42:
-
-```powershell
-./build/Odviser.exe --operator-smoke --screenshot "$env:TEMP/odviser-operator-windows.png"
-```
+### Current limitations
 
 This is a first implementation with compiler-backed validation. Procedure-body exploration projects typed value flow from source while retaining unsupported expressions as source blocks; it remains read-only. Type aliases, indirect calls, ambiguous overloads, and complex compile-time selection may remain unresolved. Catalog refresh is explicit. Pointer/collection/union authoring, `defer`, advanced compile-time authoring, arbitrary selection extraction, live evaluation, unrestricted source round trips, and macOS release validation remain follow-up work.
 

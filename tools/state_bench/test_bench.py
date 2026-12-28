@@ -120,6 +120,13 @@ class StateBenchTests(unittest.TestCase):
                             self.assertIn(f"Violated {package}.{writer}(p)", result.stdout)
                         self.assertIn(f"Verified {package}.read_only(p)", result.stdout)
 
+    def test_when_coverage_respects_generic_and_boolean_bindings(self):
+        fixture = ROOT / "tests/fixtures/state_when_names"
+        for target in ("linux_amd64", "windows_amd64"):
+            with self.subTest(target=target):
+                report = self.bench(fixture, "--coverage", f"-target:{target}")
+                self.assertIn("selectors=3 resolved=3 unresolved=0", report)
+
     def test_writes_after_branches_defers_and_local_calls(self):
         for package, writes, reader in (
                 ("state_alias_control_flow", ("target_alias", "deferred_assignment"), "before_exit"),

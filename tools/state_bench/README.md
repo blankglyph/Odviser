@@ -81,6 +81,8 @@ A deferred assignment can change what a local points to when the block exits. Th
 
 The [compile-time examples](../../tests/fixtures/state_when_scope/main.odin) show how a local constant can select a write, an alias or a procedure even when a package constant of the same name is false. State resolves constants in their declaration scope and considers both arms when the condition is unknown. An unsupported Odin build target stops State analysis in the editor and fails the command-line check.
 
+An [explicit or inferred generic input](../../tests/fixtures/state_when_names/main.odin) can hide a package constant. Before specialization, a possible write in either arm violates the contract. A declaration named `true` or `false` also takes precedence over the built-in value. In the [package example](../../tests/fixtures/state_when_package/main.odin), `false :: true` selects the writer in the first arm of `when false`. Both fixtures include a reader that must still verify.
+
 | Status | How to interpret it |
 | --- | --- |
 | Verified | The input is inferred read-only in this scope. |

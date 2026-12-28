@@ -4,7 +4,7 @@ If a channel rejects a parcel, who releases the string inside it? Use Odviser’
 
 ## Open the depot
 
-[Build Odviser](../../README.md#build-and-launch), then run this from the repository root. The depot opens read-only, with the exploration workspace under `build`. On Linux, use `./build/Odviser` with the same arguments.
+[Build Odviser](../../README.md#build-and-launch), then run this from the repository root. The depot opens read-only. Odviser saves browsing state in `tests/fixtures/memory_handoff/.odviser`. On Linux, use `./build/Odviser` with the same arguments.
 
 ```powershell
 ./build/Odviser.exe --explore tests/fixtures/memory_handoff

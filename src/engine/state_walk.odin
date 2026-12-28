@@ -14,8 +14,8 @@ state_scan_entry :: proc(b:^State_Builder,entry:^Catalog_Entry,conditional:bool)
         state_record_site(&r,v,.Initialize,entry.value)
         state_rhs(&r,entry.value,v)
     case .Procedure:
-        // Each body starts with an empty scope. Reuse only the capacity.
-        if entry.nested_literal { r.constants=b.literal_scopes[entry.value] }
+        // Carry over immutable names only. Reuse just the capacity for locals.
+        r.constants=state_procedure_constants(b,entry)
         r.locals=b.locals
         defer { clear(&r.locals); b.locals=r.locals }
         if entry.value==nil || entry.body==nil {

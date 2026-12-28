@@ -6,6 +6,29 @@ import "core:strings"
 
 Body_When_Choice :: enum { Unknown, Yes, No }
 
+// A procedure is analyzed before specialization. Both explicit $flag inputs
+// and inferred names in types like Config($flag) are unknown constants.
+body_generic_names :: proc(file:^ast.File,value:^ast.Expr) -> (names:[dynamic]string) {
+    if value==nil { return }
+    lit,ok:=value.derived.(^ast.Proc_Lit)
+    if !ok || lit.type==nil || !strings.contains(source_slice(file,lit.type),"$") { return }
+    visit :: proc(v:^ast.Visitor,node:^ast.Node) -> ^ast.Visitor {
+        if node==nil { return nil }
+        if param,ok:=node.derived.(^ast.Poly_Type); ok && param.type!=nil {
+            append((^[dynamic]string)(v.data),param.type.name)
+        }
+        return v
+    }
+    visitor:=ast.Visitor{visit=visit,data=&names}
+    ast.walk(&visitor,lit.type.params)
+    return
+}
+
+body_bind_generic_names :: proc(b:^Body_Projection,value:^ast.Expr) {
+    names:=body_generic_names(b.entry.file,value); defer delete(names)
+    for name in names { append(&b.bindings,Body_Binding{name=name,frame=b.frame,constant=true}) }
+}
+
 body_when_target_test :: proc(b:^Body_Projection,subject,member:^ast.Expr) -> Body_When_Choice {
     id:=name_of(subject)
     if id!="ODIN_OS" && id!="ODIN_ARCH" || member==nil { return .Unknown }
@@ -29,13 +52,22 @@ body_when_choice :: proc(b:^Body_Projection,expr:^ast.Expr,depth:=0) -> Body_Whe
     #partial switch n in inner.derived {
     case ^ast.Ident,^ast.Selector_Expr:
         name:=name_of(inner)
-        if name=="true" { return .Yes }; if name=="false" { return .No }
         resolver:=b^
         if binding,ok:=body_binding(b,name); name!="" && ok {
             resolver.frame=binding.frame; return body_when_choice(&resolver,binding.constant_expr,depth+1)
         }
-        if entry:=body_symbol(b,inner); entry!=nil && entry.kind==.Constant {
+        if entry:=body_symbol(b,inner); entry!=nil {
+            if entry.kind!=.Constant { return .Unknown }
             resolver.frame= -1; resolver.entry=entry; return body_when_choice(&resolver,entry.value,depth+1)
+        }
+        // These are predeclared identifiers. A conditional or ambiguous
+        // package declaration can also shadow them without a unique value.
+        if name=="true" || name=="false" {
+            if b.catalog!=nil && b.entry!=nil {
+                key:=Catalog_Name{b.entry.package_path,name}
+                if key in b.catalog.navigation.names { return .Unknown }
+            }
+            return .Yes if name=="true" else .No
         }
     case ^ast.Unary_Expr:
         if n.op.text=="!" {

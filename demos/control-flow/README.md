@@ -9,7 +9,7 @@ Which parts of the parcel-routing demo can dispatch a van? Odviser finds three c
 1. [Build Odviser](../../README.md#build-and-launch), then open the examples from the repository root. On Linux, use `./build/Odviser` in place of `./build/Odviser.exe`.
 
    ```powershell
-   ./build/Odviser.exe --explore demos/control-flow --workspace build/control-flow-workspace
+   ./build/Odviser.exe --explore demos/control-flow
    ```
 
 2. Choose **Relationships** above the workspace. In **Source Explorer**, expand `branches.odin` and double-click the `dispatch` procedure.

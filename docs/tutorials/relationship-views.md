@@ -6,7 +6,7 @@ This tutorial uses the small [relationships demo](../../demos/relationships). It
 
 ## Open the depot
 
-[Build Odviser](../../README.md#build-and-launch), then run this from the repository root. The depot opens read-only, and its browsing state is saved under `build`. On Linux, use `./build/Odviser` with the same arguments.
+[Build Odviser](../../README.md#build-and-launch), then run this from the repository root. The depot opens read-only. Odviser saves browsing state in `demos/relationships/.odviser`. On Linux, use `./build/Odviser` with the same arguments.
 
 ```powershell
 ./build/Odviser.exe --explore demos/relationships

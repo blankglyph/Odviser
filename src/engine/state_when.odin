@@ -14,6 +14,17 @@ State_Constant_Scope :: struct {
     names:map[string]State_Constant,
 }
 
+// Nested procedures inherit compile-time inputs from their declaration scope.
+state_procedure_constants :: proc(b:^State_Builder,entry:^Catalog_Entry) -> ^State_Constant_Scope {
+    parent:=b.literal_scopes[entry.value] if entry.nested_literal else nil
+    names:=body_generic_names(entry.file,entry.value); defer delete(names)
+    if len(names)==0 { return parent }
+    scope:=new(State_Constant_Scope)
+    scope.parent=parent
+    for name in names { scope.names[name]={} }
+    return scope
+}
+
 // Reuse the build target, #config and boolean expression evaluator. Retain
 // frame boundaries so a constant initializer resolves names in its own
 // scope, even when the point of use shadows one of them.

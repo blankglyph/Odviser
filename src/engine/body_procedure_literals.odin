@@ -114,6 +114,7 @@ body_finish_procedure_literals :: proc(b:^Body_Projection) {
         params:=body_literal_parameters(b,signature.params)
         for param in params { _=body_output(b,entry,param.name,param.type_name,0) }; delete(params)
         body_bind_signature_fields(b,entry,signature.params,false)
+        body_bind_generic_names(b,job.literal)
         body_bind_signature_fields(b,entry,signature.results,true)
         results:=signature_params(b.entry.file,signature.results); b.results=results[:]
         body_statement(b,job.literal.body,job.scope)

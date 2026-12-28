@@ -27,21 +27,19 @@ These ownership rules also explain two common bugs. A stale selection after swit
 
 String **Length** is small enough to read in one sitting. In `operators.odin`, look for the key `"length"`. The registry gives it one string input, `configure_operator` sets its output type to `int`, and `operator_expression` emits Odin's `len(...)`. This measures bytes. The source projection has a separate decision to make when it sees a call spelled `len`. A resolved user-defined procedure with that name must remain a call. The tests include both cases. [Registry and emitter](../../src/engine/operators.odin) · [Source recognition](../../src/engine/body_projection.odin) · [Literal and length tests](../../tests/literals.odin)
 
-From the repository root, use an unused directory for this example. It builds an authored project, checks the generated source, and runs assertions covering empty, ASCII, and multibyte strings.
+From the repository root, run the acceptance test that creates a temporary project, compiles its generated source and checks empty, ASCII and multibyte strings. It works while the editor's authoring commands are disabled.
 
-```powershell
-./build/Odviser.exe --literals-demo build/length-walkthrough
-./build/Odviser.exe --check build/length-walkthrough
-./build/Odviser.exe --run build/length-walkthrough
+```sh
+odin test tests -define:ODIN_TEST_NAMES=acceptance.literals_demo_generates_compiles_runs_and_survives_save_reopen
 ```
 
-Look for `lengths: unicode=14, ascii=3, empty=0` in the output. To investigate a different feature, pick a test at the layer where its behavior is visible.
+The test checks for `lengths: unicode=14, ascii=3, empty=0` in the program output. To investigate a different feature, pick a test at the layer where its behavior is visible.
 
 | Change | A test to start with |
 | --- | --- |
 | A graph rule or the program emitted from it | The [engine acceptance suite](../../tests/acceptance.odin) constructs graphs directly and checks results with the Odin compiler. |
 | How source becomes a typed node | [Operator projection tests](../../tests/operator_source.odin) inspect the result of indexing and projecting a [small source fixture](../../tests/fixtures/operators/main.odin). |
 | What a widget does with a click or typed text | [UI controls tests](../../src/ui/controls_test.odin) exercise focus, clipping, and text edits. [Desktop input tests](../../src/desktop/input_test.odin) exercise event translation. |
-| An interaction across the entire editor | [Native operator smoke](../../src/app/operator_smoke.odin) drives the controls, saves, reopens, compiles, and runs. Launch it with `./build/Odviser.exe --operator-smoke`. |
+| An interaction across the entire editor | The [exploration smoke test](../../README.md#exploration-smoke-test) navigates the catalog, saves and reloads a layout and refreshes the index. |
 
-To run the four regular test packages together, use `./build.ps1 -Test` on Windows or `sh build.sh test` on Linux. Native window smoke scenarios have separate launch flags. [Build script](../../build.ps1) · [Smoke scenarios](../../README.md#validation-and-current-boundaries)
+To run the regular test suites together, use `./build.ps1 -Test` on Windows or `sh build.sh test` on Linux. [Build script](../../build.ps1) · [Smoke scenarios](../../README.md#validation-and-current-boundaries)

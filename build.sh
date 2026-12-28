@@ -31,6 +31,8 @@ if [ "$task_package" = true ]; then
         printf '%s\n' 'The Linux package must be built on Linux x64' >&2
         exit 2
     fi
+    command -v readelf >/dev/null || { echo 'Linux packaging requires readelf (binutils)' >&2; exit 2; }
+    task_source_digest=$(python3 tools/release/package_info.py)
 fi
 task_odin_version=$(odin version)
 printf 'Using %s\n' "$task_odin_version"
@@ -72,6 +74,7 @@ if [ "$task_package" = true ]; then
     task_package_name=Odviser-linux-x64
     task_package_dir="$task_package_work/$task_package_name"
     mkdir -p "$task_package_dir"
+    printf '%s\n' "$task_source_digest" > "$task_package_dir/SOURCE.sha256"
     task_output="$task_package_dir/Odviser"
     task_mode='portable Linux x64'
     set -- "$@" -target:linux_amd64 -define:ODVISER_PORTABLE=true '-extra-linker-flags:-Wl,-s,-rpath,$ORIGIN/lib'
@@ -145,8 +148,13 @@ its desktop and graphics libraries installed.
 
 All projects open read-only while authoring is disabled.
 EOF
+    printf '\n' >> "$task_package_dir/README.txt"
+    python3 tools/release/package_info.py "$task_package_dir" >> "$task_package_dir/README.txt"
     task_archive="$task_package_name.tar.gz"
     tar -czf "$task_package_work/$task_archive" -C "$task_package_work" "$task_package_name"
+    if [ "$task_test" = true ]; then
+        python3 tools/release/verify_package.py "$task_package_work/$task_archive"
+    fi
     mv -f -- "$task_package_work/$task_archive" "build/$task_archive"
     printf 'Packaged build/%s\n' "$task_archive"
 fi

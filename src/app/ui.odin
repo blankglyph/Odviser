@@ -511,7 +511,7 @@ catalog_panel :: proc(a:^Editor,h:f32) {
             ignore:=a.catalog.git_ignore if a.catalog!=nil else e.job_git_ignore(a.index_job)
             if ignore!=nil && ignore.unavailable {
                 row(ctx,44)
-                ui.text(ctx,"Git ignore rules unavailable. Scanning all other project files.")
+                ui.text(ctx,GIT_IGNORE_WARNING)
             }
             row(ctx,24)
             if .CHANGE in ui.checkbox(ctx,"Exclude test files from analysis",&scope.tests) { set_analysis_exclusion(a,"",scope.tests); return }

@@ -106,8 +106,11 @@ assignment_coverage :: proc(idx:^e.State_Index) -> Coverage {
     v:=ast.Visitor{visit=coverage_visit,data=&r}
     for &entry in c.entries {
         if !e.projection_entry_visible(c,&entry,{}) || entry.conditional && choices[entry.source]==.No { continue }
-        r.reader={b=&builder,entry=&entry,constants=builder.literal_scopes[entry.value]}
-        if entry.kind==.Procedure { ast.walk(&v,entry.body) }
+        r.reader={b=&builder,entry=&entry}
+        if entry.kind==.Procedure {
+            r.constants=e.state_procedure_constants(&builder,&entry)
+            ast.walk(&v,entry.body)
+        }
         else if entry.kind==.Global { ast.walk(&v,entry.value) }
     }
     r.reader={}

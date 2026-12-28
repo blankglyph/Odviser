@@ -48,6 +48,7 @@ body_projection :: proc(entry:^Catalog_Entry,catalog:^Catalog=nil) -> Graph {
     append(&b.frames,Body_Frame{parent= -1,scope=g.root_scope})
     b.cursors[g.root_scope]=Body_Cursor{previous=root}
     for param in g.params { append(&b.bindings,Body_Binding{name=param.name,type_name=param.type_name,declaration=root,frame=0}) }
+    body_bind_generic_names(&b,entry.value)
     // Named results are locals as well as Return inputs.
     for result in g.results { if !body_unnamed_result(result.name) { append(&b.bindings,Body_Binding{name=result.name,type_name=result.type_name,declaration=root,frame=0,addressable=true}) } }
     body_statement(&b,entry.body,g.root_scope)

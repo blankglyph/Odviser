@@ -1,0 +1,46 @@
+name: Verify Windows package
+
+'on':
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Download Odin for Windows x64
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download dev-2026-12 --repo odin-lang/Odin --pattern odin-windows-amd64-dev-2026-12.zip --dir "$env:RUNNER_TEMP"
+
+      - name: Add Odin to PATH
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'odin-windows-amd64-dev-2026-12.zip'
+          $install = Join-Path $env:RUNNER_TEMP 'odin'
+          Expand-Archive -LiteralPath $archive -DestinationPath $install
+          $compiler = Get-ChildItem -LiteralPath $install -Filter odin.exe -File -Recurse
+          if ($compiler.Count -ne 1) { throw 'Expected one odin.exe in the Windows archive' }
+          $compiler.DirectoryName >> $env:GITHUB_PATH
+
+      - name: Require Cargo for the Mermaid renderer
+        run: cargo --version
+
+      - name: Test the package verifier
+        run: python -m unittest discover -s tools/release
+
+      - name: Build, test and verify the extracted Windows package
+        run: ./build.ps1 -Package -Test

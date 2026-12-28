@@ -69,7 +69,9 @@ Notes, tags, favorites, and saved graph positions follow project-local declarati
 
 Local compiler paths, entry packages, working directories and exclusions travel with the project. External paths still refer to their original locations. A bare compiler command such as `odin` still uses the system search path.
 
-**Source Explorer → Filters → Include Git-ignored files** defaults to off, including for existing projects. Odviser asks the installed Git to identify ignored, untracked paths under the project root. Git applies nested `.gitignore` files, exceptions and its standard excludes. A standalone folder with a root `.gitignore` also works without creating a repository in the folder. If Git is unavailable or the query fails, Filters shows a warning and discovery continues with the other exclusions.
+**Source Explorer → Filters → Include Git-ignored files** defaults to off, including for existing projects. Odviser asks the installed Git to identify ignored, untracked paths under the project root. Git applies nested `.gitignore` files, exceptions and its standard excludes. A standalone folder with a root `.gitignore` also works without creating a repository in the folder.
+
+If Git is unavailable or the query fails, Odviser continues with the other exclusions. **Filters** shows a warning in the editor. The `--index`, `--index-c` and `--check-readonly` commands warn on standard error. Ignored sources can then appear in the catalog or change the contract check result.
 
 Turning this option on sets `include_git_ignored` to `true` and restarts indexing. This also affects `--index` and automatic C discovery. Built-in directory skips and explicit exclusions still apply. Use **Refresh** to pick up edits to ignore rules while Odviser stays focused.
 
